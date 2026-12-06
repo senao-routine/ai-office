@@ -519,6 +519,7 @@ export function applyPose(nodes, pose) {
 export class RobotBatch {
   constructor(scene, materials, capacity, overrides = null) {
     this.capacity = capacity;
+    this.tipMatrix = new THREE.Matrix4();
     this.geoms = buildPartGeometries();
     // R96-D2: 生成体（リグ付きロボ）専用のバイザー部品。形状は生成体の顔から切り出した物・表情アトラスは別バッチ・材質は clone（hook を二重に掛けない）。
     // ボスとチビ（procedural の頭）は従来の visor のまま＝共有バッチで形状を差し替えると従来の頭の中に隠れて表情が消える（別モデルレビュー）。
@@ -596,7 +597,8 @@ export class RobotBatch {
       if (only && !force && !only.has(part)) return;   // R96-D2: 胴体・腕・脚は生成体が担う（force＝部品名で列挙しない小道具）
       const i = this.counts[part];
       if (i >= this.capacity * (this.perBody[part] || 1)) return;
-      this.meshes[part].setMatrixAt(i, obj.matrixWorld);
+      this.meshes[part].setMatrixAt(i, part === "antTip" && nodes.antennaOffset
+        ? this.tipMatrix.multiplyMatrices(obj.matrixWorld, nodes.antennaOffset) : obj.matrixWorld);
       if (part === "chest" || part === "antTip" || part === "lampBot") {
         this.meshes[part].setColorAt(i, accent || WHITE);
       } else if (TINT_PARTS.has(part)) {

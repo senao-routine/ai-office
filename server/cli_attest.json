@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "stage": "M3-S0a",
+  "attested": "2026-11-24",
+  "claude": {
+    "version": "2.1.321",
+    "agents_json": {
+      "interactive_rows_have_pid": true,
+      "interactive_rows_have_uuid_session_id": true,
+      "interactive_rows_have_int_ms_started_at": true,
+      "interactive_rows_have_status": true,
+      "interactive_rows_have_state": false,
+      "background_rows_have_pid": false,
+      "background_rows_have_state": true,
+      "session_ids_unique": true,
+      "interactive_rows": 23,
+      "background_rows": 5,
+      "unknown_kind_rows": 0,
+      "interactive_minus_expected_rows": 0
+    },
+    "registry": {
+      "json_per_interactive_row": true,
+      "proc_start_equals_ps_lstart": true,
+      "session_id_equals_agents_row": true
+    },
+    "help": {
+      "effort_levels": 5,
+      "permission_mode_choices": 6,
+      "permission_mode_lists_default": false
+    }
+  },
+  "ps": {
+    "comm_column_chars": 16,
+    "tmux_comm_basename_differs": true,
+    "lstart_tokens": 5,
+    "lstart_localized_without_c_locale": true,
+    "args_longest_chars": 11608
+  },
+  "lsof": {
+    "unopened_mark_rc": 1,
+    "unopened_mark_stderr": false,
+    "missing_mark_rc": 1,
+    "missing_mark_stderr": true,
+    "opened_mark_rc": 0,
+    "mixed_marks_rc": 1,
+    "mixed_marks_lists_opener": true,
+    "two_marks_one_holder_rc": 0,
+    "missing_with_opened_rc": 1,
+    "name_field_is_realpath": true,
+    "nul_terminated_fields": true,
+    "version": "4.91"
+  },
+  "codex": {
+    "version": "0.169.0",
+    "models_in_cache": 12,
+    "models_without_ultra": 4,
+    "tools_json_rows_missing_in_cache": 0,
+    "tools_json_rows_without_ultra": 1
+  }
+}

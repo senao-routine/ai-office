@@ -27,9 +27,9 @@ R110 S1'（名簿のエンジン・r110_roster_pins）:
 
 R110 S6（名札・眺めるモード・⚙ の表示の節・経過・r110_s6_pins＝固定ワールド cockpit.json の固定時刻のページ）:
  g  常時の名札: 部屋に貼った人（退場中を除く）全員に #cpnames の札・どれも部屋の canvas の内・互いに重ならない・頭上の印に
-    掛かる札は薄く（.under）だけ。×3（1440×900）は名前だけ（8 字＋…まで）・×4（1920×1080）は状態の語つき
- h  眺めるモード: F で .cp-watch・部屋の倍率は画面いっぱい（1440×900＝×5）・端末の列の幅は変わらない・ティッカーは作業中の
-    最初の人（固定時刻は 1 件目）・眺めている間の / は絞り込み欄へ行かない・Esc で戻ると ×3 と同じ部屋の画素
+    掛かる札は薄く（.under）だけ。×1.5（1440×900）は名前だけ（8 字＋…まで）・×2（2160×1080）は状態の語つき
+ h  眺めるモード: F で .cp-watch・部屋の倍率は画面いっぱい（1440×900＝×2.5）・端末の列の幅は変わらない・ティッカーは作業中の
+    最初の人（固定時刻は 1 件目）・眺めている間の / は絞り込み欄へ行かない・Esc で戻ると ×1.5 と同じ部屋の画素
  i  ⚙: 「表示」の節に文字の大きさと環境音（＋注記）・「通知」の節は通知音（文字の大きさは無い）・選んでいる段は accent の枠
  j  「いま」の経過は固定時刻のページでは出さない（.since が 0）
 
@@ -211,21 +211,23 @@ def r110_s6_pins(browser, port, check, errors):
             onMark: ps.filter((p) => !p.under && marks.some((m) => hit(p, m))).length, under: ps.filter((p) => p.under).length,
             longest: Math.max(...ps.map((p) => [...p.nm].length)), withState: ps.filter((p) => p.st).length };
         }"""
-        g3 = page.evaluate(plates_js)
-        check(g3["S"] == 3 and g3["actors"] > 10 and g3["plates"] == g3["actors"] and not g3["overlaps"] and not g3["outside"]
-              and not g3["onMark"] and g3["longest"] <= 9 and g3["withState"] == 0,
-              f"R110-g: ×3 で部屋の {g3['actors']} 人全員に名札（canvas の内・重なり 0・印に掛かる札は薄く {g3['under']}・名前だけ 8 字＋…まで）",
-              json.dumps(g3, ensure_ascii=False))
         page.set_viewport_size({"width": 1920, "height": 1080})
-        page.wait_for_function("() => window.__office.stats().scale === 4", timeout=8000)
+        page.wait_for_function("() => window.__office.stats().scale === 1.5", timeout=8000)
+        g3 = page.evaluate(plates_js)
+        check(g3["S"] == 1.5 and g3["actors"] > 10 and g3["plates"] == g3["actors"] and not g3["overlaps"] and not g3["outside"]
+              and not g3["onMark"] and g3["longest"] <= 9 and g3["withState"] == 0,
+              f"R110-g: ×1.5 で部屋の {g3['actors']} 人全員に名札（canvas の内・重なり 0・印に掛かる札は薄く {g3['under']}・名前だけ 8 字＋…まで）",
+              json.dumps(g3, ensure_ascii=False))
+        page.set_viewport_size({"width": 2160, "height": 1080})
+        page.wait_for_function("() => window.__office.stats().scale === 2", timeout=8000)
         page.wait_for_timeout(300)
         g4 = page.evaluate(plates_js)
         check(g4["plates"] == g4["actors"] and not g4["overlaps"] and not g4["outside"] and not g4["onMark"]
               and g4["withState"] == g4["plates"],
-              f"R110-g: ×4（1920×1080）は名札に状態の語（{g4['withState']}/{g4['plates']}）・重なり 0・canvas の内",
+              f"R110-g: ×2（2160×1080）は名札に状態の語（{g4['withState']}/{g4['plates']}）・重なり 0・canvas の内",
               json.dumps(g4, ensure_ascii=False))
         page.set_viewport_size(VIEWPORT)
-        page.wait_for_function("() => window.__office.stats().scale === 3", timeout=8000)
+        page.wait_for_function("() => window.__office.stats().scale === 1", timeout=8000)
         page.wait_for_timeout(300)
 
         # ── R110-h: 眺めるモード（F・Esc）──
@@ -237,7 +239,7 @@ def r110_s6_pins(browser, port, check, errors):
           return m ? (m.name || m.projectName) : ''; }""")
         page.mouse.click(5, 5)                       # 入力欄の外にフォーカスを置く
         page.keyboard.press("f")
-        page.wait_for_function("() => window.__office.stats().scale === 5", timeout=8000)
+        page.wait_for_function("() => window.__office.stats().scale === 2.5", timeout=8000)
         page.wait_for_timeout(200)
         page.keyboard.press("/")
         w = page.evaluate("""() => { const st = document.querySelector('#stage').getBoundingClientRect();
@@ -250,9 +252,9 @@ def r110_s6_pins(browser, port, check, errors):
             searchFocused: document.activeElement === document.querySelector('#cp-ledger-search'),
             shellHidden: getComputedStyle(document.querySelector('.cpshell')).visibility };
         }""")
-        check(w["watch"] and w["scale"] == 5 and w["stage"] == [0, 0, w["vw"], w["vh"]] and w["center"] == center_w
+        check(w["watch"] and w["scale"] == 2.5 and w["stage"] == [0, 0, w["vw"], w["vh"]] and w["center"] == center_w
               and w["ticker"] == first and first and w["exit"] and not w["searchFocused"] and w["shellHidden"] == "hidden",
-              f"R110-h: F で眺めるモード（×5・部屋だけ画面いっぱい・端末の列の幅 {center_w}px のまま・ティッカーは 1 件目「{first}」・"
+              f"R110-h: F で眺めるモード（×2.5・部屋だけ画面いっぱい・端末の列の幅 {center_w}px のまま・ティッカーは 1 件目「{first}」・"
               "眺めている間の / は絞り込みへ行かない）", json.dumps(w, ensure_ascii=False))
         # 別モデルレビュー（R110）: 眺めている間に接続が切れても警告（#offbar）は部屋より前面に見える（部屋は最後の状態で動き続けるため）
         off = page.evaluate("""() => { const root = document.querySelector('.hud.ui-cockpit'); const bar = document.querySelector('#offbar');
@@ -264,13 +266,13 @@ def r110_s6_pins(browser, port, check, errors):
         check(off["vis"] == "visible" and off["inView"] and off["onTop"],
               "R110-h': 眺めている間の接続断の警告（#offbar）は部屋より前面に見える", json.dumps(off))
         page.keyboard.press("Escape")
-        page.wait_for_function("() => window.__office.stats().scale === 3", timeout=8000)
+        page.wait_for_function("() => window.__office.stats().scale === 1", timeout=8000)
         page.wait_for_timeout(200)
         back = page.evaluate("""() => ({ watch: document.querySelector('.hud.ui-cockpit').classList.contains('cp-watch'),
           ticker: getComputedStyle(document.querySelector('#cpticker')).display })""")
         after = page.evaluate(snap)
         check(not back["watch"] and back["ticker"] == "none" and after == before,
-              "R110-h: Esc で戻ると .cp-watch が外れ、部屋は ×3 と同じ画素（倍率の往復で絵が変わらない）",
+              "R110-h: Esc で戻ると .cp-watch が外れ、部屋は ×1.5 と同じ画素（倍率の往復で絵が変わらない）",
               json.dumps({**back, "same": after == before}, ensure_ascii=False))
 
         # ── R110-j: 固定時刻のページでは「いま」の経過を出さない ──

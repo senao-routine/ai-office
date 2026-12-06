@@ -469,7 +469,7 @@ body:has(#app:not(.hidden)) > #tabbar { grid-row: 3; position: relative; }
 .pushhint { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 0 0 10px; border: 1px dashed var(--t-line); color: var(--t-ink-soft); }
 .phtext { flex: 1; min-width: 0; font-size: 11.5px; }
 .phrow { display: flex; gap: 0; margin: 0; flex: none; }
-#attncards .phrow button { flex: none; width: auto; min-width: 64px; min-height: 44px; margin: 0; padding: 4px 10px; font-size: 11.5px; border-width: 0 0 0 1px; }
+#attncards .phrow button, #homehint .phrow button { flex: none; width: auto; min-width: 64px; min-height: 44px; margin: 0; padding: 4px 10px; font-size: 11.5px; border-width: 0 0 0 1px; }
 /* R102-6: あなた待ちが空のとき 1 行（INBOX ZERO） */
 #inboxzero { display: flex; align-items: center; gap: 8px; flex: none; min-height: 32px; margin: 0 0 6px; padding: 4px 10px;
   border: 1px solid var(--t-line); background: var(--t-panel); font: 12px/1.3 var(--t-mono); color: var(--t-ink-soft); }
@@ -1049,14 +1049,14 @@ button.sessrow { width: 100%; min-height: 44px; margin: 0; padding: 4px 8px; dis
   body:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #dock { grid-row: 1; grid-column: 2; align-self: start; border-top: 0; border-left: 1px solid var(--line); }
   body.off:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #topdock { display: none; }
   /* ミニカードは部屋と横に分け、状態行は両方の下に残す。 */
-  body:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) > #app {
+  body:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) > #app {
     display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
   }
-  body:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #room { grid-row: 1; grid-column: 1; }
-  body:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #officewin { min-height: 0; }
-  body:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #topdock { display: none; }
-  body:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #minicard { grid-row: 1; grid-column: 2; min-height: 0; overflow-y: auto; border-top: 0; border-left: 1px solid var(--line); }
-  body:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #dock { grid-row: 2; grid-column: 1 / -1; border-top: 1px solid var(--line); border-left: 0; }
+  body:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #room { grid-row: 1; grid-column: 1; }
+  body:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #officewin { min-height: 0; }
+  body:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #topdock { display: none; }
+  body:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #minicard { grid-row: 1; grid-column: 2; min-height: 0; overflow-y: auto; border-top: 0; border-left: 1px solid var(--line); }
+  body:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #dock { grid-row: 2; grid-column: 1 / -1; border-top: 1px solid var(--line); border-left: 0; }
   #list .daysum { display: flex; align-items: baseline; gap: 16px; overflow-x: auto; white-space: nowrap; padding: 8px 12px; scrollbar-width: none; }
   #list .daysum > * { flex: none; margin: 0; }
 }
@@ -1120,7 +1120,7 @@ body:has(#sheetwrap.open, #logwrap.open, #runwrap.open, #lnwrap.open, #reswrap.o
   body:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #officewin { min-height: 184px; }
   body:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #officewin > .wtitle { height: 24px; }
   body:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #dock { align-self: stretch; border-left: 0; border-top: 1px solid var(--line); }
-  body:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #minicard { border-left: 0; border-top: 1px solid var(--line); }
+  body:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #minicard { border-left: 0; border-top: 1px solid var(--line); }
   body:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #nextbar { position: sticky; bottom: 0; }
 }
 
@@ -1273,13 +1273,26 @@ body.pwa-app #hstats .ichip .ig { display: none; }
 body.pwa-app .hdr2 #ntog { border: 0; border-radius: 12px; background: var(--a-surface); }
 body.pwa-app #deptbar { display: none; }
 body.pwa-app #home { min-height: 0; min-width: 0; width: 100%; max-width: 760px; margin-inline: auto; padding: 4px 14px 16px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
-body.pwa-app #homeoffice { display: flex; flex-direction: column; flex: none; height: 230px; min-height: 230px; margin: 0 0 14px; overflow: hidden; border: 1px solid var(--a-line); border-radius: 16px; background: var(--a-surface); cursor: pointer; }
-body.pwa-app #homeoffice:focus-visible { outline: 2px solid var(--a-accent); outline-offset: 2px; }
+body.pwa-app:not(.wide) #home { flex: 1; max-width: none; }
+body.pwa-app:not(.wide)[data-view="wait"] #home { padding: 0; }
+body.pwa-app:not(.wide)[data-view="wait"] #home > #wait { margin-inline: 14px; }
+body.pwa-app #homeoffice { position: relative; display: flex; width: 100%; aspect-ratio: 512 / 288; margin-bottom: 14px; overflow: hidden; }
+body.pwa-app #home_full, body.pwa-app #office_back {
+  position: absolute; z-index: 4; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; margin: 0;
+  border: 1px solid var(--a-line); border-radius: 12px; color: var(--a-ink); background: var(--a-surface);
+}
+body.pwa-app #home_full { top: 8px; right: 8px; }
+body.pwa-app #office_back { top: 4px; left: 12px; }
+body.pwa-app:not(.wide) #room > #office_modes { margin-left: 52px; }
+body.pwa-app #list_search {
+  width: 100%; min-height: 44px; margin: 0 0 12px; padding: 8px 12px;
+  border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-surface); color: var(--a-ink); font-size: 16px;
+}
+body.pwa-app:not(.wide) #tabbar #tb_office, body.pwa-app.wide #tabbar #tb_list,
+body.pwa-app.wide #list_search, body.pwa-app.wide #office_back { display: none; }
 body.pwa-app #homepreview { display: flex; flex: 1 1 auto; min-height: 0; position: relative; overflow: hidden; }
 body.pwa-app #homepreview > #officewin { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; border: 0; }
 body.pwa-app #homepreview #officewin > .wtitle { display: none; }
-body.pwa-app #homeoffice_meta { display: flex; flex: none; justify-content: space-between; align-items: center; gap: 8px; min-height: 42px; padding: 8px 14px; color: var(--a-ink-soft); font-size: 12.5px; }
-body.pwa-app #homeoffice_meta > :last-child { color: var(--a-accent); font-weight: 500; white-space: nowrap; }
 body.pwa-app #home #wait:not(.hidden) { display: block; min-height: 0; background: transparent; margin-bottom: 14px; }
 body.pwa-app #home #wait > .wtitle { min-height: 0; margin: 0 4px 8px; padding: 0; border: 0; color: var(--a-attn); font-size: 13px; font-weight: 700; }
 body.pwa-app #home #attnwrap { overflow: visible; padding: 0; }
@@ -1337,7 +1350,7 @@ body.pwa-app #office_modes button[aria-pressed="true"], body.pwa-app #office_mod
 body.pwa-app #dock { display: none; }
 body.pwa-app #officewait, body.pwa-app #splitwait, body.pwa-app #nextbar { display: none !important; }
 body.pwa-app #minicard { margin: 8px 12px; border: 1px solid var(--a-line); border-radius: 16px; background: var(--a-surface); }
-body.pwa-app #termwrap, body.pwa-app.term-open:not(.split-office):has(#nextbar:not(.hidden)) #termwrap { inset: 0; min-width: 0; width: auto; background: var(--a-surface); color: var(--a-ink); }
+body.pwa-app #termwrap, body.pwa-app.term-open:not(.split-office):has(#nextbar:not(.hidden)) #termwrap { inset: var(--term-inset, 0px) 0 0; min-width: 0; width: auto; background: var(--a-surface); color: var(--a-ink); }
 body.pwa-app #termwrap #sessionstrip { display: none; }
 body.pwa-app #termhead { display: flex; flex: none; align-items: center; gap: 6px; padding: calc(10px + env(safe-area-inset-top)) 10px 10px; border-bottom: 1px solid var(--a-line-soft); background: var(--a-surface); }
 body.pwa-app #termheading { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
@@ -1357,6 +1370,35 @@ body.pwa-app #termwrap #termsay { flex: 1; min-width: 0; min-height: 44px; max-h
 body.pwa-app #termwrap #term_send { flex: none; width: auto; min-width: 44px; min-height: 44px; margin: 0; padding: 0 12px; border: 0; border-radius: 999px; background: var(--a-accent); color: var(--t-on-accent); font-size: 14px; }
 body.pwa-app #termnote { font-family: var(--t-sans); }
 body.pwa-app #termwrap #termnew { border-radius: 999px; }
+
+#termmask, #termposition { display: none; }
+body.pwa-app:not(.wide) #termmask {
+  display: block; position: fixed; inset: 0; z-index: 124; visibility: hidden;
+  background: var(--scrim); opacity: 0; transition: opacity 200ms ease-out;
+}
+body.pwa-app.term-open:not(.wide) #termmask { visibility: visible; opacity: calc(.5 * var(--term-shade, 1)); }
+body.pwa-app:not(.wide) #termwrap { overflow: hidden; transform-origin: top left; transform: var(--term-pose, translateY(16px)); }
+body.pwa-app:not(.wide) #termwrap.open {
+  transform: var(--term-pose, none); transition: transform 200ms ease-out, opacity 200ms ease-out;
+}
+body.pwa-app:not(.wide) #termwrap.term-leaving { opacity: 0; }
+body.pwa-app:not(.wide) #termwrap.term-direct,
+body.pwa-app:not(.wide):has(#termwrap.term-direct) #termmask { transition: none; }
+body.pwa-app:not(.wide) #termhead { position: relative; touch-action: none; user-select: none; }
+body.pwa-app:not(.wide) #termhead::before {
+  content: ""; position: absolute; width: 32px; height: 3px; top: 3px; left: calc(50% - 16px);
+  border-radius: 999px; background: var(--a-idle);
+}
+body.pwa-app:not(.wide) #termposition:not(:empty) { display: inline; flex: none; color: var(--a-ink-faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+body.pwa-app:not(.wide) #termbody { transition: transform 160ms ease-out; }
+body.pwa-app:not(.wide) #termbody.term-shifting { transform: translateX(calc(var(--term-direction, 1) * 32px)); transition: none; }
+@media (orientation: portrait) {
+  body.pwa-app:not(.wide) #termwrap {
+    --term-inset: calc(var(--term-header, 0px) + clamp(0px, 100dvh - var(--term-header, 0px) - 500px, 64px));
+    border-radius: 20px 20px 0 0;
+  }
+  body.pwa-app:not(.wide) #termhead { padding-top: 12px; }
+}
 body.pwa-app.settings-open #setwrap > .sheet { background: var(--a-bg); }
 body.pwa-app #setwrap #st_title { font-size: 20px; font-weight: 700; }
 body.pwa-app #setwrap #st_title::before, body.pwa-app #setwrap #st_title::after { content: none; }
@@ -1371,7 +1413,6 @@ body.pwa-app.th-big .recentline, body.pwa-app.th-big #termbody.act { font-size: 
   body.pwa-app .hdr2 { padding-inline: 14px; }
   body.pwa-app #hstats .ichip .ib { padding-inline: 3px; }
   body.pwa-app #hstats .ichip { font-size: 10.5px; }
-  body.pwa-app #homeoffice_meta { padding-inline: 10px; font-size: 11.5px; }
 }
 @media (orientation: landscape) and (max-height: 500px) {
   body.pwa-app #termhead { padding-top: 4px; padding-bottom: 4px; }
@@ -1399,6 +1440,7 @@ body.pwa-app #tabbar #tb_wait:not(.needs-you) #tb_wait_count { display: none; }
   body.pwa-app { --tab-height: 44px; }
   body.pwa-app .hdr2 { min-height: 44px; padding: env(safe-area-inset-top) 12px 0; }
   body.pwa-app .hdr2 .tname { font-size: 18px; }
+  body.pwa-app #office_back { top: 2px; }
   body.pwa-app #tabbar { padding-top: 0; }
   body.pwa-app #tabbar button { height: 44px; min-height: 44px; flex-direction: row; padding: 0 2px; }
   body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) > #app {
@@ -1421,23 +1463,15 @@ body.pwa-app #tabbar #tb_wait:not(.needs-you) #tb_wait_count { display: none; }
   body.pwa-app #apvslot_home > #apvwrap { margin-top: 0; }
   body.pwa-app #app > #dock { grid-column: 1 / -1; grid-row: 2; min-height: 0; }
   body.pwa-app #app > #minicard { grid-column: 2; grid-row: 1; min-height: 0; max-height: 100%; margin: 0 12px 0 6px; overflow-y: auto; }
-  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) > #app {
+  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) > #app {
     grid-template-rows: minmax(0, auto) minmax(0, 1fr) auto;
   }
-  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #room { grid-row: 1 / span 2; }
-  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #minicard { max-height: min(180px, 100%); }
+  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #room { grid-row: 1 / span 2; }
+  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #minicard { max-height: min(180px, 100%); }
   /* 長い近況はこの別面でスクロールし、44pxの主操作を下端に残す。 */
   body.pwa-app #minicard #mini_open { position: sticky; bottom: 0; z-index: 1; }
-  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #apvslot_home { grid-row: 2; }
-  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #minicard:not([hidden])) #dock { grid-row: 3; }
-  /* ホームでは左に230pxのオフィスと最近、右に「あなたの番」。左をスクロールしても右の許可の操作を残す。 */
-  body.pwa-app #home { display: grid; grid-template-columns: minmax(190px, .8fr) minmax(0, 1.2fr); grid-template-rows: auto auto; gap: 8px 12px; height: 100%; min-height: 0; padding: 0 12px 4px; overflow-y: auto; }
-  body.pwa-app #homeoffice { grid-column: 1; grid-row: 1; height: 230px; min-height: 230px; margin: 0; }
-  body.pwa-app #homeoffice_meta { min-height: 32px; padding: 4px 10px; font-size: 11.5px; }
-  /* 最近は入れ子のスクロールにしない（ホーム全体が 1 本でスクロール）。入れ子にすると低い横向きで最近の箱の丈が 0 近くまで縮み、
-     行が箱の外に切れて押せなかった（pwa3d_smoke の R99-P4-5 横 5 形・#list .recentrow のクリックが 30 秒待ち） */
-  body.pwa-app #home > #recent { grid-column: 1; grid-row: 2; min-height: 0; }
-  body.pwa-app #home > #wait:not(.hidden) { display: flex; flex-direction: column; grid-column: 2; grid-row: 1 / span 2; position: sticky; top: 0; align-self: start; height: calc(100dvh - 94px - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--pwa-status-height, 0px)); min-height: 0; margin: 0; }
+  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #apvslot_home { grid-row: 2; }
+  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) :where(#room:not(.hidden)) ~ #minicard:not([hidden])) #dock { grid-row: 3; }
   body.pwa-app #home #wait > .wtitle { flex: none; margin-bottom: 4px; }
   body.pwa-app #home #attnwrap { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
   body.pwa-app #home #apvwrap.open { display: flex; flex-direction: column; max-height: calc(100dvh - 124px - env(safe-area-inset-top) - env(safe-area-inset-bottom) - var(--pwa-status-height, 0px)); padding: 8px 10px; }
@@ -1445,6 +1479,17 @@ body.pwa-app #tabbar #tb_wait:not(.needs-you) #tb_wait_count { display: none; }
   body.pwa-app #home #apvnote, body.pwa-app #home #apvacts, body.pwa-app #home #apvdenybox, body.pwa-app #home #apvdenyundo { flex: none; }
   body.pwa-app #home #apvview { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   body.pwa-app #home #apvacts { margin-top: 6px; }
+}
+@media (orientation: landscape) {
+  body.pwa-app:not(.wide)[data-view="wait"] #home {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
+    gap: 12px; overflow: hidden;
+  }
+  body.pwa-app:not(.wide)[data-view="wait"] #homeoffice { height: 100%; min-height: 0; aspect-ratio: auto; margin: 0; }
+  body.pwa-app:not(.wide)[data-view="wait"] #home > #wait {
+    display: flex; flex-direction: column; min-height: 0; margin: 0 12px 0 0;
+  }
+  body.pwa-app:not(.wide)[data-view="wait"] #home #attnwrap { flex: 1; min-height: 0; overflow-y: auto; }
 }
 /* 道具の印は名前の直前の要素。状態は次の行へ置き、印だけの行を作らない。 */
 body.pwa-app #termheading:has(> #termvendor) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 6px; align-items: center; }
@@ -1457,6 +1502,8 @@ body.pwa-app #termheading:has(> #termvendor) > #termstate { grid-column: 1 / -1;
 body.pwa-app { --pwa-status-height: 44px; }
 body.pwa-app #app > #dock { display: flex; flex: 0 0 var(--pwa-status-height); height: var(--pwa-status-height); min-height: var(--pwa-status-height); max-height: var(--pwa-status-height); margin: 0; padding: 0; overflow: hidden; border: 0; background: var(--a-bg); }
 body.pwa-app.term-open #app > #dock { display: none; }
+/* Keep the home card's return rectangle in place behind the conversation. */
+body.pwa-app.term-open:not(.wide)[data-view="wait"] #app > #dock { display: flex; }
 body.pwa-app #dock > #inboxzero { display: none; }
 body.pwa-app #dock > #infodock { flex: 1; min-width: 0; height: 44px; border: 0; border-radius: 0; background: var(--a-bg); }
 body.pwa-app #infodock > #ticker { display: flex; width: 100%; height: 44px; min-height: 44px; max-height: 44px; margin: 0; padding: 4px 12px; border: 0; border-top: 1px solid var(--a-line); border-radius: 0; background: var(--a-bg); color: var(--a-ink-soft); overflow-x: auto; overflow-y: hidden; white-space: nowrap; font: 11px/1.35 var(--t-mono); }
@@ -1479,6 +1526,12 @@ body.pwa-app #list .recentdelivery.dchip.mute { flex: none; align-self: center; 
   body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) > #app { grid-template-rows: minmax(0, 1fr) auto; }
   body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #app > #apvslot_home { grid-column: 2; grid-row: 1; }
   body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #app > #dock { grid-column: 2; grid-row: 2; align-self: end; }
+  /* ミニカードと許可のカードが同時に開いた時（全画面の部屋でロボを押した所へ許可が届いている）: 右の列を 3 段にして重ねない。
+     上の 2 行（#apvslot_home と #dock を 1・2 段目へ置く）が、ミニカードの時の「2・3 段目へ」より強く、許可のカードが
+     ミニカードの「閉じる」を覆っていた（844×390・R147 V2-c の検収で実測。前からの形） */
+  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden) ~ #minicard:not([hidden])) > #app { grid-template-rows: minmax(0, auto) minmax(0, 1fr) auto; }
+  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden) ~ #minicard:not([hidden])) #app > #apvslot_home { grid-row: 2; }
+  body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden) ~ #minicard:not([hidden])) #app > #dock { grid-row: 3; }
   body.pwa-app:not(.term-open):not(.split-office):has(#app:not(.hidden) #room:not(.hidden)) #room > #office_modes {
     position: static; order: -1; align-self: flex-end; flex: none; margin: 2px 0 4px; padding: 2px;
   }
@@ -1520,6 +1573,7 @@ body.pwa-app #apvslot_term #apvwrap { margin: 0; border-width: 1px 0 0; border-r
 /* オフィスのタブ: 人の一覧はホームの「最近」と同じカード（部屋の下に白い面が画面幅で貼りつき、カードと重なって見えた） */
 body.pwa-app #room > #topdock { margin: 12px 0; padding: 0; overflow: hidden; border: 1px solid var(--a-line); border-radius: 16px; background: var(--a-surface); }
 body.pwa-app #room #roster .rchip { min-height: 62px; padding: 10px 14px; }
+body.pwa-app #room #roster .rchip.attn[data-turn-number]::before { content: attr(data-turn-number); width: auto; height: auto; background: transparent; color: var(--a-attn-ink); font-weight: 700; }
 body.pwa-app #room #roster .rchip:active { background: var(--a-side); }
 body.pwa-app #room #roster .rchip.sel { background: var(--a-accent-soft); }
 body.pwa-app #room #roster .dchip { flex: none; align-self: center; margin: 0; padding: 1px 6px; border: 1px solid var(--a-line); border-radius: 999px; background: var(--a-side); color: var(--a-ink-soft); font-size: 10.5px; line-height: 1.5; font-weight: 400; white-space: nowrap; }
@@ -1666,3 +1720,236 @@ body.pwa-app #termbody .tl.q.tliveq > .tm { display: none; }
 body.pwa-app #termbody .tl.q.tliveq .tqb { padding: 12px 14px; border: 1px solid var(--a-attn-line); border-radius: 12px; background: var(--a-surface); color: var(--a-ink); }
 body.pwa-app #termbody .tl.q.tliveq .qactions .qopt, body.pwa-app #termbody .tl.q.tliveq .qactions .qfree,
 body.pwa-app #termbody .tl.q.tliveq .qactions .tanswer-send, body.pwa-app #termbody .tl.q.tliveq .qactions .tanswer { font-family: var(--t-sans); border-radius: 12px; }
+
+/* ===== R135: 部屋を窓いっぱいに・部屋を大きく開く「見渡す」形（本人 2026-11-15「オフィスの様子は余白がすごい。ウィンドウいっぱいに
+   表示してほしい」「ウィンドウを上手に開き直したり、見せ方をもっと上手にしたい」・docs/why.md の原則 2）=====
+   部屋の倍率と構図は描き手が決める（ドット絵＝bootpx.js の roomFit・3D＝IsoScene の frame "fill"）。ここは窓の形と大きく開く形だけ。
+   大きく開く形は広い画面だけ（app.js の setOfficeExpanded・body.office-wide）: 3 列はオフィスの列が会話の列を覆って広がり（会話は下に残る＝
+   下書きとスクロール位置はそのまま）、2 列は重ねたオフィスを全幅に。部屋の窓は画面の丈まで（幅の 288/512 まで＝ドット絵の部屋の形 16:9）・
+   人の一覧はその下（列の中でスクロール）。普通のスマホはオフィスのタブが既に全画面＝ボタンは出さない。 */
+#office_expand { display: none; }
+body.pwa-app.wide #officehead > #office_expand {
+  display: inline-flex; grid-column: 3; grid-row: 1; align-self: center; align-items: center; justify-content: center; width: auto; min-width: 44px; min-height: 44px;
+  margin: 0; padding: 0 12px; border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-surface); color: var(--a-ink); font-size: 13px; font-weight: 500; white-space: nowrap;
+}
+body.pwa-app.wide #officehead > #office_expand[aria-pressed="true"] { border-color: var(--a-accent); color: var(--a-accent); }
+/* 3 列の右（幅 296〜）に題・切替・［大きく］を 1 段で並べる（題が「オフィ／ス」と 2 行に折れた）＝題は 1 行・切替の左右を詰める */
+body.pwa-app.wide #officetitle { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+body.pwa-app.wide #room > #office_modes button { padding: 0 10px; }
+body.pwa-app.wide3 #room:not(.hidden) { grid-template-columns: minmax(0, 1fr) auto auto; }
+body.pwa-app.wide2 #room:not(.hidden) { grid-template-columns: minmax(0, 1fr) auto auto auto; }
+body.pwa-app.wide2 #officehead > #office_close { grid-column: 4; }
+body.pwa-app.wide.office-wide #room:not(.hidden) {
+  position: fixed; z-index: 80; top: 0; right: 0; bottom: 0; left: calc(var(--wide-left) + env(safe-area-inset-left));
+  padding-right: calc(12px + env(safe-area-inset-right)); padding-bottom: calc(16px + env(safe-area-inset-bottom)); border-left: 1px solid var(--a-line);
+}
+body.pwa-app.wide2.office-wide #room:not(.hidden) { left: 0; padding-left: calc(12px + env(safe-area-inset-left)); border-left: 0; }
+body.pwa-app.wide.office-wide #room > #officewin { height: max(220px, min(calc(100dvh - 132px), calc((100vw - var(--wide-left) - 24px) * 288 / 512))); }
+body.pwa-app.wide2.office-wide #room > #officewin { height: max(220px, min(calc(100dvh - 132px), calc((100vw - 24px) * 288 / 512))); }
+/* 3D の窓は部屋の形（人と机の範囲の縦横比 1.3〜1.6＝実データと固定ワールドの実測）に合わせて 29:20 に。正方形に近い窓では菱形の床の
+   上下が空いた（390×844 で窓の 2 割）。ドット絵の窓は下の R149 の規則。横向きの低い画面・許可のカードが出ている間は、その規則が勝つ */
+@media (orientation: portrait) {
+  body.pwa-app:not(.wide) #room:has(#scene3d[data-renderer="3d"]) > #officewin { height: auto; min-height: 0; aspect-ratio: 29 / 20; }
+}
+body.pwa-app.wide:not(.office-wide) #room:has(#scene3d[data-renderer="3d"]) > #officewin { height: auto; min-height: 0; aspect-ratio: 29 / 20; }
+body.pwa-app.wide.office-wide #room:has(#scene3d[data-renderer="3d"]) > #officewin { height: max(220px, min(calc(100dvh - 132px), calc((100vw - var(--wide-left) - 24px) / 1.45))); }
+body.pwa-app.wide2.office-wide #room:has(#scene3d[data-renderer="3d"]) > #officewin { height: max(220px, min(calc(100dvh - 132px), calc((100vw - 24px) / 1.45))); }
+/* R149: ドット絵の窓も部屋の形（512:288＝16:9）に。380px などの決まった丈のままだと、横長の絵の上下が空く（390×844 で 77px ずつ・実測）。
+   空いた丈は下の人の一覧が使う。許可のカードが出ている間も絵の比まで（残りの丈いっぱいに伸ばさない）。 */
+@media (orientation: portrait) {
+  body.pwa-app:not(.wide) #room:has(#scene3d[data-renderer="pixel"]) > #officewin { height: auto; min-height: 0; aspect-ratio: 512 / 288; }
+  body.pwa-app:not(.wide) #app:has(> #apvslot_home > #apvwrap.open) #room:has(#scene3d[data-renderer="pixel"]) > #officewin { height: auto; }
+}
+body.pwa-app.wide:not(.office-wide) #room:has(#scene3d[data-renderer="pixel"]) > #officewin { height: auto; min-height: 0; aspect-ratio: 512 / 288; }
+
+/* Project tabs share the conversation column on phones and on the open Duo. */
+body.pwa-app #recent > #list { min-width: 0; overflow: visible; border: 0; border-radius: 0; background: transparent; }
+.projectframe { min-width: 0; margin-bottom: 8px; overflow: hidden; border: 1px solid var(--a-line); border-radius: var(--radius-sm); background: var(--a-surface); }
+.projecttab, body.pwa-app .projectfilters .deptchip {
+  display: flex; align-items: center; gap: 7px; min-width: 0; min-height: 44px; margin: 0;
+  padding: 6px 10px; color: var(--a-ink); font: 500 14px/1.4 var(--t-sans); text-align: left;
+}
+.projecttab { width: 100%; border: 0; border-radius: 0; background: var(--a-side); }
+.projecttab[aria-expanded="true"] { border-bottom: 1px solid var(--a-line-soft); }
+.projectinitial { display: grid; place-items: center; flex: none; width: 26px; height: 26px; border: 1px solid var(--a-line); border-radius: 50%; background: var(--a-surface); color: var(--a-ink); }
+.projectname, .islandsign, .plateproject { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.projecttab .projectname { flex: 1; }
+.projectcount, .foldmark { flex: none; color: var(--a-ink-soft); }
+.turnref { color: var(--a-attn-ink); font-size: 12px; }
+body.pwa-app #home #deptbar, body.pwa-app #projectlegend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0;
+  padding: 4px; margin: 0 0 8px; border: 0; background: transparent; white-space: normal;
+}
+body.pwa-app #home #deptbar:empty, body.pwa-app #projectlegend:empty { display: none; }
+body.pwa-app .projectfilters .deptchip { flex: 0 1 auto; width: auto; max-width: 100%; border: 1px solid var(--a-line); border-radius: 999px; background: var(--a-surface); }
+body.pwa-app .projectfilters .deptchip[aria-pressed="true"] { border-color: var(--a-ink-soft); background: var(--a-selected); }
+body.pwa-app #projectlegend { margin: 0; padding: 8px; border-bottom: 1px solid var(--a-line-soft); }
+body.pwa-app #home #wait:has([data-turn-session]) { padding: 8px; border: 1px solid var(--a-attn-line); border-radius: 12px; }
+body.pwa-app #apvslot_wait[hidden] { display: none; }
+.turnnumber, #apvslot_wait #apvname[data-turn-number]::before { flex: none; color: var(--a-attn-ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+#apvslot_wait #apvname[data-turn-number]::before { content: attr(data-turn-number); margin-right: 6px; }
+body.pwa-app #attncards .turngo { min-width: 44px; width: auto; min-height: 44px; margin: 0; padding: 0 6px; border: 1px solid var(--a-attn-line); border-radius: 12px; background: var(--a-surface); color: var(--a-attn-ink); }
+body.pwa-app #attncards .recentrow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; text-align: left; background: var(--a-surface); color: var(--a-ink); }
+body.pwa-app #plates .plate { transform: none; width: auto; }
+body.pwa-app #plates .plate > :empty { display: none; }
+body.pwa-app #plates .plate.held .pkind { display: inline; color: var(--a-ink-soft); }
+body.pwa-app #plates .plate.held.attn .pkind { color: var(--a-attn-ink); }
+body.pwa-app #plates .plate .plateproject { flex: 0 1 auto; color: var(--a-ink-soft); }
+body.pwa-app #plates .plate .nm { flex: 1 1 auto; }
+body.pwa-app #plates .islandsign { position: absolute; max-width: min(45%, 144px); padding: 1px 5px; border: 1px solid var(--a-line); border-radius: 999px; background: var(--a-side); color: var(--a-ink-soft); font: 500 11px/16px var(--t-sans); pointer-events: none; }
+#scene3dwrap { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+body.pwa-app #attncards .attnhead:has(.turngo) .attnname { flex-basis: calc(100% - 52px); }
+body.pwa-app.wide #wait .is-selected { outline: 1px solid var(--a-ink-soft); outline-offset: -1px; }
+
+body.pwa-app #scene3d .room-wait-label {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 0 5px;
+  border: 1px solid var(--a-line);
+  border-radius: 999px;
+  background: var(--a-surface);
+  color: var(--a-ink-faint);
+  font: 500 11px/16px var(--t-sans);
+}
+
+/* スマホのホームは、部屋の下（横向きは右）で目次とカードを別々に横へ送る。 */
+#homeindex, #homecards, #homeposition, #homehint { display: none; }
+@media (orientation: portrait) {
+  /* 部屋は縮められる箱（横幅いっぱいの丈＝幅×288/512＝16:9 から 120px まで譲る）。部屋を先に広く取り、目次（94px）とカードの帯には最低の丈だけを残す:
+     - あなたの番が無い時＝帯 64px（名前だけのカード）。丈が余る形では帯が伸び、カードは下の @container homebelt の段で本文と「指示を書く」を出す。
+     - あなたの番が在る時＝帯 160px（許可のカードの見出し・要点・ボタンが切れずに入る丈）。待たせている人が前（docs/why.md）。
+     - 通知の案内（54px）が出ている間は、その分を足す。
+     閉じた折りたたみ（466×678・上下の安全域で 420px ほどしか残らない）で、部屋が 120px の正方形に縮んでいた（本人 2026-12-05）。 */
+  body.pwa-app:not(.wide)[data-view="wait"] #home { display: flex; flex-direction: column; overflow: hidden; }
+  body.pwa-app:not(.wide)[data-view="wait"] #homeoffice {
+    flex: 0 1 calc(100vw * 288 / 512); min-height: 120px; aspect-ratio: auto; margin: 0;
+  }
+  body.pwa-app:not(.wide)[data-view="wait"] #home > #wait {
+    --belt-min: 64px; --hint-min: 0px; flex: 1 0 calc(94px + var(--belt-min) + var(--hint-min));
+  }
+  body.pwa-app:not(.wide)[data-view="wait"] #home > #wait:has(#attncards > [data-turn-session], #apvslot_wait > #apvwrap.open) { --belt-min: 160px; }
+  body.pwa-app:not(.wide)[data-view="wait"] #home > #wait:has(#homehint:not(:empty)) { --hint-min: 54px; }
+}
+/* 目次の右に位置（3 / 22）・その下に帯・いちばん下に通知の案内。位置に 1 行を使わない（帯の丈を削らない）。 */
+body.pwa-app:not(.wide)[data-view="wait"] #home > #wait {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto minmax(0, 1fr) auto;
+  min-width: 0; min-height: 0; margin: 0; padding: 0 0 0 12px; border: 0;
+}
+body.pwa-app:not(.wide)[data-view="wait"] #home #homeindex { grid-area: 1 / 1; min-width: 0; }
+body.pwa-app:not(.wide)[data-view="wait"] #home #homeposition { grid-area: 1 / 2; align-self: center; }
+body.pwa-app:not(.wide)[data-view="wait"] #home #attnwrap { grid-area: 2 / 1 / 3 / 3; }
+body.pwa-app:not(.wide)[data-view="wait"] #home #homehint { grid-area: 3 / 1 / 4 / 3; }
+@media (orientation: landscape) {
+  /* 横の低い形（568×320 など）は右の列の丈が 190px ほど＝通知の案内（65px）は出さない（ヘッダーのベルの印が同じ事を言う）。 */
+  body.pwa-app:not(.wide)[data-view="wait"] #home #homehint { display: none; }
+}
+body.pwa-app:not(.wide)[data-view="wait"] #wait:has(#homeindex:not(:empty)) > #wait_title {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+body.pwa-app:not(.wide) #homeindex {
+  display: flex; flex: none; align-items: start; gap: 12px; padding: 2px 8px 4px 0;
+  overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
+}
+body.pwa-app:not(.wide) #homeindex:empty { display: none; }
+.homegroup { display: grid; flex: none; grid-template-columns: minmax(0, 1fr); width: max-content; }
+.homefaces { display: flex; gap: 2px; }
+.homegroupname { width: 0; min-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  padding: 0 2px; color: var(--a-ink-soft); font: 500 11px/1.3 var(--t-sans); }
+.homegroup.attention .homegroupname { width: auto; min-width: 0; color: var(--a-attn-ink); }
+/* 顔 1 つ＝幅 68px の升（顔 44px ＋ 下に会話の名前 2 行）。名前は全角 6 字 × 2 行で切る（全文は aria-label とカード）。
+   名前の丈は 2 行ぶんで固定＝ 1 行の名前だけの時も目次の丈が変わらない（帯が上下に動かない）。 */
+body.pwa-app .homeicon {
+  position: relative; display: grid; grid-template-rows: 44px auto; justify-items: center; align-content: start; row-gap: 2px;
+  flex: none; width: 68px; min-height: 44px; margin: 0; padding: 0; border: 0; background: transparent;
+}
+body.pwa-app .homeface {
+  display: grid; place-items: center; width: 44px; height: 44px;
+  border: 1px solid transparent; border-radius: 12px; background: var(--a-side);
+}
+body.pwa-app .homegroup.attention .homeface { border-color: var(--a-attn-line); background: var(--a-surface); }
+body.pwa-app .homeicon[aria-pressed="true"] .homeface { outline: 2px solid var(--a-ink); outline-offset: -2px; background: var(--a-selected); }
+.homename {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  width: 100%; height: 2.5em; padding: 0 1px; overflow-wrap: anywhere; text-align: center; text-wrap: balance;
+  color: var(--a-ink-soft); font: 500 11px/1.25 var(--t-sans);
+}
+.homeicon[aria-pressed="true"] .homename { color: var(--a-ink); font-weight: 600; }
+@media (orientation: landscape) and (max-height: 430px) {
+  /* 横の低い形（844×390・568×320 など）は右の列の丈が 190〜260px＝名前の 2 行を出すと帯が 100px を切る。顔だけの升へ戻す（名前は aria-label とカード）。 */
+  body.pwa-app:not(.wide) .homeicon { width: 46px; }
+  body.pwa-app:not(.wide) .homename { display: none; }
+  body.pwa-app:not(.wide) .homeicon::after { right: 4px; }
+}
+.homeicon::after, .homestate::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--a-ink-faint); }
+/* 状態の点は顔の右下（升 68px の中央に顔 44px ＝右から 12＋3px・上から 44−8−3px） */
+.homeicon::after { position: absolute; top: 33px; right: 15px; }
+[data-stage="working"].homeicon::after, .homestate[data-stage="working"]::before { background: var(--a-accent); }
+.homeicon[data-stage="attention"]::after { background: var(--a-attn); }
+[data-stage="rest"].homeicon::after, .homestate[data-stage="rest"]::before { background: var(--a-idle); }
+.homeicon canvas, .homehead canvas { display: block; width: 32px; height: auto; image-rendering: pixelated; }
+body.pwa-app:not(.wide)[data-view="wait"] #home #attnwrap {
+  display: flex; gap: 8px; flex: 1; min-width: 0; min-height: 0; overflow: auto hidden;
+  scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none;
+}
+body.pwa-app:not(.wide)[data-view="wait"] #home #attncards.on,
+body.pwa-app:not(.wide)[data-view="wait"] #homecards { display: contents; }
+body.pwa-app:not(.wide)[data-view="wait"] #apvslot_wait:not(:has(> #apvwrap.open)) { display: none; }
+body.pwa-app:not(.wide)[data-view="wait"] #home #attnwrap :is([data-turn-session], .homecard, .emptycta) {
+  flex: 0 0 calc(100% - 24px); min-width: 0; min-height: 0; max-height: 100%; margin: 0;
+  overflow: hidden auto; overscroll-behavior-y: contain; scroll-snap-align: start; scroll-snap-stop: always;
+}
+/* 末尾にも同じ停止位置を確保する（カード幅との差 24px から gap の 8px を引く）。 */
+body.pwa-app:not(.wide)[data-view="wait"] #attnwrap::after { content: ""; flex: 0 0 16px; }
+body.pwa-app:not(.wide)[data-view="wait"] #home #apvslot_wait > #apvwrap.open {
+  display: block; margin: 0; min-height: 100%; max-height: none;
+}
+body.pwa-app:not(.wide)[data-view="wait"] #home #apvslot_wait #apvview { overflow: visible; }
+body.pwa-app:not(.wide) .homecard {
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px 14px;
+  border: 1px solid var(--a-line); border-radius: 16px; background: var(--a-surface); cursor: pointer;
+}
+.homecard > * { flex: none; }
+.homehead { display: flex; align-items: center; gap: 10px; min-width: 0; }
+body.pwa-app .homeopen, body.pwa-app .homewrite { min-height: 44px; margin: 0; font: 600 15px/1.4 var(--t-sans); }
+body.pwa-app .homeopen { min-width: 0; padding: 0; text-align: left; overflow-wrap: anywhere; border: 0; background: transparent; color: var(--a-ink); }
+.homestate { display: inline-flex; align-items: center; align-self: start; gap: 6px; color: var(--a-ink-soft); font-size: 13px; }
+.homeline { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  overflow-wrap: anywhere; margin: 0; font: 14px/1.5 var(--t-sans); color: var(--a-ink-soft); }
+body.pwa-app .homewrite { margin-top: auto; border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-surface); color: var(--a-accent); }
+/* 帯の丈が足りない形（閉じた折りたたみ・Safari の中）は、カードを詰める（帯の丈で決める）:
+   196px 未満＝状態を名前の右へ／162px 未満＝近況を 1 行に／141px 未満＝「指示を書く」を畳む（カードを押すと会話が開く）／92px 未満＝名前と状態だけ。
+   「あなた待ち 0」の帯（#inboxzero）が入るカードは、詰める間は近況を畳んで帯を残す（153px 未満で「指示を書く」・102px 未満で帯も畳む）。 */
+body.pwa-app:not(.wide)[data-view="wait"] #home #attnwrap { container: homebelt / size; }
+@container homebelt (max-height: 195px) {
+  body.pwa-app:not(.wide) .homecard {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto minmax(0, 1fr);
+    align-content: start; gap: 6px 8px; padding: 10px 14px;
+  }
+  .homecard .homestate { align-self: center; }
+  .homecard > #inboxzero, .homecard .homeline, body.pwa-app .homecard .homewrite { grid-column: 1 / -1; }
+  body.pwa-app .homecard .homewrite { align-self: end; }
+  .homecard > #inboxzero { margin: 0; }
+  .homecard:has(> #inboxzero) .homeline { display: none; }
+}
+@container homebelt (max-height: 161px) {
+  .homecard .homeline { -webkit-line-clamp: 1; }
+}
+@container homebelt (max-height: 152px) {
+  body.pwa-app .homecard:has(> #inboxzero) .homewrite { display: none; }
+}
+@container homebelt (max-height: 140px) {
+  body.pwa-app:not(.wide) .homecard { grid-template-rows: auto minmax(0, 1fr); }
+  body.pwa-app .homecard .homewrite { display: none; }
+}
+@container homebelt (max-height: 101px) {
+  .homecard > #inboxzero { display: none; }
+}
+@container homebelt (max-height: 91px) {
+  body.pwa-app:not(.wide) .homecard { grid-template-rows: auto; }
+  .homecard .homeline { display: none; }
+}
+body.pwa-app:not(.wide) #homeposition { display: block; padding: 0 12px 0 8px; text-align: right; white-space: nowrap;
+  color: var(--a-ink-soft); font: 12px/1.3 var(--t-mono); }
+body.pwa-app:not(.wide) #homehint:not(:empty) { display: block; flex: none; margin-right: 12px; }
+body.pwa-app:not(.wide) #homehint .pushhint { margin: 0; }

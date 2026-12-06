@@ -21,9 +21,9 @@ test("clock: 固定ページは時間帯に依らず同じ段（?t は経過秒�
   const clock = await isolatedClock("?t=61200", `
     const Date = class { constructor() { throw new Error("frozen page must not read a clock"); } };
   `);
-  assert.equal(clock.roomLightStage(), "morning");      // localHour() の固定値 11 時
+  assert.equal(clock.roomLightStage(), "day");      // localHour() の固定値 11 時
   clock.setTime(0);
-  assert.equal(clock.roomLightStage(), "morning");
+  assert.equal(clock.roomLightStage(), "day");
   assert.equal(clock.localHour(), 11, "iso の固定時刻の既定値を変えない");
 });
 

@@ -1,24 +1,10 @@
-// R99: コックピットの俯瞰オフィス（論理 184×160・×2〜×4 の整数倍）の間取りと配置を決める純関数。
-//
-// R98 の帯（ui/core/stripLayout.js）との違いは視点だけではない。帯は「1 行の情報」だったが、
-// こちらは**部屋そのもの**＝机・受付・ラウンジ・会議室が固定の場所に在り、人がそこへ入る。
-// なので間取りは可変幅ではなく**固定**（整数倍の掟があり、割合で縮めるとドットが滲む。
-// 倍率は形状で選ぶ整数＝roomScale。×2 でも入らない画面は CSS が横スクロールで逃がす）。
-//
-// ここが決めるのは「誰がどこに立つか」「家具がどこに在るか」「誰が何色か（添字）」だけ。**どう見えるか**は
-// ui/cockpit/room.js、**どのコマか・どの印か**は ui/core/pxtop.js、**どう歩くか**は ui/core/pxwalk.js。
-// DOM・時刻・乱数には触らない（tools/js_layer_lint.py）。
-//
-// 間取り（論理 px・左上原点）:
-//   y 0–15    壁（窓 3 枚・時計・掲示板）
-//   y 16–43   奥: ソファ（ラウンジ）／ ガラスの会議室 ／ ラック・ロッカー（前に外部社員が立つ）
-//   y 45–126  仕事場 3×3 ＝ 9 席。右 x135 から先は通路と給湯・ボード
-//   y 128–    手前: 受付カウンター（確認待ちが並ぶ）
-//   y 157–159 手前の壁。右寄り x 150..167 に扉（人はここから入って出る）
-// 人が歩く通路と歩き方は ui/core/pxwalk.js（家具の足元はこの表の foot／solid が正本）。
-import { needsAttention, vendorOf, zoneOf as worldZoneOf } from "./world.js";
+// 512×288（16:9）のオフィス。壁の窓から手前へ、左に4列×3段の机、
+// 右上にガラス会議室とラック、右中段にソファと2列×2段のベンチを置く。
+// 手前は左から受付・立ち待ち・扉・植物。座標は左上原点の論理ドット。
+// 家具の足元と立ち位置を pxwalk が読み、描画は cockpit/room.js が受け持つ。
+import { cleanWait, needsAttention, vendorOf, zoneOf as worldZoneOf } from "./world.js";
 import { activityKind, roomArchetype } from "./archetype.js";
-import { sessionKind, withKindFields } from "./kind.js";
+import { sessionKind, waitMinutes, withKindFields } from "./kind.js";
 import { isReadVerb, TOP_READ_TOOLS } from "./pxtop.js";
 // errand.js も pxroom を import する（tintHash）＝循環。どちらも相手の値を**関数の中でだけ**読む（読み込み時には触らない）ので
 // ESM の循環で壊れない。読み込み時に使う値（定数）をここで errand から取らないこと。
@@ -26,45 +12,35 @@ import { evidenceTime } from "./errand.js";
 
 /** 部屋の寸法と、机の並びの決め（design/room.js と同じ数字＝見た目の検討はあちらで回す） */
 export const ROOM = Object.freeze({
-  w: 184,
-  h: 160,
-  // 既定の倍率（3 カラムの ×3＝552×480・golden cockpit.png）。形状ごとの倍率は roomScale が決める
-  scale: 3,
-  robot: Object.freeze({ w: 12, h: 16 }),
+  w: 512,
+  h: 288,
+  // 既定の倍率（1440 幅の 3 カラムで ×1）。形状ごとの倍率は roomScale が決める
+  scale: 1,
+  robot: Object.freeze({ w: 24, h: 32 }),
   desk: Object.freeze({
-    cols: 3, rows: 3, w: 30, h: 7,
-    // 縦 27 = 天板・引き出し 15 ＋ 上半身 11 ＋ 段間 1。26 を切ると引き出しが次の段の人と重なる。
-    pitchX: 40, pitchY: 27, gridX: 16, gridY: 45, sitDy: 11,
+    cols: 4, rows: 3, w: 60, h: 14,
+    // 列の左右に12ドットを空け、段間に歩ける床を残す。
+    pitchX: 72, pitchY: 56, gridX: 20, gridY: 64, sitDy: 22,
   }),
 });
 
-/** 席数。これを超えたセッションは受付の standby へ回す（台帳には全員出る）。 */
+/** 席数。これを超えたセッションは待機場所の立ち枠へ回す（台帳には全員出る）。 */
 export const SEATS = ROOM.desk.cols * ROOM.desk.rows;
 
 /**
- * 人（12×16 のセル）の足の矩形。セルの左上からの相対 [x, y, w, h]＝下 2 行の両足（cells.js の脚の列）。
+ * 人（24×32 のセル）の足の矩形。セルの左上からの相対 [x, y, w, h]＝左右の靴（列 6..17）とすねを含む下 4 行。
  * 家具の足元（FURNITURE[].foot）とこれが重なったら、人が家具にめり込んで見える。
  */
-export const ROBOT_FOOT = Object.freeze([3, 14, 6, 2]);
+export const ROBOT_FOOT = Object.freeze([6, 28, 12, 4]);
+
+/** 右手前の壁にはめた扉。足元は最上行の中央。 */
+export const DOOR = Object.freeze({ x: 428, y: 280, w: 36, h: 8 });
+
+/** ガラスタイルの手前の框で歩いて通れる矩形 [x, y, w, h]。 */
+export const GLASS_OPENING = Object.freeze([410, 76, 24, 4]);
 
 /**
- * 扉（手前の壁の右寄り・タイル door 18×4＝委譲の契約・論理 (150,156)）。**寸法と位置の正本**（tools/px_lint.py の ⑥ と
- * tests/pxroom_tiles.test.mjs が door タイルと突き合わせる）。タイルの最上行（y 156）は床の上の框（鋼の線）、
- * 下の 3 行（y 157..159）は壁の帯の中の開口（マットは最下の行）。
- * 人は扉から入って扉から出る（ui/core/pxwalk.js の DOOR_XY＝足元の中心は最上行の中央）。床の障害物ではない（foot なし）。
- */
-export const DOOR = Object.freeze({ x: 150, y: 156, w: 18, h: 4 });
-
-/**
- * 会議室のガラス（タイル glassWallDoor 64×26・論理 (58,16)）の手前の框の開口 [x, y, w, h]。**開口の正本**。
- * タイル内 x 50..61（委譲の契約＝pxroom.test.js がピン留め）＝論理 x 108..119・y は框の行（足元の 2 行）。
- * 足元（foot／solid）はここを空けて切り分けてある（開口から会議室の卓の奥へ歩いて入る）。ドットの開口が
- * これと一致するかは tools/px_lint.py の ⑥ と tests/pxroom_tiles.test.mjs が見る。
- */
-export const GLASS_OPENING = Object.freeze([108, 38, 12, 2]);
-
-/**
- * i 番目の席。`robot` は座る人の左上（上半身 11px だけが天板の上に出る）。
+ * i 番目の席。`robot` は座る人の左上（上半身 22px だけが天板の上に出る）。
  * @param {number} i 0..SEATS-1
  */
 export function deskAt(i) {
@@ -73,7 +49,7 @@ export function deskAt(i) {
   const row = Math.floor(i / D.cols);
   const x = D.gridX + col * D.pitchX;
   const y = D.gridY + row * D.pitchY;
-  return { i, x, y: y + D.sitDy, w: D.w, h: D.h, robot: { x: x + 5, y } };
+  return { i, x, y: y + D.sitDy, w: D.w, h: D.h, robot: { x: x + 10, y } };
 }
 
 /** 席・ソファ・会議室の座標表（描画側が「空席の椅子」を描くために使う） */
@@ -124,56 +100,54 @@ const G = (dx, dy, w, h, alpha, step) => [dx, dy, w, h, alpha, step];
 
 /** 机の上の小物（全席に同じ物を反復しない＝design/README.md の掟）。席番号 → [id, tile, dx, dy] */
 const DESK_ITEMS = Object.freeze({
-  0: [["deskMug0", "mug", 1, -3]],
-  3: [["deskBooks3", "books", 0, -3]],
-  5: [["deskPaper5", "paper", 1, -2]],
-  7: [["deskMug7", "mug", 1, -3]],
+  0: [["deskMug0", "mug", 2, -6]],
+  3: [["deskBooks3", "books", 0, -6]],
+  5: [["deskPaper5", "paper", 2, -4]],
+  7: [["deskMug7", "mug", 2, -6]],
 });
 
+const BENCHES = [154, 196].flatMap((y) => [324, 420].map((x) => ({ x, y })));
 export const FURNITURE = Object.freeze([
-  F("window0", "window", 6, 1, "back", "glass", null),
-  F("window1", "window", 36, 1, "back", "glass", null),
-  F("window2", "window", 66, 1, "back", "glass", null),
-  F("wallClock", "wallClock", 109, 2, "back", null, null),
-  F("bookshelf", "bookshelf", 121, 1, "back", null, null),
-  F("bulletin", "bulletin", 138, 1, "back", "paper", null),
+  F("window0", "window", 12, 2, "back", "sky", null),
+  F("window1", "window", 80, 2, "back", "sky", null),
+  F("window2", "window", 320, 2, "back", "sky", null),
+  F("window3", "window", 388, 2, "back", "sky", null),
+  F("window4", "window", 454, 2, "back", "sky", null),
+  F("wallClock", "wallClock", 280, 4, "back", null, null),
+  F("bookshelf", "bookshelf", 144, 2, "back", null, null),
+  F("bulletin", "bulletin", 182, 2, "back", "paper", null),
   // 扉は壁の帯の上（壁は表より前の手続きの塗り＝その後に置く）。人が通り抜ける＝足元なし
   F("door", "door", DOOR.x, DOOR.y, "back", null, null),
-  F("rug", "rug", 4, 17, "back", null, null),
-  F("sofaBack", "sofaBack", 6, 22, "back", null, [6, 22, 40, 8]),
-  // 会議室の囲い。手前の框の x 108..119（GLASS_OPENING）が開口＝足元はそこを空けて切り分ける:
+  F("rug", "rug", 336, 98, "back", null, null),
+  F("sofaBack", "sofaBack", 340, 108, "back", null, [340, 108, 80, 16]),
+  // 会議室の囲い。手前の框の x 410..433（GLASS_OPENING）が開口＝足元はそこを空けて切り分ける:
   //   foot＝框の開口より左 ／ solid＝框の開口より右・左右の柱（框の上まで）
-  F("glassWall", "glassWallDoor", 58, 16, "back", "glass", [58, 38, 50, 2], {
-    solid: [[120, 38, 2, 2], [58, 16, 1, 22], [121, 16, 1, 22]],
+  F("glassWall", "glassWallDoor", 310, 32, "back", "glass", [310, 76, 100, 4], {
+    solid: [[434, 76, 4, 4], [310, 32, 2, 44], [436, 32, 2, 44]],
   }),
-  F("plantLounge", "plant", 48, 22, "back", null, [48, 22, 8, 13]),
-  F("plantGlass", "plant", 124, 23, "back", null, [124, 23, 8, 13]),
-  F("rackOn", "rackOn", 145, 18, "back", null, [145, 18, 9, 21]),
-  F("rackOff", "rackOff", 155, 18, "back", null, [155, 18, 9, 21]),
-  F("locker", "locker", 166, 16, "back", null, [166, 16, 13, 22]),
-  F("whiteboard", "whiteboard", 147, 45, "back", "paper", [147, 45, 24, 16]),
-  // 給湯台の床の暖色（ペンダントの光だまり）。台より先に塗る＝台の上には乗らない
-  F("coffeeStation", "coffeeStation", 147, 76, "back", null, [147, 76, 24, 21], {
-    glow: [G(1, -4, 16, 14, 0.13, 2), G(0, 24, 22, 3, 0.13, 2), G(3, 27, 20, 2, 0.13, 1)],
-  }),
-  F("plantAisle", "plant", 169, 110, "back", null, [169, 110, 8, 13]),
-  F("pendant", "pendant", 151, 66, "back", null, null),
-  ...DESKS.map((d) => F(`chair${d.i}`, "chair", d.robot.x + 1, d.y - 9, "back", null,
-    [d.robot.x + 1, d.y - 9, 10, 9], { seat: d.i })),
+  F("plantGlass", "plant", 460, 104, "back", null, [460, 104, 16, 26]),
+  F("rackOn", "rackOn", 438, 40, "back", null, [438, 40, 18, 42]),
+  F("rackOff", "rackOff", 458, 40, "back", null, [458, 40, 18, 42]),
+  F("locker", "locker", 480, 32, "back", null, [480, 32, 26, 44]),
+  F("planningBoard", "bulletin", 228, 2, "back", "paper", null),
+  F("plantAisle", "plant", 484, 238, "back", null, [484, 238, 16, 26]),
+  ...BENCHES.map(({ x, y }, i) => F(`bench${i}`, "bench", x, y + 10, "back", null, [x, y + 10, 76, 18])),
+  ...DESKS.map((d) => F(`chair${d.i}`, "chair", d.robot.x + 2, d.y - 18, "back", null,
+    [d.robot.x + 2, d.y - 18, 20, 18], { seat: d.i })),
 
-  F("sofaSeat", "sofaSeat", 6, 31, "front", null, [6, 31, 40, 8]),
-  F("meetTable", "meetTable", 70, 30, "front", null, [70, 30, 40, 8]),
-  F("meetPaper", "paper", 75, 29, "front", null, null, { on: "meetTable" }),
-  F("meetMug", "mug", 100, 28, "front", null, null, { on: "meetTable" }),
-  F("counter", "counter", 8, 145, "front", null, [8, 145, 56, 10]),
-  F("counterBooks", "books", 10, 142, "front", null, null, { on: "counter" }),
+  F("sofaSeat", "sofaSeat", 340, 126, "front", null, [340, 126, 80, 16]),
+  F("meetTable", "meetTable", 334, 60, "front", null, [334, 60, 80, 16]),
+  F("meetPaper", "paper", 344, 58, "front", null, null, { on: "meetTable" }),
+  F("meetMug", "mug", 394, 56, "front", null, null, { on: "meetTable" }),
+  F("counter", "counter", 16, 260, "front", null, [16, 260, 112, 20]),
+  F("counterBooks", "books", 20, 254, "front", null, null, { on: "counter" }),
   // 卓上灯がカウンターに落とす光（灯の足元の左 1px から 6px）
-  F("taskLamp", "taskLamp", 58, 136, "front", null, null, { on: "counter", glow: [G(-1, 9, 6, 1, 0.35, 2)] }),
+  F("taskLamp", "taskLamp", 116, 242, "front", null, null, { on: "counter", glow: [G(-2, 18, 12, 2, 0.35, 2)] }),
   ...DESKS.flatMap((d) => [
-    F(`desk${d.i}`, "desk", d.x, d.y, "front", null, [d.x, d.y, 30, 13], { seat: d.i }),
+    F(`desk${d.i}`, "desk", d.x, d.y, "front", null, [d.x, d.y, 60, 26], { seat: d.i }),
     // 点いた画面の光が天板に乗る 1px（机の後・モニタの前＝先に置くと天板に隠れ、後に置くとモニタの脚に乗る）
-    F(`monitor${d.i}`, "monitorOff", d.x + 18, d.y - 9, "front", null, null,
-      { seat: d.i, lit: "monitorOn", on: `desk${d.i}`, glow: [G(-1, 9, 11, 1, 0.35, 2)] }),
+    F(`monitor${d.i}`, "monitorOff", d.x + 36, d.y - 18, "front", null, null,
+      { seat: d.i, lit: "monitorOn", on: `desk${d.i}`, glow: [G(-2, 18, 22, 2, 0.35, 2)] }),
     ...(DESK_ITEMS[d.i] || []).map(([id, tile, dx, dy]) =>
       F(id, tile, d.x + dx, d.y + dy, "front", null, null, { seat: d.i, on: `desk${d.i}` })),
   ]),
@@ -186,7 +160,7 @@ export const FURNITURE = Object.freeze([
  *          （"sofaSeat"・"meetTable"・"counter"。`on` を持つ小物は載せ台の段）
  *   depth  段の家具の足元（footRects）の下端（y+h の最大・論理 px）
  *   ids    段に入る家具の id（FURNITURE の順＝段の中の塗る順）
- * 並びは depth の昇順（奥 → 手前）。**人は足元の中心の y（左上 y + 15＝ROBOT_FOOT の中心・pxwalk.footOf）が
+ * 並びは depth の昇順（奥 → 手前）。**人は足元の中心の y（左上 y + 30＝ROBOT_FOOT の中心・pxwalk.footOf）が
  * depth より小さければ段より先（奥）に、そうでなければ段の後（手前）に描く**＝座っている人・卓やカウンターの
  * 向こうに立つ人は腰から下が隠れ、通路を歩く人は什器の手前に出る（pxroom.test.js が全ての枠と通路で確かめる）。
  */
@@ -219,19 +193,18 @@ const slot = (x, y, at = []) => Object.freeze({ x, y, at: Object.freeze(at) });
 export const SLOTS = Object.freeze({
   /** 机（席番号＝添字）。座る人の左上。 */
   desk: Object.freeze(DESKS.map((d) => slot(d.robot.x, d.robot.y, [`desk${d.i}`, `chair${d.i}`]))),
-  /** 受付の待ち位置（前から順に）。先頭 3 枠はカウンターの向こう、残りは手前の列。 */
-  queue: Object.freeze([
-    slot(15, 132, ["counter"]), slot(32, 132, ["counter"]), slot(49, 132, ["counter"]),
-    slot(76, 134), slot(93, 134), slot(110, 134), slot(127, 134), slot(144, 134), slot(161, 134),
-  ]),
+  /** 受付の待ち位置（前から順に）。5 人ともカウンターの向こうに並ぶ。 */
+  queue: Object.freeze([8, 34, 60, 86, 112].map((x) => slot(x, 234, ["counter"]))),
+  wait: Object.freeze(BENCHES.flatMap(({ x, y }) => [0, 26, 52].map((dx) => slot(x + dx, y)))),
+  standby: Object.freeze(Array.from({ length: 8 }, (_, i) => slot(172 + 32 * i, 246))),
   /** ソファの座り位置（休憩）。 */
-  lounge: Object.freeze([slot(10, 19, ["sofaSeat"]), slot(27, 19, ["sofaSeat"])]),
+  lounge: Object.freeze([slot(348, 102, ["sofaSeat"]), slot(382, 102, ["sofaSeat"])]),
   /** ガラスの会議室の立ち位置（サブエージェントが動いている人）。卓の内側に収める。 */
   meeting: Object.freeze([
-    slot(71, 18, ["meetTable"]), slot(84, 18, ["meetTable"]), slot(97, 18, ["meetTable"]),
+    slot(336, 36, ["meetTable"]), slot(362, 36, ["meetTable"]), slot(388, 36, ["meetTable"]),
   ]),
   /** 外部社員（OpenClaw 等・別の Mac の稼働体）はインフラ区画＝ラックとロッカーの前に立つ。 */
-  external: Object.freeze([slot(138, 27), slot(151, 27), slot(164, 27)]),
+  external: Object.freeze([slot(428, 54), slot(454, 54), slot(480, 54)]),
 });
 
 /**
@@ -239,57 +212,67 @@ export const SLOTS = Object.freeze({
  * 区分でも枠でもない（roomLayout は使わない＝席の割り当て・人数を変えない）。どの枠・家具の足元・散歩先同士とも重ならず、
  * 全部の机と扉から歩いて届く（ui/core/life.test.js・pxwalk.test.js の枠の組の門が見る）。
  * どれも扉から全部の枠への通り道に掛からない（入退場の人が散歩中の人に重ならない＝life.test.js の門）。
- * 最初の案（給湯台の前 134,71・ボードの左 134,46・植物の横 154,103）は縦の通路と扉の通り道の上だった（検収のレビューで見つけた）。
  */
 export const LIFE_SPOTS = Object.freeze([
-  Object.freeze({ x: 138, y: 72, name: "coffee" }),       // 給湯台の左脇
-  Object.freeze({ x: 156, y: 48, name: "board" }),        // ホワイトボードの正面
-  Object.freeze({ x: 163, y: 92, name: "plant" }),        // 通路の植物の上手
+  Object.freeze({ x: 8, y: 4, name: "window" }),
+  Object.freeze({ x: 84, y: 4, name: "windowEast" }),
+  Object.freeze({ x: 480, y: 250, name: "plant" }),
 ]);
 
-/**
- * 用事の行き先（R110-S5・ui/core/errand.js）＝働いている机の人が、いま使っている道具に連動して立ち寄る場所（人の左上・論理 px）。
- * name は errand.js の ERRAND_SPOT_OF の値と EVIDENCE_ERRAND.spot（行き先の種類）。契約は LIFE_SPOTS と同じ: 区分でも枠でもない
- *（roomLayout は使わない＝席の割り当て・人数を変えない）・どの枠・家具の足元・散歩先・ほかの行き先とも重ならない・全部の机と
- * 扉から歩いて届く・扉から全部の枠への通り道に掛からない（ui/core/life.test.js・pxwalk.test.js の門が見る）。
- *   shelf     本棚（壁掛け・FURNITURE bookshelf）の前＝いま読んでいる（Read・Grep・Glob・Explore）。足元 (128, 20) は植物と
- *             会議室の柱の奥＝最寄りの通路へ真っ直ぐ出られない＝ui/core/pxwalk.js の spurs() に枝（(138, 20) → 奥の通路）
- *   bulletin  掲示板の前＝外の情報（WebFetch・WebSearch）を見に行く（窓際はソファ・植物・ガラスで塞がっていて歩いて行けない）
- *   board     ホワイトボードの左手前＝段取りを書く（TodoWrite）。散歩の「眺めて待つ」(156, 48) とは別の点
- *   counter   受付カウンターの右端＝commit・テストの成功を紙にして出す（紙は EVIDENCE_TRAY に置く）。y は手前の列（受付の
- *             枠 3..8）と同じ 134＝足元 (70, 149) が受付の枠 3 の枝 (82, 149) へ真横につながる（計画の 135 だと最後の 1 区間が
- *             斜め（12px 横・1px 縦）になり、pxwalk.test.js の「x か y に平行」の門が落ちた）
- * ラックの前は外部社員の席の意味なので使わない。
- */
+/** 用事の行き先。受付の右には証拠の紙を納める専用の立ち位置を空ける。 */
 export const ERRAND_SPOTS = Object.freeze([
-  Object.freeze({ x: 122, y: 5, name: "shelf" }),
-  Object.freeze({ x: 134, y: 6, name: "bulletin" }),
-  Object.freeze({ x: 137, y: 47, name: "board" }),
-  Object.freeze({ x: 64, y: 134, name: "counter" }),
+  Object.freeze({ x: 144, y: 4, name: "shelf" }),
+  Object.freeze({ x: 184, y: 4, name: "bulletin" }),
+  Object.freeze({ x: 232, y: 4, name: "board" }),
+  Object.freeze({ x: 140, y: 244, name: "counter" }),
 ]);
 
+/** 頭上の印の丈（印の高さ 16＋灯との間 2＋印の跳ね 4＋人の跳ね 2・論理 px）。人の上にこれだけの余白が要る。 */
+export const MARK_ROOM = 24;
+
 /**
- * 証拠の紙（R110-S5）を置くカウンターのトレイ（紙のタイル paper 6×3 の左上・論理 px）。カウンター（8,145 56×10）の天板の上・
- * 本（10..16）と卓上灯（58..）の間。最大 3 枚＝この数（古い順に消える・置き方は ui/cockpit/room.js）。
+ * R135（本人 2026-11-15「オフィスの様子は余白がすごい。ウィンドウいっぱいに表示してほしい」）: 部屋の「人と机が居る範囲」
+ * [x, y, w, h]（論理 px）。人が立つ・座る場所の全部（席・受付・ソファ・会議室・外部の立ち位置・散歩先・用事の行き先）と机の外接矩形に、
+ * 頭上の印の丈（MARK_ROOM）を上へ足して部屋に収めたもの。窓を埋める倍率（roomFit）はこの範囲が窓に収まる最大の倍率＝範囲の外
+ *（外周の壁・窓枠の帯・扉の框）は窓の端で切ってよい。扉から出入りする途中の人は数えない（通り過ぎるだけ）。
+ */
+export const ROOM_USED = (() => {
+  const R = ROOM.robot;
+  const rects = [
+    ...Object.values(SLOTS).flat().map((s) => [s.x, s.y - MARK_ROOM, R.w, R.h + MARK_ROOM]),
+    ...[...LIFE_SPOTS, ...ERRAND_SPOTS].map((s) => [s.x, s.y - MARK_ROOM, R.w, R.h + MARK_ROOM]),
+    ...DESKS.map((d) => [d.x, d.y, d.w, d.h]),
+  ];
+  const x0 = Math.max(0, Math.min(...rects.map((r) => r[0])));
+  const y0 = Math.max(0, Math.min(...rects.map((r) => r[1])));
+  const x1 = Math.min(ROOM.w, Math.max(...rects.map((r) => r[0] + r[2])));
+  const y1 = Math.min(ROOM.h, Math.max(...rects.map((r) => r[1] + r[3])));
+  return Object.freeze([x0, y0, x1 - x0, y1 - y0]);
+})();
+
+/**
+ * 証拠の紙（R110-S5）を置くカウンターのトレイ（紙のタイルの左上・論理 px）。カウンターの天板に置く。
+ * 本と卓上灯の間。最大 3 枚＝この数（古い順に消える・置き方は ui/cockpit/room.js）。
  */
 export const EVIDENCE_TRAY = Object.freeze([
-  Object.freeze([22, 147]), Object.freeze([30, 147]), Object.freeze([38, 147]),
+  Object.freeze([44, 264]), Object.freeze([60, 264]), Object.freeze([76, 264]),
 ]);
 
 // ── ゾーン（world の語彙 → 部屋の区分）──────────────────────────────────
-const WORLD_ZONES = new Set(["desk", "queue", "lounge", "meeting", "external"]);
+const WORLD_ZONES = new Set(["desk", "wait", "queue", "lounge", "meeting", "external"]);
 const ROOM_VENDORS = new Set(["claude", "codex", "openclaw", "bot", "other"]);
 
 /**
  * 本来居たい場所の順（先頭が本来の場所・後ろが仮住まい）。どれも埋まっていたら standby
- *（受付の列の最後尾から逆向きに並ぶ・attention の絵にはしない）。確認待ちは受付の列だけ
+ *（待機ベンチの手前に立つ）。確認待ちは受付の列だけ
  *（呼んでいる人を机に座らせると、呼んでいることが絵から消える）。外部社員はラック前の枠が尽きたら、
  * 確認待ちなら受付の列（attention のまま）、そうでなければ standby（roomLayout の 3〜6）。
  */
 const CHAIN = Object.freeze({
   queue: ["queue"],
   desk: ["desk"],
-  lounge: ["lounge", "desk"],
+  wait: ["wait"],
+  lounge: ["lounge", "wait"],
   meeting: ["meeting", "desk"],
   external: ["external"],
 });
@@ -302,13 +285,13 @@ const CHAIN = Object.freeze({
  *   lounge → lounge ／ meeting（サブエージェント稼働中）→ meeting
  *   それ以外（desk・食い違って attention の無い queue）→ desk
  * 思考中（kind === "think"）は机のまま（会議室へ歩かせない。思考のコマは描画側が出す）。
- * @returns {"queue"|"desk"|"lounge"|"meeting"|"external"}
+ * @returns {"queue"|"desk"|"wait"|"lounge"|"meeting"|"external"}
  */
 export function roomZoneOf(a) {
   const z = WORLD_ZONES.has(a?.zone) ? a.zone : worldZoneOf(a);
   if (z === "external") return "external";
   if (needsAttention(a)) return "queue";
-  if (z === "lounge" || z === "meeting") return z;
+  if (z === "wait" || z === "lounge" || z === "meeting") return z;
   return "desk";
 }
 
@@ -338,13 +321,8 @@ function readPrev(prev, key) {
  * 最小の番号へ座り、予約の無い空席が尽きたときだけ予約の机を使う。戻った人は前の机が空いていればそこへ
  *（戻る人は新しく来た人より先に机を選ぶ）。`prev` が無い（固定時刻の初回・`?t=`）ときは台帳の順で決まる。
  *
- * 受付は**列**。確認待ちは前（枠 0）から並ぶ。誰かが抜けたら、その後ろの確認待ちだけが 1 つずつ前へ
- * 詰める（抜けた人より前の人は動かない・新しく呼んだ人は列の最後に付く）。standby（机・ソファ・会議室・
- * ラック前のあふれ）は**最後尾の枠から逆向き**に並ぶ＝確認待ちの人数が変わっても standby の立ち位置は
- * 動かない。standby の列の先頭は最後の枠で、机が空けば先頭から座り、残りは最後尾の側へ 1 つずつ詰める。
- * 両端から埋めて出会ったら、それ以上は overflow の人数で返す（確認待ちが優先・standby は列の後ろ＝
- * 新しく来た人から溢れる。フッターと台帳が受け持つ）。部屋の外へあふれた人も列の中の順位を持ち越す＝
- * 受付に空きができたら、あふれた順に（部屋の中の列の後ろ・新しく並んだ人より前へ）入る。
+ * 受付は確認待ち専用の列。空いた分だけ後ろの人が進む。各区画からあふれた人は
+ * 待機場所の手前に並び、そこも埋まったら行列の順位と予約席を持って部屋の外で待つ。
  *
  * @param {object} world ui/core/world.js の world
  * @param {object[]} board 台帳のグループ（プロジェクトの並び）
@@ -357,14 +335,14 @@ function readPrev(prev, key) {
  *     key は assign と同じキー（元は session、無ければ id。同じ元が 2 度出たら空いている `#n`）＝部屋の中で一意。
  *     歩行の帳簿（pxwalk.stepWalkers）と印の記録（pxtop.roomMark）はこれで人を追う（actor.id で追わない＝
  *     内訳の行は全員が同じ id を持つ）
- *     zone は "desk" | "queue" | "standby" | "lounge" | "meeting" | "external"、want は本来居たい区分
+ *     zone は "desk" | "wait" | "queue" | "standby" | "lounge" | "meeting" | "external"、want は本来居たい区分
  *     （受付の列に回った外部社員は zone "queue"・want "external"・attention true）
  *     state / kind / verb / stuckTool / age は本人の様子（台帳の行のまま）＝コマ（pxtop.topPose の読書）と
  *     印（pxtop.roomMark の ⚠・💬）の材料
  *   occupied: 人が座っている席の番号（昇順・描画側が「点いている画面」を決める）
  *   overflow: 部屋に描けなかった人数（台帳には居る）
- *   counts: 部屋に描いた人の区分ごとの人数 {desk, queue, standby, lounge, meeting, external}
- *     （受付に描いた人数＝queue＋standby。overflow は含まない）
+ *   counts: 部屋に描いた人の区分ごとの人数 {desk, wait, queue, standby, lounge, meeting, external}
+ *     （各区画の実人数。overflow は含まない）
  *   assign: 次回へ渡す割り当て { [session（無ければ id）]: {zone, slot, home} }。台帳の全員ぶん在る
  *     （overflow の人は {zone: "overflow", slot: -1, home, line, rank}。机の予約 home と、あふれた列
  *     line（"queue" | "standby"）の中の順位 rank（0＝列の先頭）を次回へ持ち越すため）
@@ -394,26 +372,26 @@ export function roomLayout(world, board = [], prev = null) {
   const pools = {};
   for (const [z, list] of Object.entries(SLOTS)) pools[z] = new Array(list.length).fill(null);
   const LINE = SLOTS.queue.length;
-  const poolOf = (zone) => (zone === "standby" ? "queue" : zone);
   const isFree = (zone, s) => {
-    const p = pools[poolOf(zone)];
+    const p = pools[zone];
     return Boolean(p) && Number.isInteger(s) && s >= 0 && s < p.length && p[s] === null;
   };
   const firstFree = (zone) => {
-    const p = pools[poolOf(zone)];
+    const p = pools[zone];
     for (let s = 0; s < p.length; s += 1) if (p[s] === null) return s;
     return -1;
   };
-  const take = (p, zone, s) => { pools[poolOf(zone)][s] = p; p.zone = zone; p.slot = s; };
-  const release = (p) => { pools[poolOf(p.zone)][p.slot] = null; p.zone = null; p.slot = -1; };
-  // 受付の列の並び＝前回の列の中の順位（0＝先頭。確認待ちの先頭は枠 0、standby の先頭は最後の枠）の順。
+  const take = (p, zone, s) => { pools[zone][s] = p; p.zone = zone; p.slot = s; };
+  const release = (p) => { pools[p.zone][p.slot] = null; p.zone = null; p.slot = -1; };
+  // 受付の列の並び＝前回の列の中の順位（受付と立ち枠は独立・どちらも 0 が先頭）の順。
   // 部屋の外へあふれていた人は持ち越した順位（部屋の中の列より後ろ＝新しく並んだ人より前）。同じ順位を持つ
   // 壊れた前回は台帳の順（安定ソート）。前回その列に居なかった人は、その後ろへ台帳の順に付く。
   const rankIn = (p, line) => {
     const pv = p.pv;
     if (pv?.zone === "overflow") return pv.line === line ? pv.rank : -1;
-    if (pv?.zone !== line || pv.slot < 0 || pv.slot >= LINE) return -1;
-    return line === "queue" ? pv.slot : LINE - 1 - pv.slot;
+    if (line === "queue" && pv?.zone === "standby" && pv.line === "queue") return pv.rank;
+    if (line === "standby" && pv?.line === "queue") return -1;
+    return pv?.zone === line && pv.slot >= 0 && pv.slot < SLOTS[line].length ? pv.slot : -1;
   };
   const lineOrder = (list, line) => [
     ...list.filter((p) => rankIn(p, line) >= 0).sort((x, y) => rankIn(x, line) - rankIn(y, line)),
@@ -428,23 +406,23 @@ export function roomLayout(world, board = [], prev = null) {
     if (!pv || pv.zone === "queue" || pv.zone === "standby") continue;
     if (CHAIN[p.want].includes(pv.zone) && isFree(pv.zone, pv.slot)) take(p, pv.zone, pv.slot);
   }
-  // 2. 仮住まい（休憩・会議があふれて机に居る人）は、本来の場所が空いたらそこへ移る
+  // 2. 仮住まい（休憩でベンチに座った人・会議から机に移った人）は、本来の場所が空いたらそこへ移る
   for (const p of people) {
     if (p.zone === null || p.zone === p.want) continue;
     const s = firstFree(p.want);
     if (s >= 0) { release(p); take(p, p.want, s); }
   }
-  // 3. 外部社員はラック前の空いた枠へ（台帳の順）。尽きたら確認待ちは受付の列（4）、それ以外は standby（6）
+  // 3. 外部社員はラック前の空いた枠へ（台帳の順）。尽きたら確認待ちは受付の列（5）、それ以外は standby（8）
   for (const p of people) {
     if (p.zone !== null || p.want !== "external") continue;
     const s = firstFree("external");
     if (s >= 0) take(p, "external", s);
   }
   // 4. 受付の列（確認待ち）: 前から詰める。前回の列の順を保つ＝抜けた人の後ろだけが前へ詰まる。
-  //    9 枠を超えた人は部屋の外（列の順位を持ち越す）
+  //    受付を超えた人は立ち枠へ回す。受付の順位を持ち越す。
   const callers = lineOrder(people.filter((p) => p.zone === null && p.call), "queue");
   callers.forEach((p, i) => (i < LINE ? take(p, "queue", i) : outside(p, "queue", i)));
-  const k = Math.min(callers.length, LINE);
+
   // 5. 残り（区分が変わった人・新しく来た人・standby に居た人）: 本来の場所 → 机 → standby 候補。
   //    机を選ぶ順＝自分の机（home）が空いている人 → standby の列の先頭から → それ以外（新しく来た人・
   //    机を取られていた人）は台帳の順。自分の机へ戻れる人を先に置く＝机を取られた人が、別の人の予約の机を
@@ -475,15 +453,16 @@ export function roomLayout(world, board = [], prev = null) {
     }
     if (p.zone === null) standby.push(p);
   }
-  // 6. standby: 受付の最後の枠から逆向きに、前回の並びを保って（列の先頭＝最後の枠に近い人から）。
-  //    確認待ちの列（前の k 枠）と出会ったら、それ以上は overflow（列の順位を持ち越す）。
-  //    5 の順は「机を選ぶ順」で、standby の列の順とは限らない（同じ home を持つ 2 人が同時に戻り、片方が
-  //    机に入れなかった等）＝standby の並びの正本はここ。外すと列が入れ替わる（性質の検査が捕まえる）
-  lineOrder(standby, "standby").forEach((p, i) => (i < LINE - k ? take(p, "standby", LINE - 1 - i) : outside(p, "standby", i)));
+  // The reception and the standing area have independent lines. Keep callers visible first.
+  const standing = [...callers.slice(LINE), ...lineOrder(standby, "standby")];
+  standing.forEach((p, i) => {
+    if (i < SLOTS.standby.length) take(p, "standby", i);
+    else if (!p.call) outside(p, "standby", i);
+  });
 
   const actors = [];
   const occupied = [];
-  const counts = { desk: 0, queue: 0, standby: 0, lounge: 0, meeting: 0, external: 0 };
+  const counts = { desk: 0, wait: 0, queue: 0, standby: 0, lounge: 0, meeting: 0, external: 0 };
   const assign = Object.create(null);
   let overflow = 0;
   for (const p of people) {
@@ -494,16 +473,18 @@ export function roomLayout(world, board = [], prev = null) {
       continue;
     }
     const a = p.a;
-    const at = SLOTS[poolOf(p.zone)][p.slot];
+    const at = SLOTS[p.zone][p.slot];
     counts[p.zone] += 1;
     if (p.zone === "desk") occupied.push(p.slot);
-    assign[p.key] = Object.freeze({ zone: p.zone, slot: p.slot, home: p.zone === "desk" ? p.slot : p.home });
+    assign[p.key] = Object.freeze({ zone: p.zone, slot: p.slot, home: p.zone === "desk" ? p.slot : p.home,
+      ...(p.line ? { line: p.line, rank: p.rank } : {}) });
     const vendor = String(a.vendor || "").toLowerCase();
     actors.push({
       key: p.key,
       id: a.id,
       session: a.session,
       projectKey: p.projectKey,
+      roomVendor: a.roomVendor || a.vendor, model: a.model,
       seat: p.zone === "desk" ? p.slot : -1,
       slot: p.slot,
       x: at.x,
@@ -512,9 +493,9 @@ export function roomLayout(world, board = [], prev = null) {
       want: p.want,
       // 未知のベンダーを claude に潰さない（描画側が「知らない」を知れるように other のまま運ぶ）
       vendor: ROOM_VENDORS.has(vendor) ? vendor : vendorOf(a),
-      // standby は確認待ちではない（受付に居ても挙手させない）。外部社員の ❗ はラックの前でも
-      // 受付の列でも出る。
-      attention: p.zone !== "standby" && needsAttention(a),
+      // 受付が満席で立ち枠に移った人も、本人が確認待ちの間は呼び続ける。
+      attention: p.call,
+      wait: p.want === "wait" ? cleanWait(a.wait) : null,
       // コマと印を決めるのは pxtop（topPose・roomMark）。材料（本人の状態）はここが運ぶ。
       // これを落とすと働いている人も待っている人も同じ絵になる（R98 で実測した落とし穴）。
       // verb＝読書のコマ・stuckTool＝⚠・age＝💬 の窓（落とすと読書・⚠・💬 が 1 件も出ないのに赤にならない＝
@@ -523,7 +504,9 @@ export function roomLayout(world, board = [], prev = null) {
       kind: a.kind,
       verb: typeof a.verb === "string" ? a.verb : "",
       stuckTool: typeof a.stuckTool === "string" ? a.stuckTool : "",
+      inferredStuck: sessionKind(a) === "stuck",
       age: Number.isFinite(a.age) ? a.age : null,
+      waitMin: waitMinutes(a),
       evidence: a.evidence || null,
       // R110-S5: 最後の工具の名前（サーバーの tool・言語に依らない＝用事の行き先・画面の模様・打鍵の速さの材料。中継には
       // 載らない＝スマホは verb から決める）と、証拠の出来事の時刻（generatedAt − ago・committed / tested だけ＝カウンターへ紙を
@@ -604,53 +587,72 @@ export function tintIndex(keys, n, prev = null) {
 }
 
 // ── 倍率と当たり（R99 Phase 4・P4-2a）─────────────────────────────────────
-/** 部屋の倍率の下限と上限（368×320 〜 736×640）。整数倍だけ＝割合の縮小・非整数のズームはしない。 */
-export const ROOM_SCALE_MIN = 2;
-export const ROOM_SCALE_MAX = 4;
-/**
- * 倍率の床（×1＝184×160）。R102-1（本人裁定 2026-09-30「狭い画面では部屋を小さく（×1）描いて全員を入れる」）:
- * スマホの PWA だけが roomScale の第 3 引数で使う（あなた待ちのカードを部屋に重ねない分、窓が ×2 に足りない形がある）。
- * ×1 でも CSS の整数倍＝端末の画素（DPR 2〜3）ではにじまない。コックピットの既定の下限は ROOM_SCALE_MIN のまま。
- */
-export const ROOM_SCALE_FLOOR = 1;
-
-/**
- * ロボの当たりの半径（CSS px）。呼ぶ側が倍率で割って論理 px にし、pickNearest へ渡す。
- * ×2 だと描いた矩形は 24×32 CSS px で押せる大きさ（44）に届かない＝矩形の縁からこの半径までを当たりにする
- *（ひとりなら縦横とも 44 以上。PWA 3D の pickAgent と同じ「最寄り」の考え方）。
- */
+/** 通常の部屋は 512×288 から 1024×576 CSS px。 */
+export const ROOM_SCALE_MIN = 1;
+export const ROOM_SCALE_MAX = 2;
+/** スマホ・狭い 2 カラムで許す最小表示（256×144 CSS px）。 */
+export const ROOM_SCALE_FLOOR = 0.5;
+/** 矩形の縁からの当たり半径（CSS px）。pickNearest に渡すときに表示倍率で割る。 */
 export const PICK_RADIUS_PX = 22;
 
 const positiveNumber = (v) => typeof v === "number" && Number.isFinite(v) && v > 0;
 
-/**
- * 眺めるモード（R110-S6・コックピットの F＝部屋だけを画面いっぱいに）だけが roomScale の第 4 引数で使う上限（×6＝1104×960）。
- * 既定の上限 ROOM_SCALE_MAX（×4）は据え置き＝3 カラムの段・PWA のピンチの上限・pxroom.test の ×4 のピンは変わらない。
- */
-export const ROOM_SCALE_WATCH_MAX = 6;
+/** 眺めるモードの最大表示（1536×864 CSS px）。 */
+export const ROOM_SCALE_WATCH_MAX = 3;
 
-/**
- * 形状で部屋の倍率を選ぶ: clamp(floor(min(availW / 184, availH / 160)), 2, 4)。
- *   availW  部屋の箱の内寸から**左の余白だけ**を引いた幅（CSS px）。右の余白は ×k の部屋が食ってよい
- *           （スマホ 390 は 374 → ×2 の 368 を置いて右は 6px。両側を引くと 3 カラムの列 584（罫 1 を除いて 583）が
- *           551 になり、×3 の 552 に 1px 足りず ×2 に落ちる）
- *   availH  部屋に使ってよい丈（CSS px）。1 列のコックピットは 480 で頭打ちにして渡す（丈を制限しないときも有限の値を渡す）
- * 数でない・有限でない・0 以下はどちらも下限（入らなければ部屋の中の横スクロールで逃がす＝最小の倍率が安全側）。
- *   min     下限（既定 ROOM_SCALE_MIN＝×2・PWA は ROOM_SCALE_FLOOR＝×1）。FLOOR〜MIN の整数でなければ ×2
- *   max     上限（既定 ROOM_SCALE_MAX＝×4・眺めるモードは ROOM_SCALE_WATCH_MAX＝×6）。MAX〜WATCH_MAX の整数でなければ ×4
- * 同じ入力なら同じ倍率（DOM・時刻に触らない）。
- * @returns {1|2|3|4|5|6}
- */
+/** 利用できる CSS 幅・高さに収まる倍率を、下限から上限まで 0.5 刻みで選ぶ。 */
 export function roomScale(availW, availH, min = ROOM_SCALE_MIN, max = ROOM_SCALE_MAX) {
-  const lo = Number.isInteger(min) && min >= ROOM_SCALE_FLOOR && min <= ROOM_SCALE_MIN ? min : ROOM_SCALE_MIN;
-  const hi = Number.isInteger(max) && max >= ROOM_SCALE_MAX && max <= ROOM_SCALE_WATCH_MAX ? max : ROOM_SCALE_MAX;
+  const lo = Number.isFinite(min) && Number.isInteger(min * 2) && min >= ROOM_SCALE_FLOOR && min <= ROOM_SCALE_MIN ? min : ROOM_SCALE_MIN;
+  const hi = Number.isFinite(max) && Number.isInteger(max * 2) && max >= ROOM_SCALE_MAX && max <= ROOM_SCALE_WATCH_MAX ? max : ROOM_SCALE_MAX;
   if (!positiveNumber(availW) || !positiveNumber(availH)) return lo;
-  const k = Math.floor(Math.min(availW / ROOM.w, availH / ROOM.h));
+  const k = Math.floor(2 * Math.min(availW / ROOM.w, availH / ROOM.h)) / 2;
   return Math.min(hi, Math.max(lo, k));
 }
 
+/** R135: roomFit が整数（端末の画素）へ切り下げてよい幅＝倍率の 4% まで（それより小さくなるなら非整数のまま）。 */
+export const ROOM_FIT_SNAP = 0.04;
+
 /**
- * 論理 px の点 (lx, ly) に一番近いロボ。距離は描いた矩形（左上 (x, y)・ROOM.robot の 12×16）の縁から測る
+ * 窓に収まる人と机の範囲・部屋全体が窓を覆う倍率のうち、小さい方を使う。
+ * 2 論理ドットに対応する端末画素数へ切り下げても 4% 以内なら、その倍率に揃える。
+ */
+export function roomFit(availW, availH, dpr = 1) {
+  if (!positiveNumber(availW) || !positiveNumber(availH)) return 0.5;
+  const [, , uw, uh] = ROOM_USED;
+  const fit = Math.min(availW / uw, availH / uh);
+  const cover = Math.max(availW / ROOM.w, availH / ROOM.h);
+  const s = Math.min(fit, cover);
+  const d = 2 * (positiveNumber(dpr) && dpr >= 1 ? dpr : 1);
+  const k = Math.floor(s * d + 1e-9);
+  return k >= 1 && k / d >= s * (1 - ROOM_FIT_SNAP) ? k / d : s;
+}
+
+/**
+ * R135: 窓の中の部屋の左上（CSS px・窓の左上が 0）。scale は roomFit の倍率（拡大中はそれより大きい）。
+ * 部屋が窓より小さい向きは中央、大きい向きは人と机の範囲（ROOM_USED）の中心を窓の中心へ置き、部屋の外（空き）が窓に入らない
+ * ところまで寄せる（窓の端は部屋の外周で埋まる）。panX・panY はそこからのずれ（指のパン）で、同じ範囲に収める。
+ * 返す { left, top, panX, panY }（pan は収めた後の値＝呼び手が持ち越す）。
+ */
+export function roomPlace(availW, availH, scale, panX = 0, panY = 0) {
+  const s = positiveNumber(scale) ? scale : 0.5;
+  const [ux, uy, uw, uh] = ROOM_USED;
+  const axis = (avail, size, used0, usedSize, pan) => {
+    const full = size * s;
+    if (full <= avail) return { at: Math.round((avail - full) / 2), pan: 0 };
+    const base = avail / 2 - (used0 + usedSize / 2) * s;
+    const lo = avail - full, hi = 0;
+    const at = Math.min(hi, Math.max(lo, base + (Number.isFinite(pan) ? pan : 0)));
+    const b = Math.min(hi, Math.max(lo, base));
+    const pixel = Math.round(at) || 0;  // -0.5..0 のパンも画面の原点 0 に揃える
+    return { at: pixel, pan: pixel - Math.round(b) };
+  };
+  const x = axis(positiveNumber(availW) ? availW : 1, ROOM.w, ux, uw, panX);
+  const y = axis(positiveNumber(availH) ? availH : 1, ROOM.h, uy, uh, panY);
+  return { left: x.at, top: y.at, panX: x.pan, panY: y.pan };
+}
+
+/**
+ * 論理 px の点 (lx, ly) に一番近いロボ。距離は描いた矩形（左上 (x, y)・ROOM.robot の 24×32）の縁から測る
  *（矩形の中は 0＝描いた所を押せば必ずその人・角の外は斜めの距離）。半径 radiusLogical より遠ければ null。
  * 同距離（重なった人の中を押した等）は**足元の y が大きい人**（手前＝後から描いて上に見えている人）→ **key の昇順**
  *（文字コード順）。入力の順には依らない。
@@ -665,7 +667,7 @@ export function pickNearest(actors, lx, ly, radiusLogical) {
   const r = typeof radiusLogical === "number" && radiusLogical >= 0 ? radiusLogical : 0;
   const r2 = r * r;
   const { w, h } = ROOM.robot;
-  const footDy = ROBOT_FOOT[1] + ROBOT_FOOT[3] / 2;   // 足元の中心の y＝左上 y + 15（pxwalk.footOf と同じ）
+  const footDy = ROBOT_FOOT[1] + ROBOT_FOOT[3] / 2;   // 足元の中心の y＝左上 y + 30（pxwalk.footOf と同じ）
   let best = null, bestD = Infinity, bestFoot = -Infinity, bestKey = "";
   for (const a of actors) {
     if (!a || typeof a !== "object" || a.leaving === true) continue;

@@ -1,6 +1,8 @@
 // サーバーとの唯一の通信口。
 // 掟: すべての fetch に X-Office-Local: 1 を付ける（GET も）。
 // これが無いと CSRF ガード（server/office_server.py の _csrf_ok）に 403 で弾かれる。
+import { settingsByKey } from "../core/settings_schema.js";
+
 const HEADERS = { "X-Office-Local": "1" };
 
 export class ApiError extends Error {
@@ -57,8 +59,25 @@ export const postInstruction = (session, text) =>
  * behavior="allow" が通るのはこの経路（loopback+CSRF＝Macの前の人間）だけ。
  */
 // R100-0: askId で「どの 1 件への回答か」を必ず言う（同じセッションで 2 件並ぶと取り違えた）。
-export const approvalReply = (session, behavior, message = "", askId = "") =>
-  api("/api/approval/reply", { method: "POST", body: { session, behavior, message, askId } });
+// R142-S1-0 ②: via＝画面の入口の記号（"app-key"＝数字キー・"app-click"＝クリック・"app-armed"＝2 回押しの 1 回目・
+// 表は server/office_funnel.py の APPROVAL_VIA）。表示と計数のためで認証ではない。省略できる最後の引数（省略時は本文に入れない）。
+export const approvalReply = (session, behavior, message = "", askId = "", via = "") =>
+  api("/api/approval/reply", {
+    method: "POST",
+    body: via ? { session, behavior, message, askId, via } : { session, behavior, message, askId },
+  });
+
+/**
+ * R142-S1-0 ②: 画面の計器（POST /api/funnel・Origin 必須）。事象名（server/office_funnel.py の UI_EVENTS）と所要の ms だけを送る
+ *（サーバーが度数の枠に丸めて ~/.claude/office_funnel.jsonl へ 1 行。本文・id は送らない）。計器の失敗で画面の操作を止めない＝例外は握る。
+ */
+export const FUNNEL_MS_MAX = 3600 * 1000;   // サーバーの上限（server/office_funnel.py の MS_MAX）と同じ。超える所要は最長の枠へ丸める
+export const postFunnel = (ev, ms = null) =>
+  api("/api/funnel", {
+    method: "POST",
+    body: Number.isFinite(ms) ? { ev, ms: Math.min(FUNNEL_MS_MAX, Math.max(0, Math.round(ms))) } : { ev },
+    keepalive: true,
+  }).catch(() => null);
 
 /** R53: そのセッションが動いている実ターミナル（ホストアプリ）を前面へ。 */
 export const focusTerminal = (session) =>
@@ -118,9 +137,23 @@ export const approveTicket = (device) =>
   api("/api/approve/enroll_ticket", { method: "POST", body: { device, projects: "*" } });
 export const approveRevoke = (device) =>
   api("/api/approve/revoke", { method: "POST", body: { device } });
+// 設定 API の既存の書式。スイッチは { on }、選択式は { 項目のキー: 値 } を送る。
+// R143-S2b: store.body（鍵の道）がある項目は、その入れ子に値を置いて送る（POST /api/boss/config の { report: { drafts } }＝新しい口を
+// 作らない）。この形の口は 200 の { ok: false }（止め札で書かなかった等）も書けなかった扱い＝呼び手がチェックを戻す。
+export const setServerSetting = async (setting, value) => {
+  const { api: path, body } = setting.store;
+  if (!Array.isArray(body)) {
+    return api(path, { method: "POST", body: setting.type === "toggle" ? { on: value } : { [setting.key]: value } });
+  }
+  const data = await api(path, { method: "POST", body: body.reduceRight((inner, key) => ({ [key]: inner }), value) });
+  if (data?.ok !== true) throw new ApiError(String(data?.error || data?.why || "not saved"), 200, path);
+  return data;
+};
+/** R142-S1-0 ①b: 今の値がサーバーにだけある設定（settings_schema の store.read）＝同じ道の GET（{ ok, on }）。
+ *  R143-S2b: read が道の文字列なら、その GET の on（GET /api/boss/drafts の on＝config_view の report.drafts）。 */
+export const getServerSetting = (setting) => api(typeof setting.store.read === "string" ? setting.store.read : setting.store.api);
 /** R87: スマホに会話（封書）を見せる許可。loopback+CSRF 配下だけ＝遠隔からは変えられない。 */
-export const setDialogRelay = (on) =>
-  api("/api/config/dialog_relay", { method: "POST", body: { on } });
+export const setDialogRelay = (on) => setServerSetting(settingsByKey.dialog, on);
 
 /**
  * R128 #4: ⚙ の Bot パネル（出勤の口の Bot）。一覧は GET（loopback＋CSRF）・登録／直し／削除／消音は Origin 必須の POST
@@ -157,8 +190,7 @@ export const getActivity = (session, { after = null, before = null } = {}) => {
 /** R85-3: PC機能パリティ（休眠プロジェクト起動・言語切替・為替レート編集）。 */
 export const launchProject = (projectId) =>
   api("/api/projects/launch", { method: "POST", body: { projectId } });
-export const setServerLang = (lang) =>
-  api("/api/lang", { method: "POST", body: { lang } });
+export const setServerLang = (lang) => setServerSetting(settingsByKey.lang, lang);
 export const fxApply = (jpyPerUsd) =>
   api("/api/status_board/fx", { method: "POST", body: { jpyPerUsd } });
 
@@ -298,8 +330,21 @@ export function poll(fetcher, onData, onOffline, intervalMs = 3000) {
 // ＝打った順に 1 本ずつ POST する（並べて投げると到着順が入れ替わり、打鍵が化ける）。
 
 export const termList = () => api("/api/term/list");
-export const termOpen = (kind, projectId, cols, rows) =>
-  api("/api/term/open", { method: "POST", body: { kind, projectId: projectId || null, cols, rows } });
+/** R144-M3-S2a: 新しく始める先の候補・使える置き場・旗の門の札（ローカル専用・パスは来ない）。 */
+export const termTargets = () => api("/api/term/targets");
+/** R144-M3-S2b-1: 会話がどこで動いているか（場所の札・読み取りだけ・ローカル専用・pid は来ない）。 */
+export const termVerdict = (kind, session, signal = null) =>
+  api(`/api/term/verdict?kind=${encodeURIComponent(kind)}&session=${encodeURIComponent(session)}`, { signal });
+/** 選び口の指定（R144-M3-S2a）: 送るのは値のある鍵だけ＝「指定しない」は鍵ごと送らない（サーバーは旗を付けない）。 */
+const TERM_OPTIONS = ["model", "effort", "remoteControl", "name", "place"];
+export const termOpen = (kind, projectId, cols, rows, options = {}) => {
+  const body = { kind, projectId: projectId || null, cols, rows };
+  for (const key of TERM_OPTIONS) {
+    const value = options?.[key];
+    if (value !== undefined && value !== null && value !== "" && value !== false) body[key] = value;
+  }
+  return api("/api/term/open", { method: "POST", body });
+};
 export const termResize = (id, cols, rows) =>
   api("/api/term/resize", { method: "POST", body: { id, cols, rows } });
 export const termClose = (id) => api("/api/term/close", { method: "POST", body: { id } });

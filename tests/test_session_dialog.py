@@ -394,7 +394,7 @@ class SealedDialogTest(unittest.TestCase):
         self.assertTrue(page["rows"])
         self.assertTrue({r["k"] for r in page["rows"]} <= {"u", "a", "tool", "res", "q", "cmd", "th"})   # R113-B: 考えは印 th だけ
         self.assertNotIn("内部思考は会話に出さない", json.dumps(page, ensure_ascii=False))       # 考えの本文は封書の中にも載せない
-        self.assertNotIn("rows", json.dumps(extra, ensure_ascii=False))       # 平文は返らない
+        self.assertNotIn('"rows"', json.dumps(extra, ensure_ascii=False))     # 平文は返らない（鍵の形で見る＝封書の base64url に「rows」の 4 字が偶然出ても落ちない）
         self.assertEqual(self.audit[-1]["kind"], "term")
         f = office.PROJECTS / "-Users-test-demo-project" / "sess-dlg00001.jsonl"
         with f.open("a", encoding="utf-8") as fh:
@@ -468,7 +468,7 @@ class SealedDialogTest(unittest.TestCase):
                           side_effect=AssertionError("cx- で Claude の transcript を探した")):
             ok, msg, extra = self._cx("c1" * 16)
         self.assertEqual((ok, msg), (True, "sealed"))
-        self.assertNotIn("rows", json.dumps(extra, ensure_ascii=False))           # 平文は返らない（封書だけ）
+        self.assertNotIn('"rows"', json.dumps(extra, ensure_ascii=False))         # 平文は返らない（封書だけ・鍵の形で見る）
         page = office.dialog_seal.unseal(self.secret, self.device, session, extra["bundle"])
         self.assertEqual((page["kind"], page["session"], page["reset"]), ("term", session, True))
         kinds = {r["k"] for r in page["rows"]}

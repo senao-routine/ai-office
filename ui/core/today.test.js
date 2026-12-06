@@ -48,3 +48,16 @@ test("今日の 1 枚: 壊れた入力でも落ちずにゼロ（読めない日
   assert.equal(todayFileName("../x"), "ai-office-today.png");
   assert.equal(todayFileName(""), "ai-office-today.png");
 });
+
+test("最長の会話は稼働分数で選び、絵はがきには種類・色・時間だけを渡す", () => {
+  const s = todaySummary({ ...digest, sessions: [
+    { sid: "s1", vendor: "claude", activeMin: 42, commits: 50 },
+    { sid: "s2", vendor: "codex", activeMin: 96, name: "private" }],
+    totals: { activeMin: 138, testsPassed: 0 } }, { colorOf: (sid) => sid === "s2" ? "#123456" : null });
+  assert.deepEqual(s.lead, { kind: "codex", hours: 1.6, tint: "#123456" });
+  assert.equal(s.tested, 0);
+  assert.equal(s.active, true);
+  assert.equal(todaySummary(digest).lead, null);
+  assert.equal(todaySummary(digest).tested, null);
+  assert.equal(todaySummary({ sessions: [{ waitingMin: 120 }] }).active, false);
+});

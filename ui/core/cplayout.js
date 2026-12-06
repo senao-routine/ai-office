@@ -48,7 +48,7 @@ export const ROOM_SCALE_MIN = PX_SCALE_MIN;
 export const ROOM_SCALE_MAX = PX_SCALE_MAX;
 /**
  * 部屋の列で部屋の相方（同じ列のもう 1 窓）に残す最低の丈（見出しの下の中身）。R110 の index.js の RECEPTION_MIN_H（200）・
- * RECEPTION_MIN_H_TIGHT（120＝受付を詰めれば ×4 が入る形だけ）・LEDGER_MIN_H（120＝名簿 2 行）＝R111-A2 から 3 カラムはここが正本
+ * RECEPTION_MIN_H_TIGHT（120＝受付を詰めれば ×2 が入る形だけ）・LEDGER_MIN_H（120＝名簿 2 行）＝R111-A2 から 3 カラムはここが正本
  *（index.js の 3 カラムの倍率は roomAvail を通す）。端末は 200（会話 1 画面の下限）
  */
 export const PARTNER_MIN_H = Object.freeze({ reception: 200, receptionTight: 120, roster: 120, terminal: 200 });
@@ -89,7 +89,7 @@ const gapOf = (e) => (fin(e.gap) && e.gap >= 0 ? e.gap : GUTTER);
 /**
  * widths を正規化する。省略（undefined）は {}。オブジェクトでない・既知のキーの値が有限の数でない（null・文字列を含む）は
  * 壊れた値＝null（呼び手が既定へ戻す）。有限の数で範囲外のものは丸めて残す（保存した後に範囲を変えても配置を捨てない）:
- * roster・reception＝240〜520 の整数／termMin＝352〜560 の整数（560＝既定なので落とす）／roomCap＝2〜4 の整数（4＝上限なし＝既定なので落とす）。
+ * roster・reception＝240〜520 の整数／termMin＝352〜560 の整数（560＝既定なので落とす）／保存形式 v1 の roomCap＝表示倍率の 2 倍（2〜4 の整数）（4＝上限なし＝既定なので落とす）。
  * 未知のキーは落とす（配置に効かない）。
  */
 function normWidths(w) {
@@ -105,8 +105,8 @@ function normWidths(w) {
       const t = Math.round(clamp(v, TERM_MIN_W_FLOOR, TERM_MIN_W_DEFAULT));
       if (t !== TERM_MIN_W_DEFAULT) out.termMin = t;
     } else {
-      const k = Math.round(clamp(v, ROOM_SCALE_MIN, ROOM_SCALE_MAX));
-      if (k !== ROOM_SCALE_MAX) out.roomCap = k;
+      const k = Math.round(clamp(v, 2 * ROOM_SCALE_MIN, 2 * ROOM_SCALE_MAX));
+      if (k !== 2 * ROOM_SCALE_MAX) out.roomCap = k;
     }
   }
   return out;
@@ -245,7 +245,7 @@ const kindIn = (n, c) => {
 };
 
 /**
- * 列の種類（中身で決まる）。office を含む→ "room"（幅 184k＋18・k は呼び手が roomScale で決める）／terminal を含み office を
+ * 列の種類（中身で決まる）。office を含む→ "room"（幅 512k＋18・k は呼び手が roomScale で決める）／terminal を含み office を
  * 含まない→ "flex"（minmax(termMin, 1fr)）／それ以外→ "fixed"（保存した px か FIXED_W_DEFAULT）。office と terminal が
  * 同じ列なら "flex"（部屋の倍率は列の実幅から）。c が 0〜2 でなければ null。
  * @returns {"room"|"flex"|"fixed"|null}
@@ -263,7 +263,7 @@ const fixedKeyOf = (n, col) => {
 /** 端末の列の最低の幅（env.termMin が数ならそれ・無ければ配置の widths.termMin・それも無ければ 560） */
 const termMinOf = (n, e) => (fin(e.termMin) ? e.termMin : n.widths.termMin ?? TERM_MIN_W_DEFAULT);
 
-/** flex の列の最低の幅。部屋と同じ列なら ×2 の部屋（184×2＋18＝386）も必ず入る幅 */
+/** flex の列の最低の幅。部屋と同じ列なら 等倍の部屋（512＋18＝530）も必ず入る幅 */
 const flexMinOf = (n, e) => {
   const t = termMinOf(n, e);
   return findIn(n, "office").col === findIn(n, "terminal").col ? Math.max(t, ROOM_W * ROOM_SCALE_MIN + ROOM_CHROME_W) : t;
@@ -275,7 +275,7 @@ const flexMinOf = (n, e) => {
  */
 const termFloorOf = (e) => (fin(e.termFloor) ? clamp(e.termFloor, TERM_MIN_W_FLOOR, TERM_MIN_W_DEFAULT) : TERM_MIN_W_FLOOR);
 
-/** 部屋の列の幅（184k＋18） */
+/** 部屋の列の幅（512k＋18） */
 const roomColW = (k) => ROOM_W * k + ROOM_CHROME_W;
 
 // ── 窓の入れ替え ────────────────────────────────────────────────────────────
@@ -338,8 +338,8 @@ export function nudgeWindow(l, id, dir) {
  * .main の升目（3 カラムだけ）。
  * @param {object} l 配置
  * @param {{k?: number, mainW?: number, gap?: number, termMin?: number}} [env]
- *   k＝今の部屋の倍率（roomScale の結果・部屋の列の幅 184k＋18・数でなければ ×3）。
- *   mainW（.main の内幅）を渡すと、保存した fixed の幅が今の画面に入らないとき（部屋 ×2＋端末の最低＋fixed＋溝 2 本 > mainW）、
+ *   k＝今の部屋の倍率（roomScale の結果・部屋の列の幅 512k＋18・数でなければ ×1）。
+ *   mainW（.main の内幅）を渡すと、保存した fixed の幅が今の画面に入らないとき（部屋 ×1＋端末の最低＋fixed＋溝 2 本 > mainW）、
  *   保存した px の列を広い方から ROSTER_W_MIN まで詰めて返す（窓を画面の外へ押し出さない・保存値は変えない）。
  *   termMin は省略時 layout.widths.termMin ?? 560。
  * @returns {{cols: string, rows: string, areas: string, area: {office: string, reception: string, terminal: string,
@@ -356,7 +356,7 @@ export function nudgeWindow(l, id, dir) {
 export function gridTemplate(l, env = {}) {
   const n = asLayout(l);
   const e = envOf(env);
-  const k = fin(e.k) && e.k >= 1 ? Math.round(e.k) : ROOM.scale;
+  const k = fin(e.k) && e.k >= 0.5 ? Math.round(2 * e.k) / 2 : ROOM.scale;
   const flexMin = flexMinOf(n, e);
   // 列の幅（px の数・flex は最低の幅・fixed の既定は 18vw を mainW で見積もる＝溢れの検査だけに使う）
   const tracks = n.cols.map((col, c) => {
@@ -436,7 +436,7 @@ function heightBudget(n, e, colH) {
   if (partner === "reception") {
     let tight = e.tight;
     if (typeof tight !== "boolean") {
-      const slack = num(colH) - usedH - ROOM_H * ROOM_SCALE_MAX;      // 部屋を ×4 にしたとき受付に残る丈
+      const slack = num(colH) - usedH - ROOM_H * ROOM_SCALE_MAX;      // 部屋を ×2 にしたとき受付に残る丈
       tight = slack >= PARTNER_MIN_H.receptionTight && slack < PARTNER_MIN_H.reception;
     }
     reserveH = tight ? PARTNER_MIN_H.receptionTight : PARTNER_MIN_H.reception;
@@ -454,13 +454,13 @@ function heightBudget(n, e, colH) {
  *   tight?: boolean}} env 呼び手が測った素の数。
  *   mainW／mainH＝.main の内寸（clientWidth／clientHeight）。gap＝溝（既定 8）。termMin＝端末の列の最低（省略時は配置の値か 560）。
  *   fixedW＝fixed の列の窓の実幅（offsetWidth・無ければ 0）。chromeH＝窓ごとの部屋以外の丈（office＝#sec-office＋#cp-setup-slot・
- *   reception＝#sec-reception・roster＝#sec-roster・terminal＝.cpsec＋.cptabbar）。tight＝受付を 120 に詰めれば ×4 が入る形か
- *  （省略時はここで index.js と同じ規則で決める: mainH − usedH − 640 が 120 以上 200 未満）。
+ *   reception＝#sec-reception・roster＝#sec-roster・terminal＝.cpsec＋.cptabbar）。tight＝受付を 120 に詰めれば ×2 が入る形か
+ *  （省略時はここで index.js と同じ規則で決める: mainH − usedH − 576 が 120 以上 200 未満）。
  * @returns {{availW: number, availH: number, usedH: number, reserveH: number}}
  *   availW＝mainW − 溝 2 本 − fixed の列の実幅の和 −（端末が別の列なら termMin）− ROOM_CHROME_W。
  *   usedH＝部屋の窓の見出し（chromeH.office）＋罫 2 ＋（相方があれば 溝 ＋ 相方の見出し ＋ 罫 2）。
  *   reserveH＝相方の最低（PARTNER_MIN_H・受付は tight なら 120）・相方が無ければ 0。
- *   availH＝clamp(mainH − usedH − reserveH, ×2 の 320, ×4 の 640)（index.js の roomAvailH の 3 カラムの枝と同じ式）。
+ *   availH＝clamp(mainH − usedH − reserveH, ×1 の 288, ×2 の 576)（index.js の roomAvailH の 3 カラムの枝と同じ式）。
  *   既定の配置では index.js の roomAvailW／roomAvailH（R110）と同じ数（ピン＝cplayout.test.js）。
  */
 export function roomAvail(l, env = {}) {
@@ -479,10 +479,10 @@ export function roomAvail(l, env = {}) {
 }
 
 // ── 境目のドラッグ ──────────────────────────────────────────────────────────
-/** 部屋の列の幅（提案）を倍率へスナップ: clamp(round((w − 18) / 184), 2, 4)。数でなければ ×2 */
+/** 部屋の列の幅（提案）を倍率へスナップ: (w − 18) / 512 を 0.5 刻みに丸めて 1〜2 に収める。数でなければ ×1 */
 export function snapRoomK(w) {
   if (!fin(w)) return ROOM_SCALE_MIN;
-  return clamp(Math.round((w - ROOM_CHROME_W) / ROOM_W), ROOM_SCALE_MIN, ROOM_SCALE_MAX);
+  return clamp(Math.round(2 * (w - ROOM_CHROME_W) / ROOM_W) / 2, ROOM_SCALE_MIN, ROOM_SCALE_MAX);
 }
 
 const withWidths = (n, patch) => {
@@ -505,11 +505,11 @@ const withWidths = (n, patch) => {
  *   pairW − gap − proposedLeftW。termFloor＝端末 40 桁の実測（px・無ければ TERM_MIN_W_FLOOR・352〜560 へ丸める）。termMin＝今の端末の最低
  *  （省略時は配置の値か 560）。env.kFit は読まない（下の room×flex の termMin は残りの幅から直接決まる）。
  * 規則（左×右の種類・左右対称）:
- *   room×flex＝k' = snapRoomK(部屋の側の提案)・端末の残り（pairW − gap − (184k'+18)）が termFloor 以上なら
- *     widths.roomCap = k'（4＝上限なしは落とす）・widths.termMin = clamp(残り, termFloor, 560)（560＝既定は落とす）＝
+ *   room×flex＝k' = snapRoomK(部屋の側の提案)・端末の残り（pairW − gap − (512k'+18)）が termFloor 以上なら
+ *     widths.roomCap = 2k'（4＝上限なしは落とす）・widths.termMin = clamp(残り, termFloor, 560)（560＝既定は落とす）＝
  *     k' が今の最低で入らないときだけ端末の最低が下がり、部屋を戻せば既定の 80 桁へ戻る。足りなければ同じ l。
  *   fixed×flex＝widths[fixed の窓] = clamp(fixed の側の提案, 240, min(520, pairW − gap − 端末の最低))・上限が 240 未満なら同じ l。
- *   room×fixed＝k' をスナップ・fixed の残り（pairW − gap − (184k'+18)）が 240 以上なら roomCap = k'・fixed = min(残り, 520)
+ *   room×fixed＝k' をスナップ・fixed の残り（pairW − gap − (512k'+18)）が 240 以上なら roomCap = 2k'・fixed = min(残り, 520)
  *    （520 を超える分は離れた flex の列が吸う）。足りなければ同じ l。
  *   fixed×fixed（office と terminal が同じ列のときだけ起きる）＝左 = clamp(提案, 240, min(520, 2 列 − 240))・右 = min(520, 2 列 − 左)
  *    （2 列の和を超えない＝離れた flex の列から取らない・520 を超える分はその列が吸う）。2 列が 480 未満なら同じ l。
@@ -531,7 +531,7 @@ export function dragColumnSplit(l, between, proposedLeftW, env = {}) {
     const floor = termFloorOf(e);
     if (rest < floor) return n;
     const termMin = Math.round(clamp(rest, floor, TERM_MIN_W_DEFAULT));
-    return withWidths(n, { roomCap: k, termMin });
+    return withWidths(n, { roomCap: 2 * k, termMin });
   }
   if ((L === "fixed" && R === "flex") || (L === "flex" && R === "fixed")) {
     const fc = L === "fixed" ? cl : cr;
@@ -545,7 +545,7 @@ export function dragColumnSplit(l, between, proposedLeftW, env = {}) {
     const k = snapRoomK(L === "room" ? leftW : rightW);
     const rest = inner - roomColW(k);
     if (rest < ROSTER_W_MIN) return n;
-    return withWidths(n, { roomCap: k, [fixedKeyOf(n, n.cols[fc])]: Math.round(Math.min(rest, ROSTER_W_MAX)) });
+    return withWidths(n, { roomCap: 2 * k, [fixedKeyOf(n, n.cols[fc])]: Math.round(Math.min(rest, ROSTER_W_MAX)) });
   }
   if (L === "fixed" && R === "fixed") {
     if (inner < ROSTER_W_MIN * 2) return n;
@@ -578,10 +578,10 @@ export function dragRowSplit(l, proposedTopH, env = {}) {
   if (A === "office" || B === "office") {
     const officeH = A === "office" ? proposedTopH : e.colH - gap - proposedTopH;
     const ch = isObj(e.chromeH) ? e.chromeH : {};
-    const k = clamp(Math.round((officeH - num(ch.office) - WIN_BORDER_H) / ROOM_H), ROOM_SCALE_MIN, ROOM_SCALE_MAX);
+    const k = clamp(Math.round(2 * (officeH - num(ch.office) - WIN_BORDER_H) / ROOM_H) / 2, ROOM_SCALE_MIN, ROOM_SCALE_MAX);
     const { usedH, reserveH } = heightBudget(n, e, e.colH);
     if (e.colH - usedH - ROOM_H * k < reserveH) return n;
-    return withWidths(n, { roomCap: k });
+    return withWidths(n, { roomCap: 2 * k });
   }
   const H = e.colH - gap;
   const lo = Math.max(SPLIT_MIN, ROW_MIN_H[A] / H);

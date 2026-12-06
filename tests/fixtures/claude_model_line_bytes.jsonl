@@ -1,0 +1,2 @@
+{"type":"assistant","message":{"model":"model-1","content":[{"type":"text","text":"step-1"}]},"effort":"high"}
+{"type":"assistant","message":{"model":"model-2","content":[{"type":"text","text":"step-2"}]},"effort":"low"}

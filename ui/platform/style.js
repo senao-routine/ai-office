@@ -8,9 +8,11 @@
 // R105（v3.0・本人裁定 2026-10-03「コックピットを含めて v3.0」）: 既定をコックピットへ。保存キーを v3 へ改名した＝
 // v2 の保存値は「選んだ」記録ではなく、起動のたびに mount の成功で書いていた値（全員が iso）なので引き継がない。
 // 以後の保存は ⚙「画面」で選んだときだけ（switchStyle）。?ui= で開いただけでは保存しない（boot.html）。
+import { settingsByKey } from "../core/settings_schema.js";
+
 export const STYLES = Object.freeze({ APP: "app", ISO: "iso", PIXEL: "pixel", COCKPIT: "cockpit" });
-export const DEFAULT_STYLE = STYLES.APP;
-export const STYLE_KEY = "aioffice.ui.v3";
+export const DEFAULT_STYLE = settingsByKey.style.default;
+export const STYLE_KEY = settingsByKey.style.store.name;
 const VALID = new Set(Object.values(STYLES));
 
 /** ?ui=<style> > localStorage > 既定(app) の順で解決する。不正値は既定へ落とす。 */

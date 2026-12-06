@@ -1,0 +1,406 @@
+{
+ "name": "R143 関所 M1 の後の入口の直し（音なしだった朝の通知を、報告の後の最初の人の発話で 1 回だけ音ありで鳴らし直す・本人 2026-11-29「発話の時に 1 回鳴らす」）の守り",
+ "mutations": [
+  {
+   "id": "BOSSM1R1",
+   "title": "音なしの朝でなくても鳴らし直す（音の鳴った朝・沈黙の朝）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if minute < RING_UNTIL and _slot_result(state, key) == \"quiet\" and not _slot_done(state, ring):\n",
+     "new": "    if minute < RING_UNTIL and _slot_result(state, key) in (\"quiet\", \"sent\", \"silent\") and not _slot_done(state, ring):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_no_ring_after_a_ringing_or_silent_morning_or_after_noon"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R2",
+   "title": "12:00 から後も鳴らし直す",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if minute < RING_UNTIL and _slot_result(state, key) == \"quiet\" and not _slot_done(state, ring):\n",
+     "new": "    if _slot_result(state, key) == \"quiet\" and not _slot_done(state, ring):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_no_ring_after_a_ringing_or_silent_morning_or_after_noon"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R3",
+   "title": "同じ日に何度も鳴らす（済みの印を見ない）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if minute < RING_UNTIL and _slot_result(state, key) == \"quiet\" and not _slot_done(state, ring):\n",
+     "new": "    if minute < RING_UNTIL and _slot_result(state, key) == \"quiet\":\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_rings_once_with_sound_at_the_first_speech"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R5",
+   "title": "鳴らし直しも音なし",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        _send(host, key, report, False, since)\n",
+     "new": "        _send(host, key, report, True, since)\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_rings_once_with_sound_at_the_first_speech"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R6",
+   "title": "開いた後でも鳴らす",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if opened:\n        return _ring_done(host, key, \"opened\")\n",
+     "new": "    if False:\n        return _ring_done(host, key, \"opened\")\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_opening_the_report_after_the_morning_stops_the_ring"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R7",
+   "title": "報告の前に開いた分も「開いた」と数える",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        if isinstance(row, dict) and row.get(\"ev\") == \"open\" and _is_num(row.get(\"ts\")) and row[\"ts\"] >= since:\n",
+     "new": "        if isinstance(row, dict) and row.get(\"ev\") == \"open\" and _is_num(row.get(\"ts\")):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_an_open_before_the_report_does_not_count"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R8",
+   "title": "何も無いのに鳴らし直す（沈黙の決まりを外す）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if report is None:\n        return _ring_done(host, key, \"silent\")\n",
+     "new": "    if False:\n        return _ring_done(host, key, \"silent\")\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_nothing_to_say_at_the_speech_stays_silent"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R9",
+   "title": "照会できない周にも照会の時刻を進める",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        return [\"ring-wait\"]                 # 照会できない周は鳴らさない（前の照会の時刻も進めない＝次の周で同じ所から）\n",
+     "new": "        with _LOCK:\n            _STATE[\"ringScan\"] = (since, now)\n        return [\"ring-wait\"]\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_a_failing_query_does_not_ring_and_is_retried"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R10",
+   "title": "照会の答えの時刻を確かめない（報告より前・今より後の発話でも鳴らす）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if not (_is_num(got.get(\"at\")) and since <= got[\"at\"] <= now):\n",
+     "new": "    if not _is_num(got.get(\"at\")):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_a_speech_outside_the_window_is_not_trusted"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R11",
+   "title": "前の照会の時刻を使わない（毎回、報告から後に更新された記録を全部開く）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        after = max(since, scan[1] - RING_OVERLAP)\n",
+     "new": "        after = since\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_rings_once_with_sound_at_the_first_speech"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R12",
+   "title": "人の発話でない行も発話と見る（サイドチェーン・isMeta）",
+   "edits": [
+    {
+     "file": "server/office_timeline.py",
+     "old": "    if not isinstance(row, dict) or row.get(\"type\") != \"user\" or row.get(\"isSidechain\") or row.get(\"isMeta\"):\n        return None\n",
+     "new": "    if not isinstance(row, dict) or row.get(\"type\") != \"user\":\n        return None\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_timeline.HumanSinceTest.test_first_human_message_after_the_report",
+      "tests.test_office_timeline.FirstSpeechTest.test_first_human_message_per_local_day"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R13",
+   "title": "報告より前の発話も数える",
+   "edits": [
+    {
+     "file": "server/office_timeline.py",
+     "old": "        if ts is not None and ts >= since and (best is None or ts < best):\n",
+     "new": "        if ts is not None and (best is None or ts < best):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_timeline.HumanSinceTest.test_first_human_message_after_the_report"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R14",
+   "title": "今より後の時刻の発話も数える",
+   "edits": [
+    {
+     "file": "server/office_timeline.py",
+     "old": "            if ts is not None and ts <= now and (best is None or ts < best):\n",
+     "new": "            if ts is not None and (best is None or ts < best):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_timeline.HumanSinceTest.test_a_time_after_now_is_not_counted"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R15",
+   "title": "更新が after より古い記録も開く",
+   "edits": [
+    {
+     "file": "server/office_timeline.py",
+     "old": "            if not stat.S_ISREG(info.st_mode) or info.st_mtime < after:\n",
+     "new": "            if not stat.S_ISREG(info.st_mode):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_timeline.HumanSinceTest.test_first_human_message_after_the_report"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R16",
+   "title": "朝の後の発話で末尾の長さを使わない（記録の全部を読む）",
+   "edits": [
+    {
+     "file": "server/office_timeline.py",
+     "old": "    for line in _tail_lines(path, tail_bytes) or ():\n",
+     "new": "    for line in _tail_lines(path, max(tail_bytes, 1 << 24)) or ():\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_timeline.HumanSinceTest.test_only_the_tail_is_read"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R17",
+   "title": "前の日の報告の時刻を基準に照会する（前の日の発話で鳴らす）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if not _is_num(since) or not midnight <= since <= now:\n",
+     "new": "    if not _is_num(since) or not 0 < since <= now:\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_a_report_from_an_earlier_day_is_not_used"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R18",
+   "title": "鳴らし直しの結果を数の記録に残さない（次の関所の材料が無い）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    _append_stat(host, {\"ev\": \"ring\", \"res\": result})\n",
+     "new": "    pass\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_rings_once_with_sound_at_the_first_speech"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R19",
+   "title": "読めない記録があった周も照会の時刻を進める",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if got.get(\"unreadable\") == 0:           # 読めない記録があった周は照会の時刻を進めない（その記録の発話を次の周も拾える）\n",
+     "new": "    if True:\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_an_unreadable_record_keeps_the_query_position"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R20",
+   "title": "鳴らす直前に開いたかを見直さない（数を作っている間に開いても鳴らす）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if again is not False:\n",
+     "new": "    if False:\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_an_open_while_counting_stops_the_ring"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSM1R21",
+   "title": "鳴らす前に済みの印を書かない（鳴らした直後に落ちると二度鳴る）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    _mark_slot(host, key, \"pending\")         # 鳴らす前に済みの印（鳴らした直後に常駐が落ちても、作り直した常駐が同じ日に二度鳴らさない）\n",
+     "new": "    pass\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.RingTest.test_the_mark_is_saved_before_ringing"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  }
+ ]
+}

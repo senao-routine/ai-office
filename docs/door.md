@@ -271,7 +271,8 @@ daemon: scan_office() が door_employees() を OpenClaw の隣に合流（例外
 
 ### 消音（鳴らさないだけ）
 - 状態は台帳の `muted`（不変条件 9＝ファイル・daemon を作り直しても効く）。行に `muted`（§2）。
-- **鳴らさないもの（Mac）**: daemon の知らせ（`_watch_once`＝`attention_diff` の新しい ❗・`secretary_nudges` の待たせすぎ・`build_morning_report` の朝のまとめ）と、
+- **鳴らさないもの（Mac）**: daemon の知らせ（`_watch_once`＝`attention_diff` の新しい ❗・`secretary_nudges` の待たせすぎ・ボスの朝の通知＝`office_boss.morning_report`
+  〔R143-S1a-3・名簿の写しの `quiet`・旧 `build_morning_report` は撤去〕）と、
   画面の音（`ui/platform/sound.js` の chime と door）・画面の通知（`ui/hud/tray.js` の `Notification`）。消音の集合は daemon が `_quiet_sessions`（employees の
   bot- の行で `muted` が true・id の形も確かめる）、画面が `ui/hud/board.js` の `mutedSessions` で作り、様式の apply が `built.muted` に添える
   （`buildWorld` はスマホの束と共有＝そこには足さない）。

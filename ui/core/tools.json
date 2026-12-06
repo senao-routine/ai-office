@@ -1,0 +1,27 @@
+[
+  {
+    "id": "claude",
+    "label": "Claude Code",
+    "models": [
+      { "id": "claude-fable-5-2", "short": "Fable 5.2", "efforts": ["low", "medium", "high", "xhigh", "max"] },
+      { "id": "claude-opus-5-5", "short": "Opus 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"] },
+      { "id": "claude-sonnet-5-5", "short": "Sonnet 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"] },
+      { "id": "claude-haiku-5-5", "short": "Haiku 5.5", "efforts": ["low", "medium", "high", "xhigh", "max"] }
+    ],
+    "efforts": ["low", "medium", "high", "xhigh", "max"],
+    "permissionModes": ["manual", "acceptEdits", "plan", "auto"]
+  },
+  {
+    "id": "codex",
+    "label": "Codex",
+    "models": [
+      { "id": "gpt-6.2-astra", "short": "6.2 Astra", "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"] },
+      { "id": "gpt-6.2-sol", "short": "6.2 Sol", "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"] },
+      { "id": "gpt-6-luna", "short": "6 Luna", "efforts": ["low", "medium", "high", "xhigh", "max"] }
+    ],
+    "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"]
+  },
+  { "id": "openclaw", "label": "OpenClaw", "models": [], "efforts": [] },
+  { "id": "bot", "label": "Bot", "models": [], "efforts": [] },
+  { "id": "antigravity", "label": "Antigravity", "models": [], "efforts": [] }
+]

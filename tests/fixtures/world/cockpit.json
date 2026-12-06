@@ -90,6 +90,11 @@
    "dept": "ショップ",
    "role": "フロント",
    "disp": "ショップ",
+   "wait": {
+    "k": "turn",
+    "n": 1,
+    "lane": "verify-heavy"
+   },
    "evidence": {
     "kind": "failed",
     "ago": 60
@@ -535,7 +540,12 @@
    "role": "cli",
    "vendor": "codex",
    "tokens": 48000,
-   "disp": "型エラーの修正"
+   "disp": "型エラーの修正",
+   "wait": {
+    "k": "turn",
+    "n": 2,
+    "lane": "verify-heavy"
+   }
   },
   {
    "session": "cx-cp0000000000b1",
@@ -596,6 +606,138 @@
    "disp": "データ整形 2号"
   },
   {
+   "session": "cx-cp0000000000d0",
+   "cwd": "/Users/test/work/data-pipe",
+   "branch": "main",
+   "title": "検査",
+   "age": 310,
+   "mtime": 1790199690.0,
+   "state": "waiting",
+   "kind": "said",
+   "verb": "報告中",
+   "target": "",
+   "feed": [
+    "報告中"
+   ],
+   "skills": [],
+   "minions": 0,
+   "pending": false,
+   "listening": true,
+   "lastSaid": "",
+   "lastOrder": "",
+   "question": "",
+   "approvalMin": 0,
+   "stuckTool": "",
+   "dept": "検査",
+   "role": "cli",
+   "vendor": "codex",
+   "tokens": 0,
+   "err": {
+    "k": "limit",
+    "ago": 310
+   },
+   "disp": "検査",
+   "wait": {
+    "k": "quota"
+   }
+  },
+  {
+   "session": "cx-cp0000000000d1",
+   "cwd": "/Users/test/work/data-pipe",
+   "branch": "main",
+   "title": "検査",
+   "age": 311,
+   "mtime": 1790199689.0,
+   "state": "waiting",
+   "kind": "said",
+   "verb": "報告中",
+   "target": "",
+   "feed": [
+    "報告中"
+   ],
+   "skills": [],
+   "minions": 0,
+   "pending": false,
+   "listening": true,
+   "lastSaid": "",
+   "lastOrder": "",
+   "question": "",
+   "approvalMin": 0,
+   "stuckTool": "",
+   "dept": "検査",
+   "role": "cli",
+   "vendor": "codex",
+   "tokens": 0,
+   "disp": "検査 2号",
+   "wait": {
+    "k": "idle"
+   }
+  },
+  {
+   "session": "cx-cp0000000000d2",
+   "cwd": "/Users/test/work/data-pipe",
+   "branch": "main",
+   "title": "検査",
+   "age": 312,
+   "mtime": 1790199688.0,
+   "state": "waiting",
+   "kind": "said",
+   "verb": "報告中",
+   "target": "",
+   "feed": [
+    "報告中"
+   ],
+   "skills": [],
+   "minions": 0,
+   "pending": false,
+   "listening": true,
+   "lastSaid": "",
+   "lastOrder": "",
+   "question": "",
+   "approvalMin": 0,
+   "stuckTool": "",
+   "dept": "検査",
+   "role": "cli",
+   "vendor": "codex",
+   "tokens": 0,
+   "disp": "検査 3号",
+   "wait": {
+    "k": "idle"
+   }
+  },
+  {
+   "session": "cx-cp0000000000d3",
+   "cwd": "/Users/test/work/data-pipe",
+   "branch": "main",
+   "title": "検査",
+   "age": 313,
+   "mtime": 1790199687.0,
+   "state": "waiting",
+   "kind": "said",
+   "verb": "報告中",
+   "target": "",
+   "feed": [
+    "報告中"
+   ],
+   "skills": [],
+   "minions": 0,
+   "pending": false,
+   "listening": true,
+   "lastSaid": "",
+   "lastOrder": "",
+   "question": "",
+   "approvalMin": 0,
+   "stuckTool": "",
+   "dept": "検査",
+   "role": "cli",
+   "vendor": "codex",
+   "tokens": 0,
+   "disp": "検査 4号",
+   "wait": {
+    "k": "idle"
+   }
+  },
+  {
    "session": "fc-cp0000000000c1",
    "cwd": "/Users/test/work/research-lab",
    "branch": "main",
@@ -632,7 +774,7 @@
   },
   "codex": {
    "connected": true,
-   "n": 3,
+   "n": 7,
    "reason": ""
   },
   "openclaw": {
@@ -741,7 +883,12 @@
     }
    ],
    "title": "",
-   "disp": "ショップ"
+   "disp": "ショップ",
+   "wait": {
+    "k": "turn",
+    "n": 1,
+    "lane": "verify-heavy"
+   }
   },
   {
    "projectId": "87f5d20555b8",
@@ -1355,7 +1502,12 @@
     }
    ],
    "title": "型エラーの修正",
-   "disp": "型エラーの修正"
+   "disp": "型エラーの修正",
+   "wait": {
+    "k": "turn",
+    "n": 2,
+    "lane": "verify-heavy"
+   }
   },
   {
    "projectId": "4c1a2b412dd0",
@@ -1442,6 +1594,190 @@
    "disp": "データ整形"
   },
   {
+   "projectId": "1a4a0f045308",
+   "session": "cx-cp0000000000d0",
+   "vendor": "codex",
+   "name": "検査",
+   "role": "cli",
+   "cwd": "/Users/test/work/data-pipe",
+   "crew": 1,
+   "state": "waiting",
+   "kind": "said",
+   "verb": "報告中",
+   "tool": "",
+   "target": "",
+   "age": 310,
+   "minions": 0,
+   "minionsLive": 0,
+   "pending": false,
+   "listening": true,
+   "attention": false,
+   "approvalMin": 0,
+   "question": "",
+   "stuckTool": "",
+   "ask": null,
+   "lastSaid": "",
+   "feed": [
+    "報告中"
+   ],
+   "sessions": [
+    {
+     "session": "cx-cp0000000000d0",
+     "vendor": "codex",
+     "state": "waiting",
+     "age": 310,
+     "attention": false,
+     "minions": 0,
+     "pending": false,
+     "listening": true
+    }
+   ],
+   "title": "検査",
+   "err": {
+    "k": "limit",
+    "ago": 310
+   },
+   "disp": "検査",
+   "wait": {
+    "k": "quota"
+   }
+  },
+  {
+   "projectId": "2dcc042f0e1f",
+   "session": "cx-cp0000000000d1",
+   "vendor": "codex",
+   "name": "検査",
+   "role": "cli",
+   "cwd": "/Users/test/work/data-pipe",
+   "crew": 1,
+   "state": "waiting",
+   "kind": "said",
+   "verb": "報告中",
+   "tool": "",
+   "target": "",
+   "age": 311,
+   "minions": 0,
+   "minionsLive": 0,
+   "pending": false,
+   "listening": true,
+   "attention": false,
+   "approvalMin": 0,
+   "question": "",
+   "stuckTool": "",
+   "ask": null,
+   "lastSaid": "",
+   "feed": [
+    "報告中"
+   ],
+   "sessions": [
+    {
+     "session": "cx-cp0000000000d1",
+     "vendor": "codex",
+     "state": "waiting",
+     "age": 311,
+     "attention": false,
+     "minions": 0,
+     "pending": false,
+     "listening": true
+    }
+   ],
+   "title": "検査",
+   "disp": "検査 2号",
+   "wait": {
+    "k": "idle"
+   }
+  },
+  {
+   "projectId": "48d075e25a07",
+   "session": "cx-cp0000000000d2",
+   "vendor": "codex",
+   "name": "検査",
+   "role": "cli",
+   "cwd": "/Users/test/work/data-pipe",
+   "crew": 1,
+   "state": "waiting",
+   "kind": "said",
+   "verb": "報告中",
+   "tool": "",
+   "target": "",
+   "age": 312,
+   "minions": 0,
+   "minionsLive": 0,
+   "pending": false,
+   "listening": true,
+   "attention": false,
+   "approvalMin": 0,
+   "question": "",
+   "stuckTool": "",
+   "ask": null,
+   "lastSaid": "",
+   "feed": [
+    "報告中"
+   ],
+   "sessions": [
+    {
+     "session": "cx-cp0000000000d2",
+     "vendor": "codex",
+     "state": "waiting",
+     "age": 312,
+     "attention": false,
+     "minions": 0,
+     "pending": false,
+     "listening": true
+    }
+   ],
+   "title": "検査",
+   "disp": "検査 3号",
+   "wait": {
+    "k": "idle"
+   }
+  },
+  {
+   "projectId": "51328e03beb6",
+   "session": "cx-cp0000000000d3",
+   "vendor": "codex",
+   "name": "検査",
+   "role": "cli",
+   "cwd": "/Users/test/work/data-pipe",
+   "crew": 1,
+   "state": "waiting",
+   "kind": "said",
+   "verb": "報告中",
+   "tool": "",
+   "target": "",
+   "age": 313,
+   "minions": 0,
+   "minionsLive": 0,
+   "pending": false,
+   "listening": true,
+   "attention": false,
+   "approvalMin": 0,
+   "question": "",
+   "stuckTool": "",
+   "ask": null,
+   "lastSaid": "",
+   "feed": [
+    "報告中"
+   ],
+   "sessions": [
+    {
+     "session": "cx-cp0000000000d3",
+     "vendor": "codex",
+     "state": "waiting",
+     "age": 313,
+     "attention": false,
+     "minions": 0,
+     "pending": false,
+     "listening": true
+    }
+   ],
+   "title": "検査",
+   "disp": "検査 4号",
+   "wait": {
+    "k": "idle"
+   }
+  },
+  {
    "projectId": "80a0a51c2a88",
    "session": "fc-cp0000000000c1",
    "vendor": "futurecli",
@@ -1510,7 +1846,7 @@
  "avatarMode": "session",
  "counts": {
   "working": 10,
-  "waiting": 6,
+  "waiting": 10,
   "resting": 2
  },
  "tasks": {

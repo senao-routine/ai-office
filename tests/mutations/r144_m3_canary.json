@@ -1,0 +1,215 @@
+{
+  "name": "R144-M3 カナリアの数え方（expected_rows を claude agents --json が載せる会話に合わせる・2026-11-24）",
+  "mutations": [
+    {
+      "id": "KN1a",
+      "title": "tty の条件を戻す（実物のデスクトップアプリの中の会話を数えない）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    rest = claude_rest(proc.args)\n    if rest is None:\n        return False\n",
+          "new": "    rest = claude_rest(proc.args)\n    if rest is None or not has_tty(proc):\n        return False\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.TreeContractTest.test_expected_rows_equals_interactive_rows"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN1b",
+      "title": "tty の条件を戻す（合成の行の tty なしの -p・空白の道筋の会話を数えない）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    rest = claude_rest(proc.args)\n    if rest is None:\n        return False\n",
+          "new": "    rest = claude_rest(proc.args)\n    if rest is None or not has_tty(proc):\n        return False\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.TreeContractTest.test_rule_on_synthetic_lines"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN1c",
+      "title": "tty の条件を戻す（観測の数の差が実物の形で 0 でなくなる＝office_identity も同じ数え方）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    rest = claude_rest(proc.args)\n    if rest is None:\n        return False\n",
+          "new": "    rest = claude_rest(proc.args)\n    if rest is None or not has_tty(proc):\n        return False\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_claude.IdentityStatsTest.test_tree_facts_on_the_real_shape"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN2a",
+      "title": "空白を含む道筋の読みを外す（先頭語の basename だけで claude を読む・実物で差が出る）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    head, sep, tail = text.partition(\" -\")\n    if os.path.basename(head.strip()) not in CLAUDE_NAMES:\n        return None\n",
+          "new": "    head, sep, tail = text.partition(\" -\")\n    if True:\n        return None\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.TreeContractTest.test_expected_rows_equals_interactive_rows"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN2b",
+      "title": "空白を含む道筋の読みを外す（読み方の試験）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    head, sep, tail = text.partition(\" -\")\n    if os.path.basename(head.strip()) not in CLAUDE_NAMES:\n        return None\n",
+          "new": "    head, sep, tail = text.partition(\" -\")\n    if True:\n        return None\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.TreeContractTest.test_claude_rest_reads_the_executable_with_spaces"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN3",
+      "title": "1 回きりの旗（--version・-v・--help・-h）の除外を外す",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    skip = NOT_SESSION_FLAGS | ONE_SHOT_FLAGS\n",
+          "new": "    skip = NOT_SESSION_FLAGS\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.TreeContractTest.test_rule_on_synthetic_lines"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN4",
+      "title": "サブコマンドを空白の道筋の切れ端（args の語 1）で見る",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    if rest and rest[0] in NOT_SESSION_SUBCOMMANDS:\n        return False\n",
+          "new": "    words = proc.args.split()\n    if len(words) > 1 and words[1] in NOT_SESSION_SUBCOMMANDS:\n        return False\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.TreeContractTest.test_rule_on_synthetic_lines"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN5",
+      "title": "Chrome 連携の口の旗の除外を外す（tty の条件が無くなった後は旗だけが外す）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "NOT_SESSION_FLAGS = frozenset((\"--spawn\", \"--chrome-native-host\"))",
+          "new": "NOT_SESSION_FLAGS = frozenset((\"--spawn\",))"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.TreeContractTest.test_expected_rows_equals_interactive_rows"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN6",
+      "title": "採取の道具が空白を含む道筋の claude を鎖に残さない（先頭語の basename だけで claude を探す）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "        if sp.claude_rest(args) is not None or sp.proc_name(args) == \"tmux\":",
+          "new": "        if sp.proc_name(args) in sp.CLAUDE_NAMES or sp.proc_name(args) == \"tmux\":"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_fixture_anonymity.AnonymizerTest.test_secrets_are_gone_and_structure_is_kept"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN7",
+      "title": "採取の道具が空白を含む道筋の claude を claude と読まない（実行ファイルだけ残して旗を捨てる）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "        rest = self.sp.claude_rest(args)\n        if rest is None:\n",
+          "new": "        rest = self.sp.claude_rest(args) if self.sp.proc_name(args) in self.sp.CLAUDE_NAMES else None\n        if rest is None:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_fixture_anonymity.AnonymizerTest.test_secrets_are_gone_and_structure_is_kept"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN8",
+      "title": "採取の道具が空白を含む道筋を潰す（空白の無い /fixture/bin/<名前> にする＝読み方を試せない）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "        return LIVE_SPACED_DIR + os.path.basename(head)\n",
+          "new": "        return \"/fixture/bin/\" + os.path.basename(head)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_fixture_anonymity.AnonymizerTest.test_secrets_are_gone_and_structure_is_kept"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN9a",
+      "title": "記録された形の部屋の子を足さない（規則の各場合から部屋の子が黙って消える）",
+      "edits": [
+        {
+          "file": "tests/_live_recorded.py",
+          "old": "    for i, body in enumerate(room_bodies(tree)[:count]):",
+          "new": "    for i, body in enumerate(room_bodies(tree)[:0]):"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.TreeContractTest.test_fixture_covers_each_case_of_the_rule"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN9b",
+      "title": "記録された形の部屋の子を足さない（場所の札 room が黙って消える）",
+      "edits": [
+        {
+          "file": "tests/_live_recorded.py",
+          "old": "    for i, body in enumerate(room_bodies(tree)[:count]):",
+          "new": "    for i, body in enumerate(room_bodies(tree)[:0]):"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_session_identity.WhereLabelTest.test_real_rows_are_tmux_gui_or_room"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN9c",
+      "title": "記録された形の部屋の子を足さない（置き場の地図の部屋の子が黙って消える）",
+      "edits": [
+        {
+          "file": "tests/_live_recorded.py",
+          "old": "    for i, body in enumerate(room_bodies(tree)[:count]):",
+          "new": "    for i, body in enumerate(room_bodies(tree)[:0]):"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_office_hosts.MapShapeTest.test_real_shapes_room_and_gui"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "KN10",
+      "title": "置き場の地図で部屋の子を「画面なし（room）」と言わない（足した部屋の子で見えること）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        elif kind == \"room\":\n            reason = \"room\"\n",
+          "new": "        elif kind == \"room\" and False:\n            reason = \"room\"\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_office_hosts.MapShapeTest.test_real_shapes_room_and_gui"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    }
+  ]
+}

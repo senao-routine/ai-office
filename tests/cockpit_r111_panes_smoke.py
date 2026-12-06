@@ -31,7 +31,7 @@ term.js・index.js・ui/platform/api.js の termStreams・ui/core/termpanes.js�
   7 境目のドラッグ（本物の pointer・.cpsplit-bar[data-dir=h]）: ratio が変わる・両側の termDims(id).cols ≥ 40・
     fontSize === 14（設定の base＝分けている間は 80 桁の縮小をしない）・左端まで引いても 40 桁で止まる・Esc で取り消し・
     cpSetRatio(split, 0.05) → 木は 0.1 に clamp・描く位置は 40 桁の下限で止まる。
-  8 入らない分割（1440×900）: ⌘\ → 分けずに #toast に cp_pane_no_room_h の文言・cpSplitTo(0, 386)（部屋を ×2＝端末の列を
+  8 入らない分割（1440×900）: ⌘\ → 分けずに #toast に cp_pane_no_room_h の文言・cpSplitTo(0, 386)（部屋を ×1＝端末の列を
     広げる）の後は分けられる・cpResetLayout() で配置もペインも既定へ。
   9 保存と復元: 2 ペインで再読み込み → 葉 2・葉の sel 一致・streams()==1。固定時刻（?t=3.2）のページは鍵を読まない
     （1 枚・鍵はそのまま）。cpResetPanes()・cpResetLayout() で 1 枚に戻り鍵 aioffice.cockpit.panes が消える。
@@ -58,14 +58,14 @@ from ui_shot import SWIFTSHADER, free_port, start_server  # noqa: E402
 from cockpit_r110_ui_smoke import open_page  # noqa: E402  （固定時刻のページ＋r110 の偽の端末 term_routes）
 
 FIXTURES = ROOT / "tests" / "fixtures" / "world"
-WIDE = {"width": 1920, "height": 1080}       # 本人の画面（部屋 ×4・端末の列 ≈ 800px＝左右に 40 桁×2 が入る）
-NARROW = {"width": 1440, "height": 900}      # golden の形（部屋 ×3・端末の列 574px＝左右は入らない）
+WIDE = {"width": 1920, "height": 1080}       # 本人の画面（部屋 ×2・端末の列 ≈ 800px＝左右に 40 桁×1 が入る）
+NARROW = {"width": 1440, "height": 900}      # golden の形（部屋 ×1.5・端末の列 574px＝左右は入らない）
 TWO_COL = {"width": 1280, "height": 800}     # 2 カラム（分割は選んでいる葉だけ見せる）
 PANES_KEY = "aioffice.cockpit.panes"
 LAYOUT_KEY = "aioffice.cockpit.layout"
 MIN_COLS = 40                                # ペインの下限（panes.js の MIN_COLS）
 BASE_FONT = 14                               # ⚙「文字の大きさ」の既定（term.js の FONT_DEFAULT）
-ROOM_X2_LEFT = 184 * 2 + 18                  # 部屋 ×2 の左の列の幅（--cp-left-w = 184k + 18）
+ROOM_X2_LEFT = 512 + 18                  # 部屋 ×1 の左の列の幅（--cp-left-w = 512k + 18）
 
 # 偽の端末 4 本（MAX_TERMS）。A は固定ワールドで最初に選ばれる ❗ の人（sess-cp-09）の claude・ほかは台帳に無い端末（タブは term:<id>）
 TA, TB, TC, TD = "a1a1a1a1a1a1a1a1", "b2b2b2b2b2b2b2b2", "c3c3c3c3c3c3c3c3", "d4d4d4d4d4d4d4d4"
@@ -737,6 +737,10 @@ def main():
             wait_shown_term(page2, TA)
             frame(page2, 3)
             default_ok(page2, "live 1440×900")
+            # 先に部屋を ×1.5 にし、端末を2枚の40桁ペインが入らない幅にする。
+            page2.set_viewport_size({"width": 1660, "height": 1000})
+            page2.evaluate("() => window.__office.debug.cpSplitTo(0, 786)")
+            wait_js(page2, "() => window.__office.debug.cpLayout().k === 1.5", None, 3000)
             blur(page2)
             page2.keyboard.press("Meta+Backslash")
             toast = toast_has(page2, "cp_pane_no_room_h")
@@ -746,13 +750,13 @@ def main():
                   json.dumps({"toast": page2.evaluate("() => document.querySelector('#toast')?.textContent"),
                               "count": st["p"]["count"]}, ensure_ascii=False))
             widened = page2.evaluate(f"() => window.__office.debug.cpSplitTo(0, {ROOM_X2_LEFT})")
-            wait_js(page2, "() => window.__office.debug.cpLayout().k === 2", None, 3000)
+            wait_js(page2, "() => window.__office.debug.cpLayout().k === 1", None, 3000)
             frame(page2, 3)
             page2.keyboard.press("Meta+Backslash")
             two = wait_count(page2, 2)
             k = page2.evaluate("() => window.__office.debug.cpLayout().k")
-            check(widened and k == 2 and two,
-                  f"8 cpSplitTo(0, {ROOM_X2_LEFT})（部屋 ×2＝端末の列を広げる）の後は ⌘\\ で左右に分けられる",
+            check(widened and k == 1 and two,
+                  f"8 cpSplitTo(0, {ROOM_X2_LEFT})（部屋 ×1＝端末の列を広げる）の後は ⌘\\ で左右に分けられる",
                   json.dumps({"splitTo": widened, "k": k, "panes": state(page2)["p"]["tree"]}))
             reset = page2.evaluate("() => window.__office.debug.cpResetLayout()")
             frame(page2, 3)

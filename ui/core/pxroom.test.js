@@ -6,11 +6,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  DESKS, DOOR, FRONT_BANDS, FURNITURE, GLASS_OPENING, PICK_RADIUS_PX, ROBOT_FOOT, ROOM, ROOM_SCALE_FLOOR, ROOM_SCALE_MAX, ROOM_SCALE_MIN,
-  SEATS, SLOTS, assistantCount, deskAt, deskWorkKind, footRects, hasErrorNote, pickNearest, roomLayout, roomScale, roomWorldFields, roomZoneOf, tintHash, tintIndex,
+  DESKS, DOOR, ERRAND_SPOTS, FRONT_BANDS, FURNITURE, GLASS_OPENING, LIFE_SPOTS, MARK_ROOM, PICK_RADIUS_PX, ROBOT_FOOT, ROOM, ROOM_FIT_SNAP,
+  ROOM_SCALE_FLOOR, ROOM_SCALE_MAX, ROOM_SCALE_MIN, ROOM_USED,
+  SEATS, SLOTS, assistantCount, deskAt, deskWorkKind, footRects, hasErrorNote, pickNearest, roomFit, roomLayout, roomPlace, roomScale, roomWorldFields,
+  roomZoneOf, tintHash, tintIndex,
 } from "./pxroom.js";
 import { buildWorld, needsAttention } from "./world.js";
-import { LANES } from "./pxwalk.js";
+import { LANES, LOUNGE_LANE, MEETING_LANE } from "./pxwalk.js";
 
 const officeOf = (n, over = () => ({})) => ({
   employees: Array.from({ length: n }, (_, i) => ({
@@ -32,9 +34,9 @@ function lcg(seed) {
 const overlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
 const footAt = (x, y) => [x + ROBOT_FOOT[0], y + ROBOT_FOOT[1], ROBOT_FOOT[2], ROBOT_FOOT[3]];
 
-test("pxroom: 机は 3×3 で、重ならず部屋に収まる", () => {
-  assert.equal(SEATS, 9);
-  assert.equal(DESKS.length, 9);
+test("pxroom: 机は 4×3 で、重ならず部屋に収まる", () => {
+  assert.deepEqual([ROOM.desk.cols, ROOM.desk.rows, SEATS], [4, 3, 12]);
+  assert.equal(DESKS.length, SEATS);
   const seen = new Set();
   for (const d of DESKS) {
     assert.ok(d.x >= 0 && d.x + d.w <= ROOM.w, `机が横にはみ出す: ${d.x}`);
@@ -48,26 +50,26 @@ test("pxroom: 机は 3×3 で、重ならず部屋に収まる", () => {
 test("pxroom: 縦の間隔は 26 以上（天板 7 ＋ 引き出し 8 ＋ 上半身 11）", () => {
   // 25 にしたら引き出しが次の段の人と重なった（R99 の実測）。ここを緩めない。
   assert.ok(ROOM.desk.pitchY >= 26, `pitchY=${ROOM.desk.pitchY}`);
-  assert.equal(deskAt(3).y - deskAt(0).y, ROOM.desk.pitchY);
+  assert.equal(deskAt(4).y - deskAt(0).y, ROOM.desk.pitchY);
 });
 
-test("pxroom: 9 人までは全員が席に着く", () => {
-  const { actors, occupied, overflow } = layout(9);
-  assert.equal(actors.length, 9);
+test("pxroom: 12 人までは全員が席に着く", () => {
+  const { actors, occupied, overflow } = layout(SEATS);
+  assert.equal(actors.length, SEATS);
   assert.equal(overflow, 0);
-  assert.deepEqual(occupied, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(occupied, DESKS.map((d) => d.i));
   assert.ok(actors.every((a) => a.zone === "desk"));
 });
 
-test("pxroom: 席が尽きたら standby（受付の枠・挙手しない）、受付も尽きたら overflow", () => {
-  const res = layout(14);
+test("pxroom: 席が尽きたら standby（待機場所の立ち枠・挙手しない）、受付も尽きたら overflow", () => {
+  const res = layout(SEATS + 5);
   assert.equal(res.occupied.length, SEATS);
   assert.equal(zones(res, "standby").length, 5);
   assert.equal(zones(res, "queue").length, 0, "確認待ちでない人が queue（❗の絵）に居る");
   assert.ok(zones(res, "standby").every((a) => a.attention === false));
   // 受付の定員（9）を超えたら部屋には描かず overflow で数える
   const big = layout(30);
-  assert.equal(big.overflow, 30 - SEATS - SLOTS.queue.length);
+  assert.equal(big.overflow, 30 - SEATS - SLOTS.standby.length);
   assert.equal(big.actors.length + big.overflow, 30);
 });
 
@@ -81,24 +83,24 @@ test("pxroom: 確認待ちは席より優先して受付に立つ", () => {
 });
 
 test("pxroom: 確認待ちが受付の定員を超えたぶんは overflow の人数で返す", () => {
-  const res = layout(12, () => ({ question: "?" }));
+  const res = layout(20, () => ({ question: "?" }));
   assert.equal(zones(res, "queue").length, SLOTS.queue.length);
-  assert.equal(res.overflow, 12 - SLOTS.queue.length);
+  assert.equal(res.overflow, 20 - SLOTS.queue.length - SLOTS.standby.length);
   assert.equal(res.counts.queue, SLOTS.queue.length);
 });
 
-test("pxroom B3: 休憩はソファ、あふれは受付ではなく空いている机へ", () => {
+test("pxroom B3: 休憩はソファ、あふれは受付ではなく待機席へ", () => {
   const rest = layout(5, () => ({ state: "resting" }));
   assert.equal(zones(rest, "lounge").length, SLOTS.lounge.length);
-  assert.equal(zones(rest, "desk").length, 5 - SLOTS.lounge.length);
+  assert.equal(zones(rest, "wait").length, 5 - SLOTS.lounge.length);
   assert.equal(zones(rest, "queue").length + zones(rest, "standby").length, 0);
-  assert.ok(zones(rest, "desk").every((a) => a.want === "lounge"), "仮住まいの人は want に本来の場所を持つ");
+  assert.ok(zones(rest, "wait").every((a) => a.want === "lounge"), "仮住まいの人は want に本来の場所を持つ");
 });
 
 test("pxroom B3: 机も埋まっていたら standby（attention の絵にしない）", () => {
   // 働く 9 人が机を埋め、休憩 3 人のうち 2 人がソファ、1 人は机も無い＝standby
-  const res = layout(12, (i) => (i >= 9 ? { state: "resting" } : {}));
-  assert.equal(zones(res, "desk").length, 9);
+  const res = layout(27, (i) => (i >= 12 ? { state: "resting" } : {}));
+  assert.equal(zones(res, "desk").length, 12);
   assert.equal(zones(res, "lounge").length, 2);
   const sb = zones(res, "standby");
   assert.equal(sb.length, 1);
@@ -358,53 +360,53 @@ test("pxroom B1 home: 新人なしで s0 が帰り、同時に s3 が ❗ から
 });
 
 test("pxroom B1 home: 机が満席のとき、戻る人は同じフレームに台帳で先に来た新人より先に自分の机を取る", () => {
-  // 9 席が埋まっている → s3 が ❗（空くのは席 3 だけ）→ s3 が戻るのと同時に新人 s9（age 1＝台帳の先頭）が来る。
+  // 9 席が埋まっている → s3 が ❗（空くのは席 3 だけ）→ s3 が戻るのと同時に新人 new（age 1＝台帳の先頭）が来る。
   // 戻る人を先に置かないと、新人が「予約以外が尽きた」ので席 3 を取り、s3 が standby へ追い出される
-  const l2 = s3Calls(9);
-  const w3 = officeWithout(9, [], [newcomer("s9")]);
-  assert.equal(boardOf(w3)[0].sessions[0].session, "s9", "新人が台帳の先頭に来ていない＝検査になっていない");
+  const l2 = s3Calls(SEATS);
+  const w3 = officeWithout(SEATS, [], [newcomer("new")]);
+  assert.equal(boardOf(w3)[0].sessions[0].session, "new", "新人が台帳の先頭に来ていない＝検査になっていない");
   const l3 = roomLayout(w3, boardOf(w3), l2.assign);
   assert.equal(seatOf(l3, "s3"), 3, "自分の机を新人に取られた");
-  assert.equal(l3.actors.find((a) => a.session === "s9").zone, "standby");
+  assert.equal(l3.actors.find((a) => a.session === "new").zone, "standby");
 });
 
 test("pxroom B1 予約: ❗ の間に来た新人は、❗ の人の机を避けて座る → 戻ると自分の机", () => {
   const l2 = s3Calls(6);                                // 席 3 が空いている（s3 の予約）・6,7,8 は誰の机でもない
   const w3 = buildWorld({ employees: [...officeOf(6, (i) => ({ age: 10 + i * 10, ...(i === 3 ? { question: "?" } : {}) }))
-    .employees, newcomer("s9")] });
+    .employees, newcomer("new")] });
   const l3 = roomLayout(w3, boardOf(w3), l2.assign);
-  assert.equal(seatOf(l3, "s9"), 6, "新人が ❗ の人の机（予約）に座った");
-  const w4 = officeWithout(6, [], [newcomer("s9")]);
+  assert.equal(seatOf(l3, "new"), 6, "新人が ❗ の人の机（予約）に座った");
+  const w4 = officeWithout(6, [], [newcomer("new")]);
   const l4 = roomLayout(w4, boardOf(w4), l3.assign);
   assert.equal(seatOf(l4, "s3"), 3, "戻ったら自分の机が取られていた");
-  assert.equal(seatOf(l4, "s9"), 6, "新人が動いた");
+  assert.equal(seatOf(l4, "new"), 6, "新人が動いた");
 });
 
 test("pxroom B1 予約: 予約以外の机が尽きたときだけ予約の机を使う（部屋の外へは出さない）", () => {
-  const l2 = s3Calls(9);                                // 空いているのは s3 の予約の席 3 だけ
-  const w3 = buildWorld({ employees: [...officeOf(9, (i) => ({ age: 10 + i * 10, ...(i === 3 ? { question: "?" } : {}) }))
-    .employees, newcomer("s9")] });
+  const l2 = s3Calls(SEATS);                                // 空いているのは s3 の予約の席 3 だけ
+  const w3 = buildWorld({ employees: [...officeOf(SEATS, (i) => ({ age: 10 + i * 10, ...(i === 3 ? { question: "?" } : {}) }))
+    .employees, newcomer("new")] });
   const l3 = roomLayout(w3, boardOf(w3), l2.assign);
-  assert.equal(seatOf(l3, "s9"), 3, "予約しか残っていないのに新人を standby にした");
+  assert.equal(seatOf(l3, "new"), 3, "予約しか残っていないのに新人を standby にした");
   // s3 が戻ると自分の机は埋まっている → 机が無いので standby（最後尾）
-  const w4 = officeWithout(9, [], [newcomer("s9")]);
+  const w4 = officeWithout(SEATS, [], [newcomer("new")]);
   const l4 = roomLayout(w4, boardOf(w4), l3.assign);
-  assert.equal(seatOf(l4, "s9"), 3);
+  assert.equal(seatOf(l4, "new"), 3);
   const s3 = l4.actors.find((a) => a.session === "s3");
   assert.equal(s3.zone, "standby");
-  assert.equal(s3.slot, SLOTS.queue.length - 1);
+  assert.equal(s3.slot, 0);
 });
 
 test("pxroom B1 予約: 戻る人が 2 人・片方の机は取られている → もう片方は自分の机（予約を横取りされない）", () => {
-  // 9 席満席 → s3 と s4 が ❗（席 3・4 が予約）→ 新人 s9 が来て、予約以外が無いので席 3 を使う
-  const w1 = worldOf(9, () => ({}));
+  // 9 席満席 → s3 と s4 が ❗（席 3・4 が予約）→ 新人 new が来て、予約以外が無いので席 3 を使う
+  const w1 = worldOf(SEATS, () => ({}));
   const l1 = roomLayout(w1, boardOf(w1));
   const calling = (i) => (i === 3 || i === 4 ? { question: "?" } : {});
-  const w2 = buildWorld({ employees: [...officeOf(9, (i) => ({ age: 10 + i * 10, ...calling(i) })).employees, newcomer("s9")] });
+  const w2 = buildWorld({ employees: [...officeOf(SEATS, (i) => ({ age: 10 + i * 10, ...calling(i) })).employees, newcomer("new")] });
   const l2 = roomLayout(w2, boardOf(w2), l1.assign);
-  assert.equal(seatOf(l2, "s9"), 3);
+  assert.equal(seatOf(l2, "new"), 3);
   // s3 と s4 が同時に戻る: s4 は自分の机 4。机を取られた s3 が s4 の予約を先に取って s4 を追い出さない
-  const w3 = officeWithout(9, [], [newcomer("s9")]);
+  const w3 = officeWithout(SEATS, [], [newcomer("new")]);
   const l3 = roomLayout(w3, boardOf(w3), l2.assign);
   assert.equal(seatOf(l3, "s4"), 4, "自分の机が空いていたのに、机を取られた人に横取りされた");
   assert.equal(l3.actors.find((a) => a.session === "s3").zone, "standby");
@@ -435,23 +437,23 @@ test("pxroom B1: 同じ session が 2 つのグループに出ても 2 体とし
 
 test("pxroom B1: overflow の人も割り当てを持ち越す（机の予約 home を失わない）", () => {
   // 確認待ち 10 人（受付 9 枠）→ 列の最後の s8（机 8 の人）が部屋の外。その人の home は次回へ残る
-  const w1 = worldOf(10, () => ({}));
+  const w1 = worldOf(14, () => ({}));
   const l1 = roomLayout(w1, boardOf(w1));            // 机 9（s0..s8）・standby 1（s9）
-  const w2 = worldOf(10, (i) => ({ question: "?", ...(i === 9 ? { age: 1 } : {}) }));
+  const w2 = worldOf(14, (i) => ({ question: "?", ...(i >= 12 ? { age: 1 } : {}) }));
   const l2 = roomLayout(w2, boardOf(w2), l1.assign);
   assert.equal(l2.overflow, 1);
-  assert.equal(Object.keys(l2.assign).length, 10, "overflow の人の割り当てが消えた");
-  assert.deepEqual({ ...l2.assign.s8 }, { zone: "overflow", slot: -1, home: 8, line: "queue", rank: 9 });
+  assert.equal(Object.keys(l2.assign).length, 14, "overflow の人の割り当てが消えた");
+  assert.deepEqual({ ...l2.assign.s11 }, { zone: "overflow", slot: -1, home: 11, line: "queue", rank: 13 });
   // 全員が答えてもらって戻る → s8 は自分の机 8（台帳で先の s9 に取られない）
-  const w3 = worldOf(10, (i) => (i === 9 ? { age: 1 } : {}));
+  const w3 = worldOf(14, (i) => (i >= 12 ? { age: 1 } : {}));
   const l3 = roomLayout(w3, boardOf(w3), l2.assign);
-  assert.equal(seatOf(l3, "s8"), 8);
-  assert.equal(l3.actors.find((a) => a.session === "s9").zone, "standby");
+  assert.equal(seatOf(l3, "s11"), 11);
+  assert.equal(l3.actors.find((a) => a.session === "s13").zone, "standby");
 });
 
 test("pxroom B1 予約: 部屋の外（overflow）に居続ける人の机も予約 → 間に来た新人は避けて座り、戻ると自分の机", () => {
   // s0..s5 が机 0..5・c0..c8 が受付を満員にしている → s3 が ❗＝列の 10 人目で部屋の外
-  const callers = Array.from({ length: 9 }, (_, i) => [`c${i}`, 1 + i, { question: "?" }]);
+  const callers = Array.from({ length: SLOTS.queue.length + SLOTS.standby.length }, (_, i) => [`c${i}`, 1 + i, { question: "?" }]);
   const desks = (call3) => Array.from({ length: 6 }, (_, i) => [`s${i}`, 100 + i * 10, i === 3 && call3 ? { question: "?" } : {}]);
   const w1 = callerWorld([...desks(false), ...callers]);
   const l1 = roomLayout(w1, boardOf(w1));
@@ -482,23 +484,18 @@ test("pxroom B1: 壊れた前回（同じ枠の取り合い・範囲外・知ら
 });
 
 test("pxroom B1: 壊れた前回が standby の同じ枠を 2 人に割り当てていても重ねない", () => {
-  const w = worldOf(12, () => ({}));   // 机 9・standby 3
-  const junk = { s9: { zone: "standby", slot: 4 }, s10: { zone: "standby", slot: 4 }, s11: { zone: "standby", slot: 4 } };
+  const w = worldOf(15, () => ({}));   // 机 9・standby 3
+  const junk = { s12: { zone: "standby", slot: 4 }, s13: { zone: "standby", slot: 4 }, s14: { zone: "standby", slot: 4 } };
   const res = roomLayout(w, boardOf(w), junk);
   const sb = zones(res, "standby").map((a) => `${a.x},${a.y}`);
   assert.equal(sb.length, 3);
   assert.equal(new Set(sb).size, 3, `standby が同じ枠に重なった: ${sb}`);
 });
 
-test("pxroom B3: 確認待ちが受付の前を取る（standby は後ろへ下がる）", () => {
-  // 働く 9 人・休憩 4 人（ソファ 2・standby 2）・確認待ち 2 人
-  const over = (i) => (i < 2 ? { question: "?" } : i >= 11 ? { state: "resting" } : {});
-  const res = layout(15, over);
-  const q = zones(res, "queue").map((a) => a.slot);
-  const s = zones(res, "standby").map((a) => a.slot);
-  assert.deepEqual(q.sort(), [0, 1]);
-  assert.ok(s.length === 2 && Math.min(...s) > Math.max(...q), `standby ${s} が確認待ち ${q} より前`);
-  assert.deepEqual(s.sort((x, y) => x - y), [SLOTS.queue.length - 2, SLOTS.queue.length - 1], "standby は最後尾から");
+test("待機席と立ち枠が埋まっても受付には確認待ちだけが並ぶ", () => {
+  const res = layout(24, (i) => i < 2 ? { question: "?" } : { wait: { k: "turn", n: 1 } });
+  assert.deepEqual([res.counts.wait, res.counts.standby, res.counts.queue, res.overflow], [12, 8, 2, 2]);
+  assert.ok(zones(res, "standby").every((a) => !a.attention && a.want === "wait"));
 });
 
 // ── 受付の列: 確認待ちは前から・standby は最後尾から。列として詰める ─────────────────
@@ -534,10 +531,10 @@ test("pxroom 受付の列: age が入れ替わっても（台帳の並びが変�
 });
 
 test("pxroom 受付の列: standby は最後尾から逆向き・確認待ちの人数が変わっても動かない", () => {
-  const base = Array.from({ length: 12 }, (_, i) => [`s${i}`, 10 + i * 10]);   // 机 9・standby 3
+  const base = Array.from({ length: 15 }, (_, i) => [`s${i}`, 10 + i * 10]);   // 机 9・standby 3
   const w1 = callerWorld(base);
   const l1 = roomLayout(w1, boardOf(w1));
-  const sb = { s9: 8, s10: 7, s11: 6 };
+  const sb = { s12: 0, s13: 1, s14: 2 };
   assert.deepEqual(slotsOf(l1, "standby"), sb);
   // 呼んでいる人が 3 人来る → 前から 0,1,2。standby は動かない
   const w2 = callerWorld([...base, ["c0", 5, { question: "?" }], ["c1", 6, { question: "?" }], ["c2", 7, { question: "?" }]]);
@@ -555,66 +552,41 @@ test("pxroom 受付の列: standby は最後尾から逆向き・確認待ちの
 });
 
 test("pxroom 受付の列: age が入れ替わっても standby の並びは変わらない", () => {
-  const w1 = worldOf(12, () => ({}));
+  const w1 = worldOf(15, () => ({}));
   const l1 = roomLayout(w1, boardOf(w1));
-  const w2 = worldOf(12, (i) => (i === 9 ? { age: 999 } : {}));
+  const w2 = worldOf(15, (i) => (i === 12 ? { age: 999 } : {}));
   assert.notDeepEqual(boardOf(w2).map((g) => g.key), boardOf(w1).map((g) => g.key), "並びが変わっていない＝検査になっていない");
   const l2 = roomLayout(w2, boardOf(w2), l1.assign);
   assert.deepEqual(slotsOf(l2, "standby"), slotsOf(l1, "standby"));
-  assert.deepEqual(slotsOf(l2, "standby"), { s9: 8, s10: 7, s11: 6 });
+  assert.deepEqual(slotsOf(l2, "standby"), { s12: 0, s13: 1, s14: 2 });
 });
 
-test("pxroom 受付の列: 両端から埋めて出会ったら、それ以上は overflow（確認待ちが優先・standby は列の後ろから溢れる）", () => {
-  const base = Array.from({ length: 14 }, (_, i) => [`s${i}`, 10 + i * 10]);   // 机 9・standby 5（8..4）
-  const w1 = callerWorld(base);
-  const l1 = roomLayout(w1, boardOf(w1));
-  assert.deepEqual(slotsOf(l1, "standby"), { s9: 8, s10: 7, s11: 6, s12: 5, s13: 4 });
-  const callers = (m) => Array.from({ length: m }, (_, i) => [`c${i}`, 1 + i, { question: "?" }]);
-  // 4 人呼ぶ → 0..3 と 4..8 で丁度埋まる（overflow 0）
-  const w2 = callerWorld([...base, ...callers(4)]);
-  const l2 = roomLayout(w2, boardOf(w2), l1.assign);
-  assert.equal(l2.overflow, 0);
-  assert.deepEqual(slotsOf(l2, "standby"), slotsOf(l1, "standby"));
-  // 6 人呼ぶ → standby の列の後ろ 2 人（s13・s12）が部屋の外へ。前の 3 人は動かない
-  const w3 = callerWorld([...base, ...callers(6)]);
-  const l3 = roomLayout(w3, boardOf(w3), l2.assign);
-  assert.deepEqual(slotsOf(l3, "queue"), { c0: 0, c1: 1, c2: 2, c3: 3, c4: 4, c5: 5 });
-  assert.deepEqual(slotsOf(l3, "standby"), { s9: 8, s10: 7, s11: 6 });
-  assert.equal(l3.overflow, 2);
-  assert.deepEqual({ queue: l3.counts.queue, standby: l3.counts.standby }, { queue: 6, standby: 3 });
-  // 部屋の外の 2 人は standby の列の順位を持ち越す。c4・c5 が帰り、同時に台帳で先に来る新人 n が来る →
-  // 空いた 2 枠へはあふれた順に s12・s13 が戻り、新人 n は列の最後（部屋の外）
-  assert.deepEqual([l3.assign.s12, l3.assign.s13].map((v) => `${v.line}#${v.rank}`), ["standby#3", "standby#4"]);
-  const w4 = callerWorld([...base, ...callers(4), ["n", 0]]);
-  const l4 = roomLayout(w4, boardOf(w4), l3.assign);
-  assert.deepEqual(slotsOf(l4, "standby"), { s9: 8, s10: 7, s11: 6, s12: 5, s13: 4 }, "新人があふれた人より先に入った");
-  assert.equal(l4.assign.n.zone, "overflow");
-});
-
-test("pxroom 受付の列: 9 枠を超えて部屋の外へあふれた確認待ちも列の順を失わない（後から呼んだ人が先に入らない）", () => {
-  const ten = Array.from({ length: 10 }, (_, i) => [`c${i}`, 10 + i, { question: "?" }]);
-  const w1 = callerWorld(ten);
-  const l0 = roomLayout(w1, boardOf(w1));
-  const l1 = roomLayout(w1, boardOf(w1), l0.assign);   // 部屋の外のまま 1 フレーム待つ
-  assert.deepEqual({ ...l1.assign.c9 }, { zone: "overflow", slot: -1, home: -1, line: "queue", rank: 9 });
-  // c0 が答えてもらって抜け、同時に n（台帳の先頭）が呼ぶ → 空いた 1 枠は前から並んでいた c9 のもの
-  const w2 = callerWorld([["c0", 10], ...ten.slice(1), ["n", 1, { question: "?" }]]);
-  assert.equal(boardOf(w2)[0].sessions[0].session, "n", "n が台帳の先頭に来ていない＝検査になっていない");
-  const l2 = roomLayout(w2, boardOf(w2), l1.assign);
-  assert.deepEqual(slotsOf(l2, "queue"), Object.fromEntries(ten.slice(1).map(([s], i) => [s, i])), "後から呼んだ n が先に入った");
-  assert.deepEqual({ ...l2.assign.n }, { zone: "overflow", slot: -1, home: -1, line: "queue", rank: 9 });
+test("満員の受付であふれた人は立ち枠で呼び続け、以前から並ぶ人が先に入る", () => {
+  const size = SLOTS.queue.length + SLOTS.standby.length;
+  const calls = Array.from({ length: size + 1 }, (_, i) => [`c${i}`, i + 10, { question: "?" }]);
+  const frame = (rows, prev) => roomLayout(callerWorld(rows), [], prev);
+  const first = frame(calls);
+  assert.equal(first.overflow, 1);
+  assert.ok(zones(first, "standby").every((a) => a.attention));
+  assert.equal(first.assign[`c${size}`].rank, size);
+  const next = frame([["new", 0, { question: "?" }], ...calls.slice(1)], first.assign);
+  assert.equal(next.assign.new.zone, "overflow");
+  for (let i = 1; i <= size; i++) {
+    const v = next.assign[`c${i}`];
+    assert.equal(v.zone === "queue" ? v.slot : v.rank, i - 1);
+  }
 });
 
 test("pxroom 受付の列: 机が空いたら standby の列の先頭（最後の枠）から座り、残りは最後尾の側へ詰める", () => {
-  const w1 = worldOf(12, () => ({}));
+  const w1 = worldOf(15, () => ({}));
   const l1 = roomLayout(w1, boardOf(w1));
   // s0 が帰り、台帳で先に来る新人 n（age 1）が来る
-  const emp = officeOf(12, (i) => ({ age: 10 + i * 10 })).employees.filter((e) => e.session !== "s0");
+  const emp = officeOf(15, (i) => ({ age: 10 + i * 10 })).employees.filter((e) => e.session !== "s0");
   emp.push({ session: "n", dept: "pn", cwd: "/wn", state: "working", age: 1 });
   const w2 = buildWorld({ employees: emp });
   const l2 = roomLayout(w2, boardOf(w2), l1.assign);
-  assert.equal(l2.actors.find((a) => a.session === "s9").seat, 0, "standby の先頭が空いた机に座っていない（新人が割り込んだ）");
-  assert.deepEqual(slotsOf(l2, "standby"), { s10: 8, s11: 7, n: 6 });
+  assert.equal(l2.actors.find((a) => a.session === "s12").seat, 0, "standby の先頭が空いた机に座っていない（新人が割り込んだ）");
+  assert.deepEqual(slotsOf(l2, "standby"), { s13: 0, s14: 1, n: 2 });
 });
 
 test("pxroom 受付の列: 壊れた前回が確認待ちの同じ枠を 2 人に割り当てていても重ねない", () => {
@@ -638,6 +610,7 @@ function randomOffice(rnd, n) {
       if (rnd() < 0.15) e.minions = 1 + Math.floor(rnd() * 3);
       if (rnd() < 0.1) e.external = { provider: "openclaw" };
       if (rnd() < 0.2) e.kind = "think";
+      if (rnd() < 0.28) e.wait = { k: ["turn", "quota", "idle"][Math.floor(rnd() * 3)] };
       e.vendor = ["claude", "codex", "openclaw", "zzz", ""][Math.floor(rnd() * 5)];
       return e;
     }),
@@ -651,7 +624,7 @@ function checkInvariants(res, w, label) {
   assert.equal(src.size, people, `${label}: session が一意でない（入力との突き合わせが引き違える）`);
   assert.equal(res.actors.length + res.overflow, people, `${label}: 人数が合わない`);
   // counts は区分ごとに実際の人数と一致（合計だけでは standby を queue に数える嘘を見逃す）
-  assert.deepEqual(Object.keys(res.counts).sort(), ["desk", "external", "lounge", "meeting", "queue", "standby"]);
+  assert.deepEqual(Object.keys(res.counts).sort(), ["desk", "external", "lounge", "meeting", "queue", "standby", "wait"]);
   for (const z of Object.keys(res.counts)) {
     assert.equal(res.counts[z], res.actors.filter((a) => a.zone === z).length, `${label}: counts.${z}`);
   }
@@ -669,18 +642,18 @@ function checkInvariants(res, w, label) {
     seen.add(c);
     // 受付に居る＝確認待ちか standby 印付きのどちらか
     if (qCoords.has(c)) {
-      assert.ok((a.zone === "queue" && a.attention) || (a.zone === "standby" && !a.attention),
+      assert.ok(a.zone === "queue" && a.attention,
         `${label}: 受付に ${a.zone}/attention=${a.attention} が立っている`);
     }
     if (a.zone === "queue") assert.equal(a.attention, true, `${label}: queue なのに attention でない`);
-    if (a.zone === "standby") assert.equal(a.attention, false, `${label}: standby が挙手している`);
-    if (a.want === "queue") assert.equal(a.zone, "queue", `${label}: 確認待ちが受付以外に居る`);
+    if (a.zone === "standby") assert.deepEqual([a.x, a.y], [SLOTS.standby[a.slot].x, SLOTS.standby[a.slot].y]);
+    if (a.want === "queue") assert.ok(["queue", "standby"].includes(a.zone), `${label}: 確認待ちが受付以外に居る`);
     if (a.want === "external") assert.ok(["external", "standby", "queue"].includes(a.zone), `${label}: 外部社員が ${a.zone}`);
     // ❗ は入力（world の agent）と突き合わせる。出力の attention は zone から作るので、出力同士で比べると空回りする。
     // 呼んでいる人は部屋のどこに居ても ❗ の絵（受付の列かラック前＝外部社員のあふれも standby に落とさない）・
     // 呼んでいない人は ❗ を出さない
     const call = needsAttention(src.get(a.session));
-    if (call) assert.ok(a.zone === "queue" || a.zone === "external", `${label}: 呼んでいる ${a.session}（want ${a.want}）が ${a.zone} に居る＝❗ が絵から消える`);
+    if (call) assert.ok(["queue", "standby", "external"].includes(a.zone), `${label}: 呼んでいる ${a.session}（want ${a.want}）が ${a.zone} に居る＝❗ が絵から消える`);
     assert.equal(a.attention, call, `${label}: ${a.session} の attention が入力と違う`);
     if (a.zone === "meeting") assert.equal(a.want, "meeting", `${label}: 会議室に ${a.want} の人`);
   }
@@ -688,10 +661,10 @@ function checkInvariants(res, w, label) {
   const s = res.actors.filter((a) => a.zone === "standby").map((a) => a.slot).sort((x, y) => x - y);
   // 確認待ちは前から詰まっている（k 人なら 0..k-1）・standby は最後尾から詰まっている（m 人なら LINE-m..LINE-1）
   assert.deepEqual(q, q.map((_, i) => i), `${label}: 確認待ちが前詰めでない`);
-  assert.deepEqual(s, s.map((_, i) => LINE - s.length + i), `${label}: standby が最後尾から詰まっていない`);
-  assert.ok(q.length + s.length <= LINE, `${label}: 受付の定員超え`);
+  assert.deepEqual(s, s.map((_, i) => i), `${label}: standby が最後尾から詰まっていない`);
+  assert.ok(q.length <= LINE && s.length <= SLOTS.standby.length, `${label}: 受付の定員超え`);
   // 部屋の外に人が居るなら、受付は満員（両端が出会ってから溢れる）
-  if (res.overflow > 0) assert.equal(q.length + s.length, LINE, `${label}: 受付に空きがあるのに overflow`);
+  if (res.overflow > 0) assert.equal(s.length, SLOTS.standby.length, `${label}: 受付に空きがあるのに overflow`);
 }
 
 test("pxroom 性質: どの状態でも受付は確認待ちか standby だけ・席は動かない・受付は列として詰める", () => {
@@ -699,7 +672,7 @@ test("pxroom 性質: どの状態でも受付は確認待ちか standby だけ�
   const seen = { stay: 0, temp: 0, queueKept: 0, queueShift: 0, queueNew: 0, standbyKept: 0, standbyShift: 0,
     both: 0, overflow: 0, extLine: 0, outBack: 0, outBackVsFresh: 0 };
   for (let round = 0; round < 80; round += 1) {
-    const n = 1 + Math.floor(rnd() * 26);
+    const n = 1 + Math.floor(rnd() * 60);
     let office = randomOffice(rnd, n);
     let w = buildWorld(office);
     let prev = roomLayout(w, boardOf(w));
@@ -725,14 +698,14 @@ test("pxroom 性質: どの状態でも受付は確認待ちか standby だけ�
       const backQ = [], freshQ = [], backS = [], freshS = [];
       const outRank = (a, line) => {
         const v = prev.assign[a.session];
-        return v?.zone === "overflow" && v.line === line ? v.rank : -1;
+        return (v?.zone === "overflow" || v?.zone === "standby") && v.line === line ? v.rank : -1;
       };
       for (const a of next.actors) {
         const b = before.get(a.session);
         if (a.zone === "queue" && b?.zone !== "queue") {
           if (outRank(a, "queue") >= 0) backQ.push([outRank(a, "queue"), a.slot]); else freshQ.push(a.slot);
         }
-        if (a.zone === "standby" && b?.zone !== "standby") {
+        if (a.zone === "standby" && !a.attention && (b?.zone !== "standby" || b.attention)) {
           if (outRank(a, "standby") >= 0) backS.push([outRank(a, "standby"), a.slot]); else freshS.push(a.slot);
         }
         // 受付の列: 前回も列に居た人は「前で抜けた人数」だけ前へ（前で誰も抜けなければ同じ枠）
@@ -745,41 +718,42 @@ test("pxroom 性質: どの状態でも受付は確認待ちか standby だけ�
             keptQ.push(a.slot);
           } else newQ.push(a.slot);
         }
-        // standby: 最後尾から。前回も standby の人は「後ろ（最後尾の側）で抜けた人数」だけ最後尾へ
-        if (a.zone === "standby") {
-          if (b?.zone === "standby") {
-            const gone = inZone(prev, "standby").filter((c) => c.slot > b.slot && !nowS.has(c.session)).length;
-            assert.equal(a.slot, b.slot + gone, `${label}: standby ${a.session} が #${b.slot} → #${a.slot}（最後尾の側で抜けたのは ${gone} 人）`);
-            seen.standbyKept += 1;
-            if (gone) seen.standbyShift += 1;
+        // Check FIFO among non-callers, after the priority callers in the standing area.
+        if (a.zone === "standby" && !a.attention) {
+          if (b?.zone === "standby" && !b.attention) {
+            const ahead = inZone(prev, "standby").filter((c) => !c.attention && c.slot < b.slot
+              && next.assign[c.session]?.zone === "standby" && !needsAttention(w2.agents.find((x) => x.session === c.session))).length;
+            assert.equal(a.slot, ahead + inZone(next, "standby").filter((c) => c.attention).length);
+            seen.standbyKept++;
+            if (a.slot !== b.slot) seen.standbyShift++;
             keptS.push(a.slot);
           } else newS.push(a.slot);
         }
         if (!b || b.want !== a.want) continue;
         // 本来の場所に居続けた人は同じ枠（机・ソファ・会議室・外部）
-        if (["desk", "lounge", "meeting", "external"].includes(b.zone) && b.zone === b.want) {
+        if (["desk", "lounge", "meeting", "external", "wait"].includes(b.zone) && b.zone === b.want) {
           assert.equal(`${a.zone}#${a.slot}`, `${b.zone}#${b.slot}`,
             `${label}: ${a.session}（${b.want}）が ${b.zone}#${b.slot} から動いた`);
           seen.stay += 1;
         }
         // 仮住まいの机に居た人は、同じ机か本来の場所へ移っただけ
-        if (b.zone === "desk" && b.want !== "desk") {
-          assert.ok((a.zone === "desk" && a.slot === b.slot) || a.zone === a.want,
+        if (["desk", "wait"].includes(b.zone) && b.want !== b.zone) {
+          assert.ok((a.zone === b.zone && a.slot === b.slot) || a.zone === a.want,
             `${label}: ${a.session} が仮住まいの机から別の机へ動いた`);
           seen.temp += 1;
         }
       }
       // 新しく並んだ人は列の後ろに付く（割り込まない）
       if (keptQ.length && newQ.length) assert.ok(Math.max(...keptQ) < Math.min(...newQ), `${label}: 確認待ちの列に割り込んだ`);
-      if (keptS.length && newS.length) assert.ok(Math.min(...keptS) > Math.max(...newS), `${label}: standby の列に割り込んだ`);
+      if (keptS.length && newS.length) assert.ok(Math.max(...keptS) < Math.min(...newS), `${label}: standby の列に割り込んだ`);
       seen.queueNew += newQ.length && keptQ.length ? 1 : 0;
       // 部屋の外から戻った人は、あふれた順に・初めて並んだ人より前へ（確認待ちは前＝小さい枠、standby は最後尾側＝大きい枠）
       const byRank = (list) => [...list].sort((x, y) => x[0] - y[0]).map(([, s]) => s);
       const inc = byRank(backQ), dec = byRank(backS);
       assert.deepEqual(inc, [...inc].sort((x, y) => x - y), `${label}: 部屋の外から戻った確認待ちの順が入れ替わった`);
-      assert.deepEqual(dec, [...dec].sort((x, y) => y - x), `${label}: 部屋の外から戻った standby の順が入れ替わった`);
+      assert.deepEqual(dec, [...dec].sort((x, y) => x - y), `${label}: 部屋の外から戻った standby の順が入れ替わった`);
       if (inc.length && freshQ.length) assert.ok(Math.max(...inc) < Math.min(...freshQ), `${label}: 後から呼んだ人が部屋の外の人より先に入った`);
-      if (dec.length && freshS.length) assert.ok(Math.min(...dec) > Math.max(...freshS), `${label}: 新しく来た人が部屋の外の人より先に standby へ入った`);
+      if (dec.length && freshS.length) assert.ok(Math.max(...dec) < Math.min(...freshS), `${label}: 新しく来た人が部屋の外の人より先に standby へ入った`);
       seen.outBack += backQ.length + backS.length;
       seen.outBackVsFresh += (inc.length && freshQ.length) || (dec.length && freshS.length) ? 1 : 0;
       prev = next;
@@ -804,7 +778,7 @@ test("pxroom B2: 家具の表の形（id は一意・層と塗りは決まった
   assert.equal(new Set(ids).size, ids.length, "id が重複している");
   for (const f of FURNITURE) {
     assert.ok(["back", "front"].includes(f.layer), `${f.id}: layer=${f.layer}`);
-    assert.ok([null, "glass", "floor", "paper"].includes(f.paint), `${f.id}: paint=${f.paint}`);
+    assert.ok([null, "sky", "glass", "floor", "paper"].includes(f.paint), `${f.id}: paint=${f.paint}`);
     assert.ok(Number.isInteger(f.x) && Number.isInteger(f.y), `${f.id}: 座標が整数でない`);
     // solid（foot の外で床を塞ぐ矩形）は foot のある行だけ・形は foot と同じ
     if (f.solid !== undefined) {
@@ -833,9 +807,10 @@ test("pxroom B2: 家具の表の形（id は一意・層と塗りは決まった
 const FOOTLESS = Object.freeze({
   window0: "壁掛け（窓）", window1: "壁掛け（窓）", window2: "壁掛け（窓）",
   wallClock: "壁掛け（時計）", bulletin: "壁掛け（掲示板）",
+  window3: "壁掛け（窓）", window4: "壁掛け（窓）",
   bookshelf: "壁掛け（本棚・R110 の用事「読む」の目的地＝足元の立ち位置は ERRAND_SPOTS が持つ）",
   rug: "敷物（平らで上を歩ける）",
-  pendant: "吊り灯（天井から吊る・床に届かない）",
+  planningBoard: "壁掛け（計画のボード）",
   door: "扉（手前の壁の帯に嵌まる・人が通り抜ける＝床の障害物ではない）",
 });
 const WALL_BAND = 15;   // y 0..14 が壁（pxroom.js の間取りの注記）
@@ -873,7 +848,7 @@ test("pxroom B2: 光（glow）は純データ・部屋の中・天板の光は�
   const byId = new Map(FURNITURE.map((f) => [f.id, f]));
   const lit = FURNITURE.filter((f) => f.glow);
   // 給湯台の暖色・卓上灯・点いた画面 9 台の照り返し
-  assert.deepEqual(lit.map((f) => f.id).sort(), ["coffeeStation", "taskLamp", ...DESKS.map((d) => `monitor${d.i}`)].sort());
+  assert.deepEqual(lit.map((f) => f.id).sort(), ["taskLamp", ...DESKS.map((d) => `monitor${d.i}`)].sort());
   for (const f of lit) {
     assert.ok(Object.isFrozen(f.glow) && f.glow.every(Object.isFrozen), `${f.id}: glow が凍結されていない`);
     assert.ok(f.glow.length >= 1);
@@ -946,7 +921,7 @@ test("pxroom B2: 外部社員の枠はラック前のインフラ区画（右上
   for (const s of SLOTS.external) {
     assert.ok(s.x + ROOM.robot.w > left, `外部の枠 ${s.x} がラックの左に離れすぎ`);
     assert.ok(s.y + ROBOT_FOOT[1] >= base, `外部の枠 ${s.y} がラックの奥（めり込み）`);
-    assert.ok(s.y + ROOM.robot.h <= 45, `外部の枠 ${s.y} が仕事場に食い込む`);
+    assert.ok(s.y + ROOM.robot.h <= 90, `外部の枠 ${s.y} が仕事場に食い込む`);
   }
 });
 
@@ -955,7 +930,7 @@ test("pxroom 第 2 波: 扉は手前の壁の帯の上（足元なし・右寄�
   assert.equal(door.length, 1, `扉が ${door.length} 枚`);
   const [d] = door;
   // 委譲の契約: 扉は論理 (150,156)・18×4（DOOR が正本＝design/room.js・px_lint・tiles のテストが突き合わせる）
-  assert.deepEqual({ ...DOOR }, { x: 150, y: 156, w: 18, h: 4 });
+  assert.deepEqual({ ...DOOR }, { x: 428, y: 280, w: 36, h: 8 });
   assert.ok(Object.isFrozen(DOOR) && Object.isFrozen(GLASS_OPENING));
   assert.deepEqual([d.x, d.y, d.layer, d.foot], [DOOR.x, DOOR.y, "back", null]);
   assert.equal(DOOR.y + DOOR.h, ROOM.h, "扉が手前の壁の帯（y 157..159＋床のマット 1 行）に嵌まっていない");
@@ -969,7 +944,7 @@ test("pxroom 第 2 波: 会議室の開口は手前の框の中で、どの家�
   assert.equal(glass.tile, "glassWallDoor");
   const [ox, oy, ow, oh] = GLASS_OPENING;
   // 委譲の契約: タイル内 x 50..61（12 幅）・框（最下の 2 行＝足元の行）
-  assert.deepEqual([ox - glass.x, ow, oy, oh], [50, 12, glass.foot[1], glass.foot[3]]);
+  assert.deepEqual([ox - glass.x, ow, oy, oh], [100, 24, glass.foot[1], glass.foot[3]]);
   // 開口の左は foot の右端・右は solid の左端＝框が開口ぶんだけ切り分けてある
   assert.equal(glass.foot[0] + glass.foot[2], ox, "框の左（foot）が開口まで届いていない／開口に食い込む");
   assert.ok(glass.solid.some((r) => r[0] === ox + ow && r[1] === oy && r[3] === oh), "開口の右の框（solid）が無い");
@@ -981,7 +956,7 @@ test("pxroom 第 2 波: 会議室の開口は手前の框の中で、どの家�
 });
 
 test("pxroom 第 2 波 C3: 手前の什器の段（FRONT_BANDS）＝机 3 段・受付のカウンター・ソファの座面・会議卓", () => {
-  assert.deepEqual(FRONT_BANDS.map((b) => b.key), ["meetTable", "sofaSeat", "desk0", "desk1", "desk2", "counter"]);
+  assert.deepEqual(FRONT_BANDS.map((b) => b.key), ["meetTable", "desk0", "sofaSeat", "desk1", "desk2", "counter"]);
   // 手前の什器は全部、ちょうど 1 つの段に入る（段の中は FURNITURE の順）・奥の什器は入らない
   const front = FURNITURE.filter((f) => f.layer === "front").map((f) => f.id);
   const inBands = FRONT_BANDS.flatMap((b) => b.ids);
@@ -1021,8 +996,8 @@ test("pxroom 第 2 波 C3: 重なり順の規則（足元の中心の y が dept
   }
   assert.ok(hidden >= SLOTS.desk.length + SLOTS.lounge.length + SLOTS.meeting.length + 3, `隠れる枠が ${hidden}＝検査になっていない`);
   // 通路（机の段の間・ソファ／会議室の前）を歩く人（足元の中心＝pxwalk の LANES）は、すぐ奥の段より手前
-  const [L0, L1, L2, L3] = LANES.y;
-  for (const [lane, key] of [[L0, "sofaSeat"], [L0, "meetTable"], [L1, "desk0"], [L2, "desk1"], [L3, "desk2"]]) {
+  const [, L1, L2, L3] = LANES.y;
+  for (const [lane, key] of [[LOUNGE_LANE, "sofaSeat"], [MEETING_LANE, "meetTable"], [L1, "desk0"], [L2, "desk1"], [L3, "desk2"]]) {
     const b = FRONT_BANDS.find((x) => x.key === key);
     assert.ok(lane >= b.depth, `通路 y ${lane} の人が ${key}（depth ${b.depth}）の奥に描かれる`);
   }
@@ -1170,48 +1145,40 @@ test("pxroom B5: 件数が色数を超えたら重なるしかない（それで
 });
 
 // ── R99 Phase 4（P4-2a）: 部屋の倍率は形状で選ぶ整数・ロボの当たりは最寄り ─────────────────
-// roomScale(availW, availH) = clamp(floor(min(availW / 184, availH / 160)), 2, 4)。割合で縮めない・非整数にしない。
-// avail は「部屋の箱の内寸から**左の余白 16 だけ**を引いた幅」と「部屋に使ってよい丈」（CSS px）。
-// 右の余白は ×k の部屋が食ってよい（p4gap §3: スマホ 390 で ×2 の 368 を置くと右は 6px）。
-const GUTTER = 16;           // ui/cockpit/style.css の `.cpstage .viewport { padding: 0 16px }`
-const COL3 = 584 - 1;        // 3 カラムの左の列（style.css `.main` の 584px）から `.cpleft` の右の罫 1px を引いた内寸
-const CAP_H = 480;           // 1 列の部屋の丈の上限（p4gap §3・今の `.cpstage { min-height: 480px }`）
+// 等倍の絵の外に、左右の余白・窓の罫で18pxを使う。
+const GUTTER = 16;
+const COL3 = 530 - 2;
+const CAP_H = 432;
 
-test("pxroom P4 roomScale: 形状ごとの倍率（コックピット＝今の CSS から出した avail／PWA ドット＝p4gap §3 の設計）", () => {
-  const TABLE = [
-    // コックピット（Mac のブラウザ・公開デモ）。1181px 未満は 1 列＝部屋の箱はページの幅いっぱい、丈は 480 まで
-    ["コックピット スマホ 390×844（1 列）", 390 - GUTTER, CAP_H, 2],
-    ["コックピット iPad 縦 834×1112（1 列）", 834 - GUTTER, CAP_H, 3],
-    ["コックピット 折りたたみ 890×626（1 列）", 890 - GUTTER, CAP_H, 3],
-    ["コックピット iPad 横 1112×834（1 列）", 1112 - GUTTER, CAP_H, 3],
-    ["コックピット 1440×900（3 カラム・左の列 584）", COL3 - GUTTER, CAP_H, 3],
-    // PWA のドット（P4-6 の設計・右の列は ❗ドック＋ロスターの 344）。丈は「部屋の箱に残る丈」
-    ["PWA スマホ 390×844（幅で ×2）", 390 - GUTTER, 844, 2],
-    ["PWA 折りたたみ 890×626（2 列・幅で ×2）", 890 - 344 - GUTTER, 626, 2],
-    ["PWA iPad 縦 834×1112（1 列・丈 640 以上で ×4）", 834 - GUTTER, 640, 4],
-    ["PWA iPad 横 1112×834（2 列・丈 640 以上で ×4）", 1112 - 344 - GUTTER, 640, 4],
+test("pxroom roomScale: 各形の部屋に入る0.5刻みの倍率", () => {
+  const cases = [
+    [390 - GUTTER, CAP_H, ROOM_SCALE_FLOOR, 0.5],
+    [834 - GUTTER, CAP_H, ROOM_SCALE_MIN, 1.5],
+    [890 - GUTTER, CAP_H, ROOM_SCALE_MIN, 1.5],
+    [440 - GUTTER, 288, ROOM_SCALE_FLOOR, 0.5],
+    [1112 - GUTTER, 432, ROOM_SCALE_MIN, 1.5],
+    [890 - 344 - GUTTER, 626, ROOM_SCALE_MIN, 1],
+    [834 - GUTTER, 640, ROOM_SCALE_MIN, 1.5],
+    [1112 - 344 - GUTTER, 640, ROOM_SCALE_MIN, 1],
+    [COL3 - GUTTER, CAP_H, ROOM_SCALE_MIN, 1],
+    [1920 - 16 - 320 - 560 - 18, 576, ROOM_SCALE_MIN, 1.5],
   ];
-  for (const [shape, w, h, k] of TABLE) {
-    assert.equal(roomScale(w, h), k, `${shape}: avail ${w}×${h} → ×${roomScale(w, h)}（期待 ×${k}）`);
-    // ×k の部屋は avail に収まる（×2 だけは最小＝入らなければ部屋の中を横スクロールで逃がす）
-    if (k > ROOM_SCALE_MIN) assert.ok(ROOM.w * k <= w && ROOM.h * k <= h, `${shape}: ×${k} が avail に入らない`);
+  for (const [w, h, floor, want] of cases) {
+    const k = roomScale(w, h, floor);
+    assert.equal(k, want, `${w}×${h}`);
+    assert.ok(ROOM.w * k <= w && ROOM.h * k <= h);
   }
-  // iPad 横で ×4 を取るには部屋の箱の丈が 640 要る＝見出しとドックに使えるのは 834 − 640 = 194 まで（P4-6 の制約）
-  assert.equal(roomScale(1112 - 344 - GUTTER, 639), 3);
-  // 罠: 3 カラムの内寸から**両側**の余白を引くと 551＝×3 の 552 に 1px 足りず ×2 に落ちる（今の golden は ×3）
-  assert.equal(roomScale(COL3 - 2 * GUTTER, CAP_H), 2, "両側の余白を引いた avail は ×2 になる（呼ぶ側は左だけ引く）");
 });
 
-test("pxroom P4 roomScale: 3 カラムの既定は今の ×3（ROOM.scale・golden cockpit.png の 552×480）を変えない", () => {
-  assert.ok(Number.isInteger(ROOM.scale) && ROOM.scale >= ROOM_SCALE_MIN && ROOM.scale <= ROOM_SCALE_MAX,
-    `ROOM.scale ${ROOM.scale} が roomScale の範囲の外`);
+test("pxroom roomScale: 1440×900 の3カラムで既定の512×288", () => {
+  assert.ok(Number.isInteger(ROOM.scale * 2) && ROOM.scale >= ROOM_SCALE_MIN && ROOM.scale <= ROOM_SCALE_MAX);
   assert.equal(roomScale(COL3 - GUTTER, CAP_H), ROOM.scale);
-  assert.deepEqual([ROOM_SCALE_MIN, ROOM_SCALE_MAX], [2, 4]);
+  assert.deepEqual([ROOM_SCALE_MIN, ROOM.scale, ROOM_SCALE_MAX], [1, 1, 2]);
 });
 
 test("pxroom P4 roomScale: 境界（ちょうど k 倍は k・1px でも足りなければ k−1・上下限で止める）", () => {
-  for (let k = ROOM_SCALE_MIN; k <= ROOM_SCALE_MAX; k += 1) {
-    const W = ROOM.w * k, H = ROOM.h * k, below = Math.max(ROOM_SCALE_MIN, k - 1);
+  for (let k = ROOM_SCALE_MIN; k <= ROOM_SCALE_MAX; k += 0.5) {
+    const W = ROOM.w * k, H = ROOM.h * k, below = Math.max(ROOM_SCALE_MIN, k - 0.5);
     assert.equal(roomScale(W, H), k, `ちょうど ×${k}（${W}×${H}）`);
     assert.equal(roomScale(W - 1, H), below, `幅が 1px 足りない ×${k}`);
     assert.equal(roomScale(W, H - 1), below, `丈が 1px 足りない ×${k}`);
@@ -1223,44 +1190,44 @@ test("pxroom P4 roomScale: 境界（ちょうど k 倍は k・1px でも足り�
   }
   assert.equal(roomScale(ROOM.w * 5, ROOM.h * 5), ROOM_SCALE_MAX, "×5 が入っても ×4 で止める");
   assert.equal(roomScale(1e7, 1e7), ROOM_SCALE_MAX);
-  assert.equal(roomScale(ROOM.w * 2 - 1, ROOM.h * 2 - 1), ROOM_SCALE_MIN, "×2 も入らなくても ×2（横スクロールで逃がす）");
+  assert.equal(roomScale(ROOM.w - 1, ROOM.h - 1), ROOM_SCALE_MIN, "×2 も入らなくても ×2（横スクロールで逃がす）");
   assert.equal(roomScale(1, 1), ROOM_SCALE_MIN);
 });
 
 test("pxroom R102-1 roomScale: PWA の床 ×1（第 3 引数）・既定（コックピット）は ×2 のまま", () => {
-  assert.equal(ROOM_SCALE_FLOOR, 1);
-  assert.equal(roomScale(ROOM.w * 2 - 1, ROOM.h * 2 - 1, ROOM_SCALE_FLOOR), 1, "×2 が入らなければ ×1");
-  assert.equal(roomScale(ROOM.w * 2, ROOM.h * 2, ROOM_SCALE_FLOOR), 2, "ちょうど ×2 は ×2");
-  assert.equal(roomScale(390 - 6, 196, ROOM_SCALE_FLOOR), 1, "390×664 であなた待ちのカードが出た窓");
-  assert.equal(roomScale(390 - 6, 436, ROOM_SCALE_FLOOR), 2, "同じ形でカードが無い窓");
-  assert.equal(roomScale(10, 10, ROOM_SCALE_FLOOR), 1, "×1 も入らなくても ×1（パンで逃がす）");
-  assert.equal(roomScale(Number.NaN, 5, ROOM_SCALE_FLOOR), 1);
-  assert.equal(roomScale(ROOM.w * 2 - 1, ROOM.h * 2 - 1), ROOM_SCALE_MIN, "第 3 引数なし＝コックピットは ×2 のまま");
+  assert.equal(ROOM_SCALE_FLOOR, 0.5);
+  assert.equal(roomScale(ROOM.w - 1, ROOM.h - 1, ROOM_SCALE_FLOOR), 0.5, "×2 が入らなければ ×1");
+  assert.equal(roomScale(ROOM.w, ROOM.h, ROOM_SCALE_FLOOR), 1, "ちょうど ×2 は ×2");
+  assert.equal(roomScale(390 - 6, 196, ROOM_SCALE_FLOOR), 0.5, "390×664 であなた待ちのカードが出た窓");
+  assert.equal(roomScale(390 - 6, 436, ROOM_SCALE_FLOOR), 0.5, "同じ形でカードが無い窓");
+  assert.equal(roomScale(10, 10, ROOM_SCALE_FLOOR), 0.5, "×1 も入らなくても ×1（パンで逃がす）");
+  assert.equal(roomScale(Number.NaN, 5, ROOM_SCALE_FLOOR), 0.5);
+  assert.equal(roomScale(ROOM.w - 1, ROOM.h - 1), ROOM_SCALE_MIN, "第 3 引数なし＝コックピットは ×2 のまま");
   for (const bad of [0, 3, 1.5, "1", null, -1]) assert.equal(roomScale(10, 10, bad), ROOM_SCALE_MIN, `下限 ${bad} は受けない`);
 });
 
 test("pxroom R110-S6 roomScale: 眺めるモードの上限（第 4 引数・×6）・既定の上限 ×4 と PWA の床は変わらない", async () => {
   const { ROOM_SCALE_WATCH_MAX } = await import("./pxroom.js");
-  assert.equal(ROOM_SCALE_WATCH_MAX, 6);
-  assert.equal(ROOM_SCALE_MAX, 4, "既定の上限は据え置き（PWA のピンチ・3 カラムの段）");
+  assert.equal(ROOM_SCALE_WATCH_MAX, 3);
+  assert.equal(ROOM_SCALE_MAX, 2, "既定の上限は据え置き（PWA のピンチ・3 カラムの段）");
   // 1920×1080 の画面いっぱい（ティッカーの帯 40px を引く）＝×6・1440×900＝×5・1280×640＝×3
-  assert.equal(roomScale(1920, 1080 - 40, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), 6);
-  assert.equal(roomScale(1440, 900 - 40, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), 5);
-  assert.equal(roomScale(1280, 640 - 40, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), 3);
-  assert.equal(roomScale(1e7, 1e7, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), 6, "×7 が入っても ×6 で止める");
+  assert.equal(roomScale(1920, 1080 - 40, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), 3);
+  assert.equal(roomScale(1440, 900 - 40, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), 2.5);
+  assert.equal(roomScale(1280, 640 - 40, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), 2);
+  assert.equal(roomScale(1e7, 1e7, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), 3, "×7 が入っても ×6 で止める");
   assert.equal(roomScale(1e7, 1e7), ROOM_SCALE_MAX, "第 4 引数なし＝×4 で止める（従来どおり）");
   assert.equal(roomScale(1e7, 1e7, ROOM_SCALE_FLOOR), ROOM_SCALE_MAX, "PWA（第 3 引数だけ）も ×4 で止める");
   assert.equal(roomScale(1, 1, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), ROOM_SCALE_MIN, "入らなければ下限");
-  for (const k of [5, 6]) {
+  for (const k of [2.5, 3]) {
     const W = ROOM.w * k, H = ROOM.h * k;
     assert.equal(roomScale(W, H, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), k, `ちょうど ×${k}`);
-    assert.equal(roomScale(W - 1, H, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), k - 1, `幅が 1px 足りない ×${k}`);
+    assert.equal(roomScale(W - 1, H, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX), k - 0.5, `幅が 1px 足りない ×${k}`);
   }
   // 上限は MAX〜WATCH_MAX の整数だけ（それ以外は既定の ×4＝黙って大きくしない）
-  for (const bad of [3, 7, 5.5, "6", null, -1, NaN, Infinity]) {
+  for (const bad of [1.5, 3.5, 2.75, "3", null, -1, NaN, Infinity]) {
     assert.equal(roomScale(1e7, 1e7, ROOM_SCALE_MIN, bad), ROOM_SCALE_MAX, `上限 ${String(bad)} は受けない`);
   }
-  assert.equal(roomScale(1e7, 1e7, ROOM_SCALE_MIN, 5), 5);
+  assert.equal(roomScale(1e7, 1e7, ROOM_SCALE_MIN, 2.5), 2.5);
 });
 
 test("pxroom P4 roomScale: 非数・負・0・無限・数でない値は ×2", () => {
@@ -1277,12 +1244,12 @@ test("pxroom P4 roomScale 性質: 整数・範囲内・単調・収まる・そ�
   for (let W = 0; W <= 1200; W += 1) {
     for (let H = 0; H <= 900; H += 3) {
       const k = roomScale(W, H);
-      assert.ok(Number.isInteger(k) && k >= ROOM_SCALE_MIN && k <= ROOM_SCALE_MAX, `${W}×${H} → ${k}`);
+      assert.ok(Number.isInteger(2 * k) && k >= ROOM_SCALE_MIN && k <= ROOM_SCALE_MAX, `${W}×${H} → ${k}`);
       // 単調（広げて倍率が下がらない）
       assert.ok(roomScale(W + 1, H) >= k && roomScale(W, H + 3) >= k, `${W}×${H}: 広げたら倍率が下がった`);
       // 収まる（×2 だけは最小）・一段上は入らない（×4 は上限）
       assert.ok(k === ROOM_SCALE_MIN || (ROOM.w * k <= W && ROOM.h * k <= H), `${W}×${H}: ×${k} が入らない`);
-      assert.ok(k === ROOM_SCALE_MAX || ROOM.w * (k + 1) > W || ROOM.h * (k + 1) > H, `${W}×${H}: ×${k + 1} が入るのに ×${k}`);
+      assert.ok(k === ROOM_SCALE_MAX || ROOM.w * (k + 0.5) > W || ROOM.h * (k + 0.5) > H, `${W}×${H}: ×${k + 1} が入るのに ×${k}`);
       checked += 1;
     }
   }
@@ -1296,6 +1263,87 @@ test("pxroom P4 roomScale: 同じ入力なら同じ倍率（呼ぶ順・回数�
   const rev = inputs.slice().reverse().map(([w, h]) => roomScale(w, h)).reverse();
   assert.deepEqual(rev, fwd);
   assert.deepEqual(inputs.map(([w, h]) => roomScale(w, h)), fwd);
+});
+
+// R135（本人 2026-11-15「オフィスの様子は余白がすごい。ウィンドウいっぱいに」）: Mac の明るい画面とスマホの部屋の窓は roomFit（非整数・
+// 人と机の範囲 ROOM_USED が窓に収まる最大）。コックピットの roomScale（整数）は上の門のまま。
+test("pxroom R135 ROOM_USED: 人の立つ・座る場所（頭上の印まで）と机を全部含み、部屋に収まり、外周の分だけ部屋より小さい", () => {
+  const [x, y, w, h] = ROOM_USED;
+  assert.ok(x >= 0 && y >= 0 && x + w <= ROOM.w && y + h <= ROOM.h, `部屋の外: ${ROOM_USED}`);
+  const inside = (rx, ry, rw, rh) => rx >= x && Math.max(0, ry) >= y && rx + rw <= x + w && ry + rh <= y + h;
+  const spots = [...Object.values(SLOTS).flat(), ...LIFE_SPOTS, ...ERRAND_SPOTS];
+  assert.ok(spots.length >= 25, "前提: 立ち位置の表が読めている");
+  for (const s of spots) {
+    assert.ok(inside(s.x, s.y - MARK_ROOM, ROOM.robot.w, ROOM.robot.h + MARK_ROOM), `立ち位置 (${s.x}, ${s.y}) の人か頭上の印が範囲の外`);
+  }
+  for (const d of DESKS) assert.ok(inside(d.x, d.y, d.w, d.h), `机 ${d.i} が範囲の外`);
+  // 外周（左右の壁）は切ってよい＝範囲は部屋より狭い（同じ幅だと窓を埋める倍率が上がらない）
+  assert.ok(w < ROOM.w);
+  // 左右どちらにも実際の人か机が接している（含むだけの余分な幅を許さない）。
+  const edges = [...spots.map((s) => [s.x, s.x + ROOM.robot.w]), ...DESKS.map((d) => [d.x, d.x + d.w])];
+  assert.equal(x, Math.min(...edges.map(([left]) => left)));
+  assert.equal(x + w, Math.max(...edges.map(([, right]) => right)));
+});
+
+test("pxroom R135 roomFit: 人と机の範囲が窓に収まり（切らない）、幅か高さはいっぱい・部屋が覆うより寄らない", () => {
+  const [, , uw, uh] = ROOM_USED;
+  const windows = [[270, 273], [359, 338], [390, 378], [425, 300], [380, 300], [168, 133], [1176, 840], [856, 840],
+    [700, 300], [300, 700], [184, 160], [92, 80], [2000, 1200]];
+  for (const [W, H] of windows) {
+    for (const dpr of [1, 2, 3, 1.5]) {
+      const s = roomFit(W, H, dpr);
+      const tag = `${W}×${H} dpr ${dpr} → ×${s.toFixed(3)}`;
+      assert.ok(Number.isFinite(s) && s > 0, tag);
+      assert.ok(uw * s <= W + 1e-6 && uh * s <= H + 1e-6, `${tag}: 人と机の範囲 ${(uw * s).toFixed(1)}×${(uh * s).toFixed(1)} が窓からはみ出す`);
+      const cover = Math.max(W / ROOM.w, H / ROOM.h);
+      assert.ok(s <= cover + 1e-9, `${tag}: 部屋が窓を覆う倍率 ${cover.toFixed(3)} より寄った`);
+      // 窓を埋める: 範囲が幅か高さでいっぱい（端末の画素へ切り下げた分 ROOM_FIT_SNAP まで）、または部屋が窓を覆う
+      const fill = Math.max(uw * s / W, uh * s / H);
+      const covers = ROOM.w * s >= W * (1 - ROOM_FIT_SNAP) - 1e-6 && ROOM.h * s >= H * (1 - ROOM_FIT_SNAP) - 1e-6;
+      assert.ok(fill >= 1 - ROOM_FIT_SNAP - 1e-9 || covers, `${tag}: 窓が埋まらない（範囲 ${(fill * 100).toFixed(1)}%）`);
+      // 端末の画素で整数倍に切り下げたなら、その差は ROOM_FIT_SNAP 以内（切り下げない時は非整数のまま）
+      const exact = Math.min(Math.min(W / uw, H / uh), cover);
+      assert.ok(s <= exact + 1e-9 && s >= exact * (1 - ROOM_FIT_SNAP) - 1e-9, `${tag}: 期待 ${exact.toFixed(3)} から外れた`);
+      if (s !== exact) assert.ok(Math.abs(s * 2 * dpr - Math.round(s * 2 * dpr)) < 1e-9, `${tag}: 切り下げたのに端末の画素で整数倍でない`);
+    }
+  }
+  // 実測の窓。縦長や4:3の窓では使用幅が上限になる。
+  assert.equal(roomFit(270, 273, 3), 270 / uw);
+  assert.equal(roomFit(359, 338, 3), 359 / uw);
+  assert.equal(roomFit(390, 378, 3), 390 / uw);
+  assert.equal(roomFit(425, 300, 2), 425 / uw);
+  assert.equal(roomFit(466, 262, 2), 466 / 512);
+  assert.equal(roomFit(510, 305, 2), 1);
+  assert.equal(roomFit(700, 300, 2), 300 / uh);
+  // 数でない・0 以下は 1（隠れている間）・dpr の壊れた値は 1
+  for (const [W, H] of [[0, 300], [300, -1], [NaN, 300], [300, Infinity], ["300", 300]]) assert.equal(roomFit(W, H), 0.5, `${W}×${H}`);
+  assert.equal(roomFit(390, 378, NaN), roomFit(390, 378, 1));
+  assert.equal(roomFit(390, 378, 0.5), roomFit(390, 378, 1));
+});
+
+test("pxroom R135 roomPlace: 部屋が窓より小さい向きは中央・大きい向きは範囲を窓の中に置いて隙間を作らない・パンも同じ範囲", () => {
+  const [ux, uy, uw, uh] = ROOM_USED;
+  for (const [W, H] of [[270, 273], [359, 338], [390, 378], [425, 300], [1176, 840], [168, 133]]) {
+    for (const dpr of [1, 2, 3]) {
+      const s = roomFit(W, H, dpr);
+      const p = roomPlace(W, H, s);
+      const tag = `${W}×${H} dpr ${dpr} ×${s.toFixed(3)} at (${p.left}, ${p.top})`;
+      const rw = ROOM.w * s, rh = ROOM.h * s;
+      if (rw <= W) assert.ok(Math.abs(p.left - (W - rw) / 2) <= 0.5, `${tag}: 横が中央でない`);
+      else assert.ok(p.left <= 0 && p.left + rw >= W - 0.5, `${tag}: 横に隙間`);
+      if (rh <= H) assert.ok(Math.abs(p.top - (H - rh) / 2) <= 0.5, `${tag}: 縦が中央でない`);
+      else assert.ok(p.top <= 0 && p.top + rh >= H - 0.5, `${tag}: 縦に隙間`);
+      // 人と机の範囲は窓の中（丸めの 1px まで）
+      assert.ok(p.left + ux * s >= -1 && p.left + (ux + uw) * s <= W + 1 && p.top + uy * s >= -1 && p.top + (uy + uh) * s <= H + 1,
+        `${tag}: 人と机の範囲が窓の外へ出た`);
+      assert.equal(p.panX, 0); assert.equal(p.panY, 0);
+    }
+  }
+  // 拡大した部屋（×3）をパン: 窓の外（隙間）までは動かない・返す pan は収めた後の値
+  const far = roomPlace(390, 378, 1.5, 5000, -5000);
+  assert.ok(far.left === 0 && far.top === 378 - 432, `パンが部屋の端で止まらない: ${JSON.stringify(far)}`);
+  const back = roomPlace(390, 378, 1.5, far.panX, far.panY);
+  assert.deepEqual(back, far, "収めた pan を渡し直すと同じ位置にならない");
 });
 
 // pickNearest(actors, lx, ly, radiusLogical): 描いた矩形（ROOM.robot 12×16）までの距離が最小の人。
@@ -1329,7 +1377,7 @@ test("pxroom P4 pickNearest: 半径は矩形の縁から測る（ちょうど半
 test("pxroom P4 pickNearest: ×2〜×4 で PICK_RADIUS_PX を倍率で割った半径なら、ひとりの当たりは縦横とも 44 CSS px 以上", () => {
   assert.ok(PICK_RADIUS_PX >= 22, `半径 ${PICK_RADIUS_PX} CSS px（直径 44 に届かない）`);
   const a = act("a", 80, 70);
-  for (let k = ROOM_SCALE_MIN; k <= ROOM_SCALE_MAX; k += 1) {
+  for (let k = ROOM_SCALE_MIN; k <= ROOM_SCALE_MAX; k += 0.5) {
     const r = PICK_RADIUS_PX / k;
     const e = 1e-6;   // r が 22/3 のような循環小数でも縁の丸めで落ちないよう、縁のわずかに内側を当てる
     const cx = a.x + RW / 2, cy = a.y + RH / 2;
@@ -1343,29 +1391,29 @@ test("pxroom P4 pickNearest: ×2〜×4 で PICK_RADIUS_PX を倍率で割った�
 });
 
 test("pxroom P4 pickNearest: 近い人が勝つ（手前でも遠ければ負ける）", () => {
-  const back = act("back", 50, 60);   // 矩形の右の縁 62
-  const front = act("front", 70, 70); // 矩形の左の縁 70
-  assert.equal(pickNearest([front, back], 64, 72, 11), back, "縁から 2 の奥の人より、縁から 6 の手前の人を選んだ");
-  assert.equal(pickNearest([back, front], 67, 72, 11), front);
+  const back = act("back", 100, 120);   // 矩形の右の縁 62
+  const front = act("front", 140, 140); // 矩形の左の縁 70
+  assert.equal(pickNearest([front, back], 128, 144, 22), back, "縁から 2 の奥の人より、縁から 6 の手前の人を選んだ");
+  assert.equal(pickNearest([back, front], 134, 144, 22), front);
 });
 
 test("pxroom P4 pickNearest: 同距離は足元の y が大きい人（手前）→ key の昇順・入力の順に依らない", () => {
   // 重なり（どちらも距離 0）: 手前（y 大）が key では後ろでも勝つ＝描いた順で上に居る人
-  const backA = act("a", 50, 60), frontZ = act("z", 52, 64);
-  assert.equal(pickNearest([backA, frontZ], 55, 70, 11), frontZ);
-  assert.equal(pickNearest([frontZ, backA], 55, 70, 11), frontZ);
+  const backA = act("a", 100, 120), frontZ = act("z", 104, 128);
+  assert.equal(pickNearest([backA, frontZ], 110, 140, 22), frontZ);
+  assert.equal(pickNearest([frontZ, backA], 110, 140, 22), frontZ);
   // 足元の y も同じなら key の昇順（文字コード順）
-  const k2 = act("k2", 50, 60), k1 = act("k1", 55, 60), k10 = act("k10", 53, 60);
+  const k2 = act("k2", 100, 120), k1 = act("k1", 110, 120), k10 = act("k10", 106, 120);
   for (const order of [[k2, k1, k10], [k10, k2, k1], [k1, k10, k2]]) {
-    assert.equal(pickNearest(order, 58, 66, 11), k1, `${order.map((a) => a.key)}`);
+    assert.equal(pickNearest(order, 116, 132, 22), k1, `${order.map((a) => a.key)}`);
   }
   // 矩形の外で同距離（左右から 6）: 足元の y が大きい方 → 同じなら key
-  const L = act("b", 30, 60), R = act("m", 54, 61);
-  assert.equal(pickNearest([L, R], 48, 70, 11), R, "同距離で手前の人を選ばない（key の昇順を先に見ている）");
-  assert.equal(pickNearest([R, L], 48, 70, 11), R);
-  const L2 = act("m", 30, 60), R2 = act("b", 54, 60);
-  assert.equal(pickNearest([L2, R2], 48, 70, 11), R2, "同距離・同じ y で key の昇順にならない");
-  assert.equal(pickNearest([R2, L2], 48, 70, 11), R2);
+  const L = act("b", 60, 120), R = act("m", 108, 122);
+  assert.equal(pickNearest([L, R], 96, 140, 22), R, "同距離で手前の人を選ばない（key の昇順を先に見ている）");
+  assert.equal(pickNearest([R, L], 96, 140, 22), R);
+  const L2 = act("m", 60, 120), R2 = act("b", 108, 120);
+  assert.equal(pickNearest([L2, R2], 96, 140, 22), R2, "同距離・同じ y で key の昇順にならない");
+  assert.equal(pickNearest([R2, L2], 96, 140, 22), R2);
 });
 
 test("pxroom P4 pickNearest: 退場中（leaving）は当てない・壊れた入力は null か読み飛ばす", () => {
@@ -1396,7 +1444,7 @@ test("pxroom P4 pickNearest 性質: 全部の枠に人が居る部屋で、当�
   // 自分の中心と四隅は自分（枠は重ならない＝pxroom B2）
   for (const p of people) {
     for (const [px, py] of [[p.x + RW / 2, p.y + RH / 2], [p.x, p.y], [p.x + RW - 0.5, p.y + RH - 0.5]]) {
-      for (let k = ROOM_SCALE_MIN; k <= ROOM_SCALE_MAX; k += 1) {
+      for (let k = ROOM_SCALE_MIN; k <= ROOM_SCALE_MAX; k += 0.5) {
         assert.equal(pickNearest(people, px, py, PICK_RADIUS_PX / k)?.key, p.key, `${p.key} の (${px}, ${py}) ×${k}`);
       }
     }
@@ -1407,7 +1455,7 @@ test("pxroom P4 pickNearest 性質: 全部の枠に人が居る部屋で、当�
     const dy = Math.max(p.y - y, 0, y - (p.y + RH));
     return dx * dx + dy * dy;
   };
-  const r = PICK_RADIUS_PX / 2;
+  const r = PICK_RADIUS_PX / ROOM_SCALE_MIN;
   let hits = 0, ties = 0, misses = 0;
   for (let y = -12; y <= ROOM.h + 12; y += 0.5) {
     for (let x = -12; x <= ROOM.w + 12; x += 0.5) {

@@ -46,6 +46,88 @@ def _install_pixel_default():
 _install_pixel_default()
 
 
+def project_list_pin(browser, base_url, cred):
+    # 同じ部署の別アバター、全員が待つ部署、長い名前を中継と同じ形で渡す。
+    departments = ["制作", "制作", "レビュー", "資料" * 28, "企画", "編集", "受付"]
+    employees = [dict(session=f"mobile-{i}", dept=name, disp=f"Session {i}",
+                      state="idle", age=i, listening=True) for i, name in enumerate(departments)]
+    for i in (0, 2):
+        employees[i].update(state="waiting", question="確認できますか？")
+    office = dict(lang="ja", avatarMode="session", employees=employees,
+                  roster=[dict(e, name=e["dept"], projectId=f"avatar-{i}") for i, e in enumerate(employees)])
+    payload = json.dumps(dict(ok=True, agentOnline=True, agentSeenAgo=0, json=json.dumps(office)))
+    for width, height in ((390, 844), (890, 626)):
+        ctx = browser.new_context(viewport=dict(width=width, height=height), service_workers="block")
+        try:
+            page = ctx.new_page()
+            page.add_init_script("localStorage.setItem('aioffice.cred'," + json.dumps(cred) + ");"
+                                 "window.WebSocket=function(){throw Error('HTTP fixture')};")
+            page.route("**/status", lambda route: route.fulfill(content_type="application/json", body=payload))
+            page.route("**/pwa/boot*.js", lambda route: route.abort())
+            if width == 390:
+                page.route("**/pwa/robot_face.js", lambda route: route.abort())
+            if width == 890:
+                page.add_init_script("localStorage.setItem('aioffice.view','list')")
+            page.goto(base_url.rstrip("/") + "/app")
+            if width == 390:
+                page.locator("#tb_wait").click()
+                page.wait_for_selector("#homeindex .homeicon .mono")
+                icons = page.locator("#homeindex .homeicon")
+                assert icons.count() == len(employees)
+                assert icons.evaluate_all("""bs => bs.every(b => b.querySelector('.mono')?.textContent.trim()
+                    && !b.querySelector('canvas') && b.offsetWidth >= 44 && b.offsetHeight >= 44)""")
+                page.locator("#tb_list").click()
+            else:
+                assert page.evaluate("""() => VIEW==='wait' && WIDE===3 && !document.querySelector('#tabbar').offsetHeight
+                    && [...document.querySelectorAll('#tabbar button')].filter(b=>getComputedStyle(b).display!=='none')
+                      .map(b=>b.id).join() === 'tb_wait,tb_office,tb_set'""")
+            tabs = page.locator("#list .projecttab")
+            tabs.first.wait_for()
+            assert tabs.count() == 6 and page.locator("#deptbar button").count() == 7
+            mixed = tabs.filter(has=page.locator(".projectname", has_text="制作"))
+            assert mixed.locator(".projectinitial").inner_text() == "制"
+            assert mixed.locator(".projectcount").inner_text() == "2人"
+            assert tabs.filter(has_text="レビュー").locator(".turnref").count() == 1
+            turns = page.locator("#attncards [data-turn-session]")
+            assert turns.evaluate_all("ns => ns.map(n=>n.dataset.turnSession)") == ["mobile-0", "mobile-2"]
+            assert turns.locator(".turnnumber").all_text_contents() == ["1", "2"]
+            assert page.locator('#list [data-sess="mobile-0"],#list [data-sess="mobile-2"]').count() == 0
+            mixed.click()
+            page.reload()
+            page.wait_for_selector('#list .projecttab[aria-expanded="false"]')
+            assert mixed.get_attribute("aria-expanded") == "false"
+            assert page.locator('#list [data-sess="mobile-1"]').count() == 0
+            if width == 390:
+                assert page.evaluate("() => VIEW==='list' && localStorage.getItem('aioffice.view')==='list'")
+                search = page.locator("#list_search")
+                rows = page.locator("#list .recentrow")
+                baseline = rows.evaluate_all("ns => ns.map(n=>n.dataset.sess)")
+                search.fill("session 1")
+                assert rows.evaluate_all("ns => ns.map(n=>n.dataset.sess)") == ["mobile-1"]
+                mixed.click()
+                assert rows.count() == 0
+                mixed.click()
+                assert rows.count() == 1
+                search.fill("制作")
+                assert tabs.count() == 1 and mixed.locator(".projectcount").inner_text() == "2人"
+                search.fill("確認できますか")
+                assert tabs.count() == 0 and rows.count() == 0
+                search.fill("")
+                assert rows.evaluate_all("ns => ns.map(n=>n.dataset.sess)") == baseline
+                assert mixed.get_attribute("aria-expanded") == "false"
+            mixed.click()
+            assert page.locator('#list [data-sess="mobile-1"]').is_visible()
+            assert page.locator("#list .recentrow, #list .projecttab, #deptbar button").evaluate_all(
+                "ns => ns.every(n => n.getBoundingClientRect().height >= 44)")
+            assert page.evaluate("""() => document.scrollingElement.scrollWidth === innerWidth
+                && ['#home','#deptbar','#list'].every(q=>{const n=document.querySelector(q);
+                  return n.scrollWidth<=n.clientWidth})""")
+            page.locator("#deptbar button").filter(has_text="レビュー").click()
+            assert tabs.count() == 1 and turns.locator(".turnnumber").all_text_contents() == ["2"]
+        finally:
+            ctx.close()
+
+
 def main(argv):
     if len(argv) != 6:
         print("使い方: pwa_smoke.py <base_url> <device_id> <secret> <token> <out.png>")
@@ -105,11 +187,14 @@ def main(argv):
                 )
                 assert not page_errors, "page error: " + "; ".join(page_errors[:5])
                 assert page.locator(".tabbar").is_visible(), ".tabbar が非表示"
-                assert page.locator("#tabbar > button").evaluate_all(
+                assert page.locator("#tabbar > button:visible").evaluate_all(
                     "nodes => nodes.map(n => n.id)"
-                ) == ["tb_wait", "tb_office", "tb_set"], "会話・オフィス・設定の3タブが不正"
+                ) == ["tb_wait", "tb_list", "tb_set"], "ホーム・一覧・設定の3タブが不正"
                 # R122-P2/P3: 初期表示は会話ホーム。部屋を読めなくても最近は使える。
-                assert page.locator("#list").is_visible(), "部屋を読めなくても最近(#list)が非表示"
+                assert page.locator("#wait").is_visible() and not page.locator("#recent").is_visible()
+                page.locator("#tb_list").click()
+                assert page.locator("#list").is_visible() and not page.locator("#wait").is_visible()
+                page.locator("#tb_wait").click()
 
 
                 audio_initial_probe = page.evaluate(
@@ -178,7 +263,6 @@ def main(argv):
                     """() => ({
                         view: VIEW,
                         twoD: document.querySelectorAll('#map,#mapframe,.openclaw').length,
-                        cards: document.querySelectorAll('#list .recentrow').length,
                         lastOffice: !!localStorage.getItem('aioffice.lastOffice'),
                     })""")
                 assert fb["view"] == "wait", f"部屋を読めないときホームから移動した: {fb}"
@@ -189,37 +273,39 @@ def main(argv):
                     """() => {
                         const raw = localStorage.getItem('aioffice.lastOffice');
                         const office = raw ? JSON.parse(raw) : {};
-                        return recentAgents(office).length;
+                        return recentAgents(office).filter(e=>!needsAttn(e) && !needsAttn(sessionAgent(e.session))).length;
                     }""")
-                assert fb["cards"] == seed_count, (
-                    f"リストのカード数({fb['cards']}) != 社員数({seed_count})")
+                page.locator("#tb_list").click()
+                cards = page.locator("#list .recentrow:visible").count()
+                assert cards == seed_count, f"一覧の通常行数({cards}) != 返答待ち以外の人数({seed_count})"
                 assert fb["lastOffice"], "aioffice.lastOffice が未保存"
                 # R79: 2D撤去後は OpenClaw 帯そのものが無い。外部(OpenClaw)社員は
                 # リストに出る（「3Dに居るものは必ず一覧にも居る」の退避側の相方）。
-                # 退避で既にリスト表示なのでタブ操作は不要（viewを動かさない＝後続検査の前提を守る）
                 list_texts = page.locator("#list .recentrow").all_inner_texts()
                 assert any("OpenClaw" in s for s in list_texts), (
                     "外部(OpenClaw)社員がリストに出ていません: " + repr(list_texts[:5])
                 )
-                # officeタブへ戻ると3D不可の告知が出る（白画面にしない）
-                page.locator("#tb_office").click()
+                page.locator("#tb_wait").click()
+                page.locator("#home_full").click()
                 page.wait_for_timeout(300)
                 assert page.locator("#office_notice").is_visible(), "部屋を読めない告知(#office_notice)が出ていない"
                 # R102-8: 起動できなかった理由を画面に出し、中継のログへ 1 回だけ送る（本人の iPhone でだけ起きた失敗を掴むため）
                 why = page.locator("#office_notice").inner_text()
                 assert "読み込めませんでした" in why, f"起動できなかった理由が出ていない: {why!r}"
                 assert len(diag_posts) == 1 and '"k":"load"' in diag_posts[0], f"/diag が 1 回送られていない: {diag_posts}"
-                # R122-P2/P3: 部屋を読めなくてもホームの「あなたの番」と最近へ届く。
-                page.locator("#tb_wait").click()
+                # 描画に失敗しても［戻る］でホームの「あなたの番」へ届く。
+                page.locator("#office_back").click()
                 page.wait_for_timeout(200)
                 home = page.evaluate("""() => ({ view:VIEW,
-                  preview:document.getElementById('homeoffice').getBoundingClientRect().height,
+                  width:document.getElementById('homeoffice').getBoundingClientRect().width,
+                  height:document.getElementById('homeoffice').getBoundingClientRect().height, viewport:innerWidth,
                   cards:document.querySelectorAll('#attncards .attncard,#attncards .apvrow').length,
-                  recent:document.querySelectorAll('#list .recentrow').length })""")
-                assert home["view"] == "wait" and abs(home["preview"] - 230) <= 1 and home["cards"] and home["recent"], (
+                  recent:document.getElementById('recent').getClientRects().length })""")
+                assert (home["view"] == "wait" and abs(home["width"] - home["viewport"]) <= 1
+                        and abs(home["height"] - home["width"] * 288 / 512) <= 2 and home["cards"] and not home["recent"]), (
                     "部屋を読めないときホームの操作が消える: " + repr(home))
 
-                # R103-2a: あなた待ちは専用タブの縦一覧。部屋の読込失敗中も操作できる。
+                # R103-2a: あなた待ちはホームの横帯。部屋の読込失敗中も操作できる。
                 page.locator("#tb_wait").click()
                 page.wait_for_timeout(400)
                 assert page.locator("#wait").is_visible(), "あなた待ち(#wait)が非表示"
@@ -242,6 +328,7 @@ def main(argv):
                   + (document.querySelector('#apvslot_wait > #apvwrap.open') ? 1 : 0)""")
                 assert listed == 2, "あなた待ちが全件表示でない"
                 attn_card = page.locator("#attncards .attncard[data-kind='question']").first
+                attn_card.evaluate("n => n.scrollIntoView({inline:'start',block:'nearest',behavior:'instant'})")
                 option_buttons = attn_card.locator(".attnoptions .attnoption")
                 assert option_buttons.count() == 3, (
                     "質問カードの選択肢ボタンが3個ではありません: "
@@ -308,7 +395,7 @@ def main(argv):
                 assert not page_errors, "page error: " + "; ".join(page_errors[:5])
 
                 # R103-4: シート本文は待たずに表示し、返信欄は本文スクロールから分けて固定する。
-                page.locator("#tb_wait").click()
+                page.locator("#tb_list").click()
                 page.wait_for_timeout(300)
                 recent_session = page.locator("#list .recentrow").first.get_attribute("data-sess")
                 page.locator("#list .recentrow").first.click()
@@ -379,10 +466,8 @@ def main(argv):
                         f"EN検査: POST /status = {en_resp.status}"
                     )
                 page.reload(wait_until="domcontentloaded")
-                # reload後はリスト表示のまま＝シーン起動はofficeタブを見た時に始まる（節約）。
-                # 先にofficeへ切り替えて❗カードを塗らせ（分岐前で必ず塗る）、failed確定を待つ
-                # （自動退避でリストへ戻るが、textContent の検査は表示状態に依存しない）
-                page.locator("#tb_office").click()
+                page.locator("#tb_wait").click()
+                page.locator("#home_full").click()
                 page.wait_for_function(
                     "() => typeof SCENE3D !== 'undefined' && SCENE3D === 'failed'",
                     timeout=15000)
@@ -394,14 +479,13 @@ def main(argv):
                 assert page.evaluate(
                     "() => document.documentElement.lang"
                 ) == "en", "EN検査: <html lang> が en になっていません"
-                page.locator("#tb_office").click()
                 jp_re = re.compile(r"[ぁ-んァ-ヶ一-龥]")
                 chrome_texts = page.evaluate(
                     """() => {
                         const grab = (sel) => [...document.querySelectorAll(sel)]
                             .map(n => (n.textContent || '').trim()).filter(Boolean);
                         return {
-                            tabbar: grab('#tabbar button'),
+                            tabbar: [...document.querySelectorAll('#tabbar button')].filter(n=>n.offsetHeight).map(n=>n.textContent),
                             header: grab('#hstats .ichip'),   // R102-1: 状態の語のチップ（Allow / Ask / Idle）
                             attncards: grab('#attncards .attnactions button')
                                 .concat(grab('#wait_title'), grab('#attncards .ktag'), grab('#attncards .attnage'))
@@ -413,14 +497,14 @@ def main(argv):
                         };
                     }"""
                 )
-                # R122-P2: 会話（ホーム）・オフィス・設定の3タブ。
+                # R122-P2: ホーム・一覧・設定の3タブ。
                 assert len(chrome_texts["tabbar"]) == 3, (
                     "EN検査: tabbarが3ボタンではありません: " + repr(chrome_texts["tabbar"])
                 )
-                assert any("Conversations" in s for s in chrome_texts["tabbar"]) and any(
-                    "Office" in s for s in chrome_texts["tabbar"]
+                assert any("Home" in s for s in chrome_texts["tabbar"]) and any(
+                    "List" in s for s in chrome_texts["tabbar"]
                 ) and any("Settings" in s for s in chrome_texts["tabbar"]), (
-                    "EN検査: 会話／オフィス／設定タブが英訳されていません: " + repr(chrome_texts["tabbar"])
+                    "EN検査: ホーム／一覧／設定タブが英訳されていません: " + repr(chrome_texts["tabbar"])
                 )
                 assert page.locator("#tb_run").count() == 0, "EN検査: 実行タブが残っています"
                 page.locator("#tb_set").click()
@@ -441,10 +525,12 @@ def main(argv):
                 page.wait_for_timeout(300)
                 # R99-P4-7: 選択肢のある質問のシートには汎用の承認・停止・報告を出さない（❗ドックの R86-H と同じ規則）。
                 # 固定 QUICK の英語表示は、選択肢の無いカードで見る。選択肢のあるカードでは固定 QUICK が 0 個であることを課す。
-                cards = page.locator("#list .recentrow")
+                sessions = page.locator("#attncards [data-turn-session],#apvslot_wait[data-turn-session]").evaluate_all(
+                    "ns => ns.sort((a,b)=>Number(!a.querySelector('.qopt'))-Number(!b.querySelector('.qopt')))"
+                    ".map(n=>n.dataset.turnSession)")
                 picked, saw_opts = None, False
-                for ci in range(cards.count()):
-                    page.evaluate("(s) => openSheet(sessionAgent(s))", cards.nth(ci).get_attribute("data-sess"))
+                for ci, session in enumerate(sessions):
+                    page.evaluate("(s) => openSheet(sessionAgent(s))", session)
                     page.locator("#sheetwrap.open").wait_for(state="visible", timeout=5000)
                     has_opts = page.evaluate("() => !!document.querySelector('#quickbtns .quickoptions .qopt')")
                     if has_opts:
@@ -516,6 +602,7 @@ def main(argv):
                 assert not page_errors, (
                     "EN検査 page error: " + "; ".join(page_errors[:5])
                 )
+                project_list_pin(browser, base_url, cred_json)
             finally:
                 browser.close()
     except Exception as exc:

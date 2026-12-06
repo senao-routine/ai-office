@@ -1,0 +1,96 @@
+{
+ "name": "門 G2 の f: 裏で Bash のシェルが動いている busy の行を食い違いに数えない（2026-11-24）",
+ "mutations": [
+  {
+   "id": "G2F1",
+   "title": "裏のシェルの行を外さない（前の数え方に戻る）",
+   "edits": [
+    {
+     "file": "tools/identity_gate.py",
+     "old": "        if moving and not shown and row.pid in background:",
+     "new": "        if False and moving and not shown and row.pid in background:"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_identity_snapshot.MismatchTest.test_background_shell_rows_are_set_aside",
+      "tests.test_identity_snapshot.MismatchTest.test_tool_sets_aside_background_shell_rows"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G2F2",
+   "title": "idle と working の組まで外す（止まっていると言う側の食い違いを隠す）",
+   "edits": [
+    {
+     "file": "tools/identity_gate.py",
+     "old": "        if moving and not shown and row.pid in background:",
+     "new": "        if moving != shown and row.pid in background:"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_identity_snapshot.MismatchTest.test_background_shell_rows_are_set_aside"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G2F3",
+   "title": "シェルでない子（印の字を引数に持つ node など）も裏のシェルと見なす",
+   "edits": [
+    {
+     "file": "tools/identity_gate.py",
+     "old": "if proc.ppid in want and proc.name in sp.SHELL_NAMES and SHELL_SNAPSHOT_MARK in proc.args)",
+     "new": "if proc.ppid in want and SHELL_SNAPSHOT_MARK in proc.args)"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_identity_snapshot.MismatchTest.test_background_shell_rows_are_set_aside"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G2F4",
+   "title": "印（shell-snapshots）を見ない＝受信待ちの hook などのシェルも裏のシェルと見なす",
+   "edits": [
+    {
+     "file": "tools/identity_gate.py",
+     "old": "if proc.ppid in want and proc.name in sp.SHELL_NAMES and SHELL_SNAPSHOT_MARK in proc.args)",
+     "new": "if proc.ppid in want and proc.name in sp.SHELL_NAMES)"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_identity_snapshot.MismatchTest.test_background_shell_rows_are_set_aside"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "G2F5",
+   "title": "道具が ps の木を読まない（--ps を渡しても外さない）",
+   "edits": [
+    {
+     "file": "tools/identity_gate.py",
+     "old": "    tree = read_ps(ps_file, live=agents_file is None)\n",
+     "new": "    tree = None\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_identity_snapshot.MismatchTest.test_tool_sets_aside_background_shell_rows"
+     ]
+    }
+   ]
+  }
+ ]
+}

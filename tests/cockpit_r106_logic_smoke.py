@@ -308,12 +308,14 @@ def check_8_auto_advance(browser, port, peak, errors, check):
     page.route("**/api/approval/reply", lambda route: (sent.append("approval"), route.fulfill(
         status=200, content_type="application/json; charset=utf-8", body='{"ok": true}'))[1])
     try:
+        # 進むまでの長さの正本は ui/core/turnnav.js の ANSWER_ADVANCE_MS（明るい画面と同じ値・R142-S1-A1a）＝画面から読む
+        advance_ms = page.evaluate("async () => (await import('/ui/core/turnnav.js')).ANSWER_ADVANCE_MS")
         heads = []
         for _ in range(5):
             head = page.evaluate("() => document.querySelector('#attn .trayhead')?.textContent || ''")
             heads.append(head)
             page.keyboard.press("1")
-            page.wait_for_timeout(900)   # ANSWER_ADVANCE_MS(700ms) を超えて待つ＝自動で次へ進むはず
+            page.wait_for_timeout(advance_ms + 200)   # ANSWER_ADVANCE_MS を超えて待つ＝自動で次へ進むはず
         n_after_first_round = len(sent)
         # 二重送信防止: 最後に答えた❗はもう acts が無い（回答済み）ので、もう一度 '1' を押しても増えない
         page.keyboard.press("1")

@@ -53,6 +53,37 @@ class ParseSessionTest(unittest.TestCase):
         self.assertEqual(e["approvalMin"], 0)
         self.assertEqual(e["branch"], "main")
         self.assertEqual(e["cwd"], "/Users/test/demo-project")
+        self.assertNotIn("model", e)
+        self.assertNotIn("effort", e)
+
+    def test_model_switch_uses_last_reported_model_and_effort(self):
+        e = self.load("claude_model_switch.jsonl", age=5)
+        self.assertEqual((e["model"], e["effort"]), ("model-2", "xhigh"))
+
+    def test_invalid_utf8_setting_preserves_last_valid_value(self):
+        employee = self.load("claude_model_invalid_utf8.jsonl", age=5)
+        roster = office.group_by_project([employee])
+        snapshot = {"employees": [employee], "roster": roster}
+        json.dumps(snapshot, ensure_ascii=False).encode("utf-8")
+        for row in (employee, roster[0], roster[0]["sessions"][0]):
+            self.assertEqual((row["model"], row["effort"]), ("model-2", "high"))
+
+    def test_bad_utf8_row_still_reports_activity_but_cannot_change_settings(self):
+        raw = (FX / "claude_model_line_bytes.jsonl").read_bytes()
+        path = self.tmp / "sess-byte0001.jsonl"
+        for field in (b"model-2", b"low", b"step-2"):
+            with self.subTest(field=field):
+                damaged = field[:1] + b"\xff" + field[1:]
+                path.write_bytes(raw.replace(field, damaged))
+                employee = office.parse_session(path, now=path.stat().st_mtime)
+                self.assertEqual((employee["model"], employee["effort"]), ("model-1", "high"))
+                self.assertEqual((employee["kind"], employee["lastSaid"]), ("said", "step-2"))
+
+        # 正しく UTF-8 で記録された置換文字は不正バイトと区別する。
+        path.write_bytes(raw.replace(b"step-2", "step-\ufffd".encode("utf-8")))
+        employee = office.parse_session(path, now=path.stat().st_mtime)
+        self.assertEqual((employee["model"], employee["effort"]), ("model-2", "low"))
+        self.assertEqual(employee["lastSaid"], "step-\ufffd")
 
     def test_approval_stuck(self):
         """最後のイベントがtool_useのまま75秒超 → 承認待ち推定"""

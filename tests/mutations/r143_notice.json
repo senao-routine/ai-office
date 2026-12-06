@@ -1,0 +1,656 @@
+{
+ "name": "R143 押したら開く通知（本人 2026-12-01「押したら開く通知に替える」＝通知を許した明るい画面が朝と鳴らし直しの知らせを引き取って出し、押すとボスのパネル・引き取られなければ Mac の通知へ戻す）の守り",
+ "mutations": [
+  {
+   "id": "BOSSNT1",
+   "title": "頁が古くても知らせを頁へ渡す（PAGE_FRESH を見ない）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        page = _is_num(seen) and 0 <= now - seen < PAGE_FRESH\n",
+     "new": "        page = _is_num(seen)\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_a_stale_page_does_not_take_the_notice"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT2",
+   "title": "頁へ渡した知らせを Mac の通知でも出す",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if not page:\n        host[\"notify\"](report[0], report[1], quiet=quiet)\n        return \"mac\"\n",
+     "new": "    host[\"notify\"](report[0], report[1], quiet=quiet)\n    if not page:\n        return \"mac\"\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_the_page_takes_the_ring_and_the_mac_stays_quiet"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT3",
+   "title": "引き取った知らせを取り外さない（2 枚目の頁も出す・Mac にも戻す）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        if show:\n            _STATE[\"notice\"] = None\n    if show and _opened_since",
+     "new": "    if show and _opened_since"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_the_page_takes_the_ring_and_the_mac_stays_quiet"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT4",
+   "title": "待つ時間を過ぎても頁に引き取らせる",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "note[\"id\"] == data[\"id\"] and now < note[\"until\"]\n",
+     "new": "note[\"id\"] == data[\"id\"]\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_no_claim_after_the_deadline_even_before_the_tick"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT5",
+   "title": "別の id でも引き取らせる",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "and note is not None and note[\"id\"] == data[\"id\"] and now",
+     "new": "and note is not None and now"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_claims_take_only_the_id"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT6",
+   "title": "引き取りの口が id のほかの鍵（本文）も受ける",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "if not isinstance(data, dict) or set(data) != {\"id\"} or",
+     "new": "if not isinstance(data, dict) or \"id\" not in data or"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_claims_take_only_the_id"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT7",
+   "title": "知らせの id の形を見ない（自由文の id も受ける）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "NOTICE_ID = re.compile(r\"\\d{4}-\\d{2}-\\d{2}-(?:am|ring)\\Z\")",
+     "new": "NOTICE_ID = re.compile(r\".+\")"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_claims_take_only_the_id"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT8",
+   "title": "引き取られなかった知らせを Mac の通知へ戻さない",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        if note is None or now < note[\"until\"]:\n            return []\n",
+     "new": "        if True:\n            return []\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_an_unclaimed_notice_falls_back_to_the_mac_once"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT9",
+   "title": "Mac へ戻した回を数の記録に残さない",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    _append_stat(host, {\"ev\": \"notice\", \"res\": result})\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_an_unclaimed_notice_falls_back_to_the_mac_once"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT10",
+   "title": "頁が引き取った回を数の記録に残さない",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        _append_stat(host, {\"ev\": \"notice\", \"res\": \"page\"})\n",
+     "new": "        pass\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_the_page_takes_the_ring_and_the_mac_stays_quiet"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT11",
+   "title": "旗の無い取り寄せ（許していない頁・ほかの画面）も頁が居ると覚える",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if not page or value.get(\"disabled\") is True:\n",
+     "new": "    if value.get(\"disabled\") is True:\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_only_a_notifying_page_counts"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT12",
+   "title": "待つ時間を過ぎた知らせも頁へ渡す",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        if value.get(\"ok\") is not True or note is None or not now < note[\"until\"]:\n",
+     "new": "        if value.get(\"ok\") is not True or note is None:\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_no_claim_after_the_deadline_even_before_the_tick"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT13",
+   "title": "音なしの朝の知らせを頁では音ありで渡す",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "\"quiet\": quiet is True,",
+     "new": "\"quiet\": False,"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_the_morning_goes_to_the_page_with_its_quiet_flag"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT14",
+   "title": "tick が待つ時間を過ぎた知らせを見ない",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    done = _notice_due(host, now)            # 頁が引き取らなかった知らせを Mac の通知へ戻す\n",
+     "new": "    done = []\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_an_unclaimed_notice_falls_back_to_the_mac_once"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT15",
+   "title": "サーバーが旗を緩く読む（notify=0・notify=yes も頁と見る）",
+   "edits": [
+    {
+     "file": "server/office_server.py",
+     "old": "page = parse_qs(self.path.partition(\"?\")[2]).get(\"notify\") == [\"1\"]",
+     "new": "page = \"notify\" in self.path"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_gate.BossRouteGateTest.test_a_notifying_page_is_remembered_only_with_the_flag"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT16",
+   "title": "頁が引き取れたか分かる前に通知を出す",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "    if (disposed || got?.show !== true || !notifyOn()) return;\n",
+     "new": "    if (disposed || !notifyOn()) return;\n"
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "引き取れたと分かる前に通知を出す",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT17",
+   "title": "通知を押してもパネルが開かない（別の入口として開く）",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "        if (!openBoss(\"notify\")) pendingVia = \"notify\";",
+     "new": "        if (!openBoss(\"row\")) pendingVia = \"row\";"
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "押しても報告が開かない",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT18",
+   "title": "音なしの朝の知らせを頁が音ありで出す",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "silent: note.quiet === true });",
+     "new": "silent: false });"
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "音なしの朝を音ありで出す",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT19",
+   "title": "頁を開いただけで通知の許可を聞く",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "  const notifyOn = () => permission() === \"granted\";\n",
+     "new": "  const notifyOn = () => permission() === \"granted\";\n  if (permission() === \"default\") Notification.requestPermission();\n"
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "通知の許可を聞く所が 1 か所ではない",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT20",
+   "title": "通知を許した頁も見えていない間は知らせを受けない",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "    if (document.hidden && !notifyOn()) {",
+     "new": "    if (document.hidden) {"
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "見えていない間に知らせを受けない",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT21",
+   "title": "同じ知らせの引き取りを何度も試す",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "    notices.add(note.id);\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "同じ知らせを 2 回試す",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT22",
+   "title": "許す前から旗つきで取る（Mac の通知が出なくなる）",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "api(notifyOn() ? \"/api/boss/brief?notify=1\" : \"/api/boss/brief\")",
+     "new": "api(\"/api/boss/brief?notify=1\")"
+    }
+   ],
+   "run": [
+    {
+     "argv": [
+      "{venv_py}",
+      "tests/app_smoke.py",
+      "--only-boss"
+     ],
+     "home": "real"
+    }
+   ],
+   "expect": "許す前に \\?notify=1 で取った",
+   "timeout": 900
+  },
+  {
+   "id": "BOSSNT23",
+   "title": "［通知を許可する］を押しても許可を聞かない",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "    if (permission() !== \"default\") return;\n    Promise",
+     "new": "    if (permission() !== \"default\" || window) return;\n    Promise"
+    }
+   ],
+   "run": [
+    {
+     "argv": [
+      "{venv_py}",
+      "tests/app_smoke.py",
+      "--only-boss"
+     ],
+     "home": "real"
+    }
+   ],
+   "expect": "Timeout",
+   "timeout": 900
+  },
+  {
+   "id": "BOSSNT24",
+   "title": "作り直し（持ち物の付け直し）で前の頁と知らせを忘れない",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "fin={}, ringScan=None, pageAt=None, notice=None)",
+     "new": "fin={}, ringScan=None)"
+    },
+    {
+     "file": "server/office_boss.py",
+     "old": "                      ringScan=None, pageAt=None, notice=None)",
+     "new": "                      ringScan=None)"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_detaching_forgets_the_page_and_the_notice"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT25",
+   "title": "頁の鮮度を渡す瞬間より前の時計で計る（数えている間に来た頁を古いと見る）",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "        page = _is_num(seen) and 0 <= now - seen < PAGE_FRESH\n",
+     "new": "        page = _is_num(seen) and 0 <= now - 20 - seen < PAGE_FRESH\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_a_page_that_comes_while_counting_takes_the_notice"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT26",
+   "title": "引き取られていない朝の知らせを置き換えた回を数えない",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if before is not None:\n        _append_stat(host, {\"ev\": \"notice\", \"res\": \"replaced\"})\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_a_waiting_morning_is_replaced_by_the_ring"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT27",
+   "title": "待っている間に報告を開いても Mac へ戻す",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if _opened_since(host, note[\"since\"]) is True:   # 待っている間に報告を開いた＝戻さない（読めなければ知らせる側）\n",
+     "new": "    if False:\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_opening_while_waiting_stops_the_notice"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT28",
+   "title": "渡した後に報告を開いても頁に出させる",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if show and _opened_since(host, note[\"since\"]) is True:",
+     "new": "    if False:"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_opening_before_the_page_claims_stops_the_notice"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT29",
+   "title": "まとめを作っている間（warming）に来た頁を覚えない",
+   "edits": [
+    {
+     "file": "server/office_boss.py",
+     "old": "    if not page or value.get(\"disabled\") is True:\n",
+     "new": "    if not page or value.get(\"ok\") is not True:\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_boss_core.NoticeTest.test_a_page_is_remembered_while_warming"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT30",
+   "title": "許可の直後の取り直しで予約が 2 本になる",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "    if (live) { clearTimeout(timer); timer = setTimeout(tick, next); }",
+     "new": "    if (live) timer = setTimeout(tick, next);"
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "取り寄せの予約が重なる",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT31",
+   "title": "開いたままのパネルへ通知から戻った回を数えない",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "        if (open) postOpen(\"notify\");",
+     "new": "        if (open) void 0;"
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "開いたままのパネルへ通知から戻った回を数えない",
+   "timeout": 120
+  },
+  {
+   "id": "BOSSNT32",
+   "title": "見本の下書きを見えていない間に取らない",
+   "edits": [
+    {
+     "file": "ui/app/boss.js",
+     "old": "    if ((live && !document.hidden) || sample === \"drafts\") drafts.sync(ready());",
+     "new": "    if ((live || sample === \"drafts\") && !document.hidden) drafts.sync(ready());"
+    }
+   ],
+   "run": [
+    {
+     "node": [
+      "ui/core/boss.test.js"
+     ]
+    }
+   ],
+   "expect": "見本の下書きを見えていない間に取らない",
+   "timeout": 120
+  }
+ ]
+}

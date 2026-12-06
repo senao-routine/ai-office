@@ -1,0 +1,4 @@
+{"type":"assistant","message":{"model":"model-1"},"effort":"low"}
+{"type":"assistant","message":{"model":"\ud800"},"effort":"high"}
+{"type":"assistant","message":{"model":"model-2"},"effort":"\udfff"}
+{"type":"assistant","message":{"model":"model-\ud800"}}

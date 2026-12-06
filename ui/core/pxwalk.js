@@ -1,4 +1,4 @@
-// R99 Phase 3（C1・C2）: 俯瞰オフィス（ui/core/pxroom.js の固定間取り・論理 184×160）の通路グラフと、
+// R99 Phase 3（C1・C2）: 俯瞰オフィス（ui/core/pxroom.js の固定間取り・論理 512×288）の通路グラフと、
 // 人の歩き方を決める純関数。DOM・時刻・乱数には触らない（tools/js_layer_lint.py）＝時刻は引数 t（秒）。
 //
 // 座標は 2 つある。**外に出すのは左上**（roomLayout の actor.x/y と同じ・描画がそのまま使う）。
@@ -6,7 +6,7 @@
 // 同じ床の上で比べるため。障害物はロボの足の半幅ぶん膨らませて渡す（中心の線分が膨らませた矩形を横切らない
 // ⇔ 足の矩形が家具の足元に一度も重ならない）。
 //
-// 通路は格子（縦 4 本・横 4 本）で、枠（SLOTS の全区分）と扉は、格子から真っ直ぐ伸びる短い枝で繋ぐ。
+// 左の格子（縦2本・横4本）の中央側から右の会議室・ソファ・ベンチへ枝を出す。
 // 辺は全部 x か y に平行＝歩く向きは 4 方向（S・N・E・W）のどれかに決まり、座標も整数のまま。
 // 枝は自分の枠の家具（`at`＝座る机と椅子・ソファの座面・会議卓・カウンター）だけを横切ってよい（座りに行く）。
 // 経路探索そのものは ui/core/nav.js の routePath（任意の単位で動く・届かないと [from, from] を返す）。
@@ -19,51 +19,45 @@
 //   - 巻き戻し（t が出発時刻より前）は目的地
 //   - 目的地が変わったら**今いる場所から**引き直す（出発点へ瞬間移動しない）。退場の歩き出しも同じ
 //   - 位置は整数・歩行の位相は進んだ距離で決める・向きは区間の主軸の 4 方向。引き直しても位相は**続きから**
-//     （旧経路で進んだ距離の端数 d0 を新しい経路へ持ち越す＝引き直した刻みでも歩行コマは +1。0 に戻さない）
-//   - 歩く人が居る間の描画は 12fps（ROOM_FPS）で、描画 1 回に歩行コマがちょうど 1 つ進む（WALK_SPEED・WALK_STRIDE）
+//     （旧経路で進んだ距離の端数 d0 を新しい経路へ持ち越す＝歩行コマを 0 に戻さない）
+//   - 歩く人が居る間の描画は 24fps（ROOM_FPS）で、2px 進むごとに歩行コマが 1 つ進む（WALK_SPEED・WALK_STRIDE）
 //   - 消えた人は live のときだけ扉まで歩いて消える。再生（live=false）は帳簿を更新しない
 //   - 届かない（planPath が null）なら瞬間移動して数える（stats.unreachable）。永久に止まらない
 //
 // 歩き出しと着いた瞬間の一拍（R110-S4・本人「歩く速度が速すぎてパッと着く。せっせと働いている感じを」）:
 //   - **立ち上がり**: 止まっていた人（帳簿の記録が立っている＝path null）が新しい経路を引いたときだけ、歩き出しを
 //     RISE_SEC 遅らせる（経路の t0 を未来に置く）。その間は出発点に立ったまま歩行コマを出さず、drawn.lift = 1
-//     （描く y を 1px 上げる＝挨拶の跳ねと同じ口）。stats.walking には数える（描画の刻みは 12fps）。
+//     （描く y を 1px 上げる＝挨拶の跳ねと同じ口）。stats.walking には数える（描画の刻みは 24fps）。
 //     歩いている途中の引き直し（曲がり直し）は立ち上がらない＝位相の「続きから」（d0）を崩さない。扉から入る人は
 //     外から歩いて来る＝立ち上がらない。立ち上がりの途中で引き直した人は残りの立ち上がりを持ち越す
 //   - **到着の一拍**: 歩いていた人が着いた回の時刻を帳簿の arrivedAt に書き、立っている間は drawn.settled＝
 //     着いてからの秒（pxtop.topPose が SETTLE_SEC 未満のあいだ正面の待機コマで一拍置く）。初めて見えた人・固定時刻・
 //     古い帳簿・届かずに瞬間移動した人には付けない（settled は null＝止め絵は今の絵のまま）
 import { routePath } from "./nav.js";
-import { DOOR, ERRAND_SPOTS, FURNITURE, GLASS_OPENING, ROBOT_FOOT, ROOM, SLOTS, footRects } from "./pxroom.js";
+import { DOOR, ERRAND_SPOTS, LIFE_SPOTS, FURNITURE, GLASS_OPENING, ROBOT_FOOT, ROOM, SLOTS, footRects } from "./pxroom.js";
 
-/**
- * 描画の刻み（fps）。**誰も歩いていない間は 6**（design/README.md の約束）・**歩いている人（入退場を含む）が居る間だけ 12**。
- * 12 は topPose のコマ送り（3・2・1・0.5fps）と割り切れる＝描画ごとにコマが飛ばない。どちらを使うかは roomFps。
- */
-export const ROOM_FPS = Object.freeze({ idle: 6, walk: 12 });
-/**
- * 歩く速さ（論理 px／秒）。12fps の描画 1 回で 2px＝歩行の 1 コマ（WALK_STRIDE / 4）ちょうど進む
- *（描画 1 回で歩行コマがちょうど 1 つ進む＝逆回しにも飛びにもならない。歩いている途中で経路を引き直した刻みも同じ＝
- *  posAt の d0。pxwalk.test.js の刻みの門が回して確かめる）。
- * R110-S4: 36 → 24。歩調（1 秒に 3 周＝コマ 4 枚 × 12fps）はそのままで歩幅を縮めた＝足はせっせと動き、扉から机 0 まで
- * 264px を 11 秒で歩く（36 のときは 7.3 秒で「パッと着く」と本人が感じた）。
- */
-export const WALK_SPEED = 24;
+/** 誰も歩いていない間は6fps。入退場・立ち上がりを含む歩行中だけ24fps。 */
+export const ROOM_FPS = Object.freeze({ idle: 6, walk: 24 });
+/** 巡航速度（論理px/秒）。描画1回で1px、歩行コマは2pxで1枚進む。 */
+export const WALK_SPEED = 48;
 /** 歩行の 1 周（px）＝4 コマ×2px。phase ＝ ((d0 ＋ 進んだ距離) % WALK_STRIDE) / WALK_STRIDE（d0 は posAt）。 */
-export const WALK_STRIDE = 8;
+export const WALK_STRIDE = 16;
 /**
- * 立ち上がり（秒）: 止まっていた人が歩き出す前に、出発点で 1px 浮く間（12fps の 2 刻み）。stepWalkers が新しい経路の t0 を
+ * 立ち上がり（秒）: 止まっていた人が歩き出す前に、出発点で 1px 浮く間（24fps の 4 刻み）。stepWalkers が新しい経路の t0 を
  * この秒数だけ未来に置く（頭の注記「歩き出しと着いた瞬間の一拍」）。歩いている途中の引き直しには付けない。
  */
 export const RISE_SEC = 1 / 6;
-/** 立ち上がりの終わり（t0）と今の時刻を比べるときの許し（秒）。描画の刻み（k/12）の浮動小数の誤差で 1 刻み余計に立たない */
+/** 立ち上がりの終わり（t0）と今の時刻を比べるときの許し（秒）。描画の刻み（k/24）の浮動小数の誤差で 1 刻み余計に立たない */
 const RISE_EPS = 1e-6;
 
-/**
- * 距離を 1e-6px に丸める: 描画の刻み（t0 + k/12）の浮動小数の誤差で 2k が 1.9999… になり、歩行のコマが
- * 1 つ手前に落ちる（描画ごとの +1 が崩れて止まって見える）のを防ぐ。見た目の位置は変わらない。
- */
-const roundDist = (d) => Math.round(d * 1e6) / 1e6;
+// Quantize the artwork's even-coordinate routes in two-dot steps. Endpoints
+// supplied on individual logical dots keep their full precision.
+function stepCoordinate(from, to, progress) {
+  const step = from % 2 === 0 && to % 2 === 0 ? 2 : 1;
+  return step * Math.round((from + (to - from) * progress) / step);
+}
+// Distance tolerance doubles with the logical coordinates.
+const roundDist = (d) => Math.round(d * 5e5) / 5e5;
 /** 距離 → 歩行の 1 周の中の位置（px・0 以上 WALK_STRIDE 未満・負でも）。 */
 const strideOf = (d) => {
   const m = roundDist(d) % WALK_STRIDE;
@@ -72,7 +66,7 @@ const strideOf = (d) => {
 
 /**
  * この回の描画の刻み（ROOM_FPS のどちらか）。stepWalkers の stats を渡す。歩いている人（入場・退場を含む）が
- * 1 人でも居れば 12、居なければ 6。壊れた入力は 6（静かな方）。
+ * 1 人でも居れば 24、居なければ 6。壊れた入力は 6（静かな方）。
  * @param {{walking?: number}|null|undefined} stats stepWalkers(...).stats
  * @returns {number}
  */
@@ -87,7 +81,7 @@ export function roomFps(stats) {
  */
 export const WALK_STALE_SEC = 4;
 
-/** 左上 → 足元の中心のずれ [dx, dy]（ROBOT_FOOT の中心＝[6, 15]）。 */
+/** 左上 → 足元の中心のずれ [dx, dy]（ROBOT_FOOT の中心＝[12, 30]）。 */
 export const FOOT_CENTER = Object.freeze([ROBOT_FOOT[0] + ROBOT_FOOT[2] / 2, ROBOT_FOOT[1] + ROBOT_FOOT[3] / 2]);
 const [FX, FY] = FOOT_CENTER;
 /** 障害物を膨らませる幅（ロボの足の半幅・半高） */
@@ -115,34 +109,34 @@ export function topLeftOf(p) {
 
 /**
  * 扉に立つ人の足元の中心（扉の横の中央・扉のタイルの最上行＝壁の帯のすぐ内側の床の上の框）。
- * 足（ROBOT_FOOT・2 行）は y DOOR.y-1..DOOR.y＝壁の帯（y 157..159）に掛からない。
+ * 足の前端が手前の壁にちょうど接する。
  */
 const DOOR_FOOT = Object.freeze([DOOR.x + DOOR.w / 2, DOOR.y]);
 /** 扉に立つ人の左上。入る人はここから歩き出し、出る人はここで消える。 */
 export const DOOR_XY = Object.freeze(topLeftOf(DOOR_FOOT));
 
 /**
- * 壁（論理 px の矩形 [x, y, w, h]）。奥の壁 y 0..15・左右 3px・手前 y 157..159（ui/cockpit/room.js の paintBack と同じ帯）。
- * 扉は手前の壁の上＝扉に立つ人の足元（y 155..156）は壁に掛からない。
+ * 壁（論理 px の矩形 [x, y, w, h]）。奥の壁 y 0..31・左右 6px・手前 y 282..287（ui/cockpit/room.js の paintBack と同じ帯）。
+ * 扉は手前の壁の上＝扉に立つ人の足元（y 278..281）は壁に掛からない。
  */
 export const WALLS = Object.freeze([
-  Object.freeze([0, 0, ROOM.w, 16]),
-  Object.freeze([0, 0, 3, ROOM.h]),
-  Object.freeze([ROOM.w - 3, 0, 3, ROOM.h]),
-  Object.freeze([0, ROOM.h - 3, ROOM.w, 3]),
+  Object.freeze([0, 0, ROOM.w, 32]),
+  Object.freeze([0, 0, 6, ROOM.h]),
+  Object.freeze([ROOM.w - 6, 0, 6, ROOM.h]),
+  Object.freeze([0, ROOM.h - 6, ROOM.w, 6]),
 ]);
 
 /**
  * 通路（足元の中心の座標）。どれも家具の足元をロボの足の半幅ぶん避けた床の帯の中＝tests が表と突き合わせる。
- *   x: 左の壁と 1 列目の机の間（6..13）・机の列の間 2 本（49..53・89..93）・3 列目の机とボード／給湯台の間（129..144。
- *      床の縁の線 x 135 の内側＝右通路）
- *   y: 奥（1 段目の椅子の奥・ソファ／会議室の開口／ラックの前＝外部社員の枠の足元と同じ 42。41..46）・
- *      2 段目の椅子の奥（70..73）・3 段目の椅子の奥（97..100）・手前（3 段目の机と受付の間＝124..143）
+ *   左の壁と机の間・机とベンチの間に縦通路を置き、机の3段の奥と受付の手前を横通路で結ぶ。
  */
 export const LANES = Object.freeze({
-  x: Object.freeze([9, 51, 91, 131]),
-  y: Object.freeze([42, 71, 98, 125]),
+  x: Object.freeze([12, 304]),
+  y: Object.freeze([66, 120, 176, 232]),
 });
+// 右側の横通路は中央の縦通路から分岐し、机の列を横切らない。
+export const MEETING_LANE = 90;
+export const LOUNGE_LANE = 146;
 const FRONT_LANE = LANES.y[LANES.y.length - 1];
 
 /** 足元の矩形 [x, y, w, h] → 足元の中心にとっての障害物（ロボの足の半幅ぶん膨らませる・辺の上は通れる） */
@@ -159,17 +153,8 @@ export const OBSTACLES = Object.freeze([
 
 /**
  * 枠と扉の足元の中心と、そこから通路へ出る道筋（足元の中心の折れ線・先頭が枠・最後が通路の上）。
- *   机      真上（奥）へ＝自分の椅子を越えて、その段の椅子の奥の通路
- *   ソファ  真下（手前）へ＝座面を越えて奥の通路
- *   会議室  卓の奥を横へ（卓の右＝開口の上まで）→ 開口を抜けて奥の通路
- *   ラック前  奥の通路の上に立つ（枝なし）
- *   受付    真上へ手前の通路（カウンターの 3 枠はカウンターを越える）
- *   扉      真上へ手前の通路
- *   本棚の前（R110-S5・用事の行き先 ERRAND_SPOTS の shelf）  右へ (138, 20) → 真下へ奥の通路。足元 (128, 20) の真下は植物
- *           （plantGlass）と会議室の右の柱で塞がっていて、最寄りの通路へ真っ直ぐ出られない（nav.routePath の自動のつなぎが
- *           無い）。枝は家具を越えない（at なし）。ほかの行き先（掲示板・ボード・カウンター）は planPath が最寄りの通路へつなぐ
+ * 机は奥へ、ソファは手前へ、会議室は右側の開口へ出る。
  */
-const ERRAND_VIA = Object.freeze({ shelf: Object.freeze([[138, 20], [138, LANES.y[0]]]) });
 function spurs() {
   const out = [];
   const add = (key, at, pts) => out.push({ key, at: Object.freeze([...at]), pts: pts.map((p) => Object.freeze(p)) });
@@ -178,21 +163,33 @@ function spurs() {
     const [x, y] = f(s);
     add(`desk#${i}`, s.at, [[x, y], [x, LANES.y[Math.floor(i / ROOM.desk.cols)]]]);
   });
-  SLOTS.lounge.forEach((s, i) => { const [x, y] = f(s); add(`lounge#${i}`, s.at, [[x, y], [x, LANES.y[0]]]); });
+  SLOTS.lounge.forEach((s, i) => { const [x, y] = f(s); add(`lounge#${i}`, s.at, [[x, y], [x, LOUNGE_LANE]]); });
   // 会議室: 卓の奥（枠の足元の行）を開口の中央まで横へ → 開口を抜けて奥の通路。枠どうしは卓の奥の 1 本の線で繋がる
   const gx = GLASS_OPENING[0] + GLASS_OPENING[2] / 2;
   const meet = SLOTS.meeting.map((s, i) => ({ i, p: f(s) })).sort((a, b) => a.p[0] - b.p[0]);
   meet.forEach(({ i, p }, k) => {
     const [x, y] = p;
-    const tail = k + 1 < meet.length ? [meet[k + 1].p] : [[gx, y], [gx, LANES.y[0]]];
+    const tail = k + 1 < meet.length ? [meet[k + 1].p] : [[gx, y], [gx, MEETING_LANE]];
     add(`meeting#${i}`, SLOTS.meeting[i].at, [[x, y], ...tail]);
   });
-  SLOTS.external.forEach((s, i) => { const [x, y] = f(s); add(`external#${i}`, s.at, [[x, y], [x, LANES.y[0]]]); });
+  SLOTS.external.forEach((s, i) => { const [x, y] = f(s); add(`external#${i}`, s.at, [[x, y], [x, MEETING_LANE]]); });
   SLOTS.queue.forEach((s, i) => { const [x, y] = f(s); add(`queue#${i}`, s.at, [[x, y], [x, FRONT_LANE]]); });
+  SLOTS.standby.forEach((s, i) => { const [x, y] = f(s); add(`standby#${i}`, [], [[x, y], [x, FRONT_LANE]]); });
+  // Each bench opens onto the aisle at its left end.
+  SLOTS.wait.forEach((s, i) => {
+    const [x, y] = f(s);
+    // 同じ段のベンチの足元を横へたどり、先頭から中央の縦通路に出る。
+    const prev = SLOTS.wait[i - 1];
+    add(`wait#${i}`, [], [[x, y], [prev?.y === s.y ? prev.x + FX : LANES.x[1], y]]);
+  });
   add("door", [], [[...DOOR_FOOT], [DOOR_FOOT[0], FRONT_LANE]]);
+  LIFE_SPOTS.forEach((s, i) => {
+    const [x, y] = f(s);
+    add(`life#${i}`, [], [[x, y], s.name === "plant" ? DOOR_FOOT : [x, LANES.y[0]]]);
+  });
   for (const s of ERRAND_SPOTS) {
-    const via = Object.hasOwn(ERRAND_VIA, s.name) ? ERRAND_VIA[s.name] : null;
-    if (via) add(`errand#${s.name}`, [], [f(s), ...via.map((p) => [...p])]);
+    const [x, y] = f(s);
+    add(`errand#${s.name}`, [], [[x, y], [x, s.name === "counter" ? FRONT_LANE : LANES.y[0]]]);
   }
   return out;
 }
@@ -215,10 +212,16 @@ function buildGraph() {
   // 通路の上の停留点（交差点と、枝が通路に付く点）
   const onY = new Map(LANES.y.map((y) => [y, new Set(LANES.x)]));
   const onX = new Map(LANES.x.map((x) => [x, new Set(LANES.y)]));
+  for (const y of [MEETING_LANE, LOUNGE_LANE]) {
+    onY.set(y, new Set([LANES.x[1]]));
+    onX.get(LANES.x[1]).add(y);
+  }
   const spots = spurs();
-  for (const { pts } of spots) {
+  for (const { key, pts } of spots) {
     for (let k = 0; k + 1 < pts.length; k += 1) edge(node(pts[k]), node(pts[k + 1]));
     const [x, y] = pts[pts.length - 1];
+    // 会議席どうしをつなぐ枝はガラスの内側で終わる。通路には開口を抜けた枝だけが付く。
+    if (key.startsWith("meeting#") && y !== MEETING_LANE) continue;
     if (onY.has(y)) onY.get(y).add(x);
     else if (onX.has(x)) onX.get(x).add(y);
   }
@@ -303,55 +306,63 @@ function dirOf(a, b) {
   return dy >= 0 ? "S" : "N";
 }
 
+/** 折れ線の長さ。壊れた経路は NaN。 */
+function pathLength(path) {
+  if (!Array.isArray(path) || !path.length) return NaN;
+  let prev = readXY(path[0]);
+  if (!prev) return NaN;
+  let total = 0;
+  for (let i = 1; i < path.length; i += 1) {
+    const p = readXY(path[i]);
+    if (!p) return NaN;
+    total += Math.hypot(p[0] - prev[0], p[1] - prev[1]);
+    prev = p;
+  }
+  return total;
+}
+
+/** 道のりは両端の2刻みだけ半速。短い経路は半分ずつを半速で進む。 */
+export function walkDistance(path, t0, t, speed = WALK_SPEED) {
+  const total = pathLength(path);
+  if (!Number.isFinite(t0) || !Number.isFinite(t) || t < t0 || !(speed > 0) || !Number.isFinite(speed)) return total;
+  const edge = Math.min(speed / ROOM_FPS.walk, total / 2);
+  const cruise = roundDist((t - t0) * speed);
+  if (cruise <= 2 * edge) return roundDist(cruise / 2);
+  if (cruise <= total) return roundDist(cruise - edge);
+  return Math.min(total, roundDist(total - edge + (cruise - total) / 2));
+}
+
+/** 道のりから左上（整数）・区間の向き・歩行コマの位相を求める。d0 は位相だけに足す。 */
+export function pointAtDistance(path, distance, d0 = 0) {
+  if (!Array.isArray(path) || !path.length || !Number.isFinite(distance)) return null;
+  let a = readXY(path[0]);
+  if (!a) return null;
+  let start = 0;
+  let dir = "S";
+  for (let i = 1; i < path.length; i += 1) {
+    const b = readXY(path[i]);
+    if (!b) return null;
+    const length = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!length) continue;
+    dir = dirOf(a, b);
+    const end = start + length;
+    if (distance < end) {
+      const u = Math.max(0, distance - start) / length;
+      return { x: stepCoordinate(a[0], b[0], u), y: stepCoordinate(a[1], b[1], u), dir,
+        phase: strideOf((Number.isFinite(d0) ? d0 : 0) + distance) / WALK_STRIDE, done: false };
+    }
+    start = end;
+    a = b;
+  }
+  return { x: Math.round(a[0]), y: Math.round(a[1]), dir, phase: 0, done: true };
+}
+
 /**
- * 折れ線 path を時刻 t0 に歩き出した人の、時刻 t の位置。**距離で弧長パラメータ化**（区間の長さに比例して進む）。
- *   x, y   左上（整数に丸める）
- *   dir    今いる区間の主軸（"S" 手前へ・"N" 奥へ・"E" 右へ・"W" 左へ）。着いたら最後の区間の向き
- *          （1 点だけの折れ線は "S"）
- *   phase  ((d0 ＋ 進んだ距離) % WALK_STRIDE) / WALK_STRIDE（0..1）。着いたら 0
- *   done   着いたか。**t < t0（巻き戻し）・t や t0 が数でない・speed が正でない も着いた扱い**（目的地に置く）
- * @param {Array<[number, number]>} path 左上の折れ線（planPath の戻り値）
- * @param {number} t0 歩き出した時刻（秒）
- * @param {number} t 今の時刻（秒）
- * @param {number} [speed] px／秒（既定 WALK_SPEED）
- * @param {number} [d0] 歩き出す前にすでに進んでいた距離（px・既定 0・数でなければ 0）。**位相だけ**に効く
- *   （位置は path の先頭から）。歩いている途中で経路を引き直した人の歩行コマを続きから回すためのもの
- *   （stepWalkers が帳簿の記録に持たせる）。
- * @returns {{x:number, y:number, dir:"S"|"N"|"E"|"W", phase:number, done:boolean}|null} path が空・壊れているなら null
+ * 左上の折れ線を t0 に出発した人の時刻 t の位置。d0 は引き直し前の歩行位相を距離（px）で持ち越す。
+ * 巻き戻し・無効な時計では目的地に立つ。到着時は最後の向きと phase 0、経路が空・不正なら null。
  */
 export function posAt(path, t0, t, speed = WALK_SPEED, d0 = 0) {
-  const pts = Array.isArray(path) ? path.map(readXY) : [];
-  if (!pts.length || pts.some((p) => !p)) return null;
-  const last = pts[pts.length - 1];
-  const lens = [];
-  let total = 0;
-  for (let k = 0; k + 1 < pts.length; k += 1) {
-    const l = Math.hypot(pts[k + 1][0] - pts[k][0], pts[k + 1][1] - pts[k][1]);
-    lens.push(l);
-    total += l;
-  }
-  let lastDir = "S";
-  for (let k = lens.length - 1; k >= 0; k -= 1) {
-    if (lens[k] > 0) { lastDir = dirOf(pts[k], pts[k + 1]); break; }
-  }
-  const arrived = { x: Math.round(last[0]), y: Math.round(last[1]), dir: lastDir, phase: 0, done: true };
-  if (!(total > 0) || !Number.isFinite(t0) || !Number.isFinite(t) || !(speed > 0) || t < t0) return arrived;
-  // 進んだ距離は 1e-6px に丸める（roundDist）。d0 を足した和も丸め直す（strideOf）
-  const dist = roundDist((t - t0) * speed);
-  if (!(dist < total)) return arrived;
-  let rest = dist;
-  let k = 0;
-  while (k < lens.length - 1 && rest >= lens[k]) { rest -= lens[k]; k += 1; }
-  const a = pts[k];
-  const b = pts[k + 1];
-  const u = lens[k] > 0 ? rest / lens[k] : 0;
-  return {
-    x: Math.round(a[0] + (b[0] - a[0]) * u),
-    y: Math.round(a[1] + (b[1] - a[1]) * u),
-    dir: dirOf(a, b),
-    phase: strideOf((Number.isFinite(d0) ? d0 : 0) + dist) / WALK_STRIDE,
-    done: false,
-  };
+  return pointAtDistance(path, walkDistance(path, t0, t, speed), d0);
 }
 
 // ── 歩く人の帳簿 ─────────────────────────────────────────────────────
@@ -401,7 +412,7 @@ const rising = (r, t) => Boolean(r) && Array.isArray(r.path) && r.path.length >=
 const walkClock = (r, t) => Math.max(t, r.t0);
 /**
  * 記録の人が時刻 t に居る場所（左上・整数）と、そこまでに進んだ距離の端数（新しい経路へ持ち越す d0）。
- * 端数は歩数計＝(d0 ＋ (t − t0) × 速さ) % WALK_STRIDE（着いた後の刻みも数える＝着いた刻みに引き直しても +1）。
+ * 端数は歩数計＝(d0 ＋ 実際に進んだ距離) % WALK_STRIDE。
  * 立っている人（path null）は 0＝止まっていた人は歩行の 1 コマ目から歩き出す。立ち上がりの間（t < t0）は経路の出発点に居て、
  * 端数は記録の d0 のまま（まだ 1 歩も進んでいない）。
  */
@@ -410,9 +421,10 @@ const nowOf = (r, t) => {
     const [x, y] = readXY(r.path[0]);
     return { here: [Math.round(x), Math.round(y)], d0: r.d0 };
   }
-  const p = r.path ? posAt(r.path, r.t0, t) : null;          // 位置だけ読む（d0 は位相にしか効かない）
+  const distance = r.path ? walkDistance(r.path, r.t0, t) : 0;
+  const p = r.path ? pointAtDistance(r.path, distance) : null;
   const here = p ? [p.x, p.y] : [Math.round(r.target[0]), Math.round(r.target[1])];
-  const d0 = r.path ? strideOf(r.d0 + roundDist((t - r.t0) * WALK_SPEED)) : 0;
+  const d0 = r.path ? strideOf(r.d0 + distance) : 0;
   return { here, d0 };
 };
 /**
@@ -476,7 +488,7 @@ export function stepWalkers(prev, actors, t, opts = {}) {
   const risen = (a, key, r, leaving) => {
     const [x, y] = readXY(r.path[0]);
     return Object.freeze({ ...a, key, x: Math.round(x), y: Math.round(y), walk: null, entering: r.enter === true, leaving,
-      lift: 1, settled: null });
+      lift: 2, settled: null });
   };
 
   // 並び＝actors の順。キーは roomLayout が振った actor.key（無ければ session か id）。同じキーが 2 度出たら

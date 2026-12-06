@@ -18,7 +18,8 @@
      maskable が 1 枚以上ある
   4. apple-touch-icon の href が PNG で 200・180×180
   5. 名前が 1 つ（name・short_name・apple-mobile-web-app-title・<title>）
-  6. 色は明暗 2 つ（R101: theme_color・background_color・暗の meta・各アイコンの四隅＝ダークの地／明の meta＝ライトの地）
+  6. 色は 1 つ・いつも明るい（R134: theme_color・background_color・明と暗の media の meta・各アイコンの四隅＝同じ明るい地。
+     旧 R101 の「明暗 2 つ」は R134〔fc161ca〕で撤去）
 """
 import json
 import re
@@ -241,21 +242,24 @@ def main(argv):
     else:
         ng.append(f"名前が割れている: {names}")
 
-    # 6. 色は明暗 2 つ（R101: 端末の地）＝マニフェスト・暗の meta・アイコンの地はダークの地、明の meta はライトの地
+    # 6. 色は 1 つ・いつも明るい（R134・2026-11-15 の fc161ca: スマホはいつも Mac と同じ明るい地＝マニフェストの theme_color・background_color・
+    #    明と暗の media の meta（両方あること＝tools/gen_pwa_icons.py の --check と同じ約束）・各アイコンの四隅が同じ明るい地）。
+    #    R101 の「明暗 2 つ（暗の meta・マニフェスト・アイコンはダークの地）」は R134 で撤去した＝この門だけ中継 E2E でしか走らず追従が漏れていた
     metas = [mt for mt in head.metas if mt.get("name") == "theme-color"]
-    want = {"theme_color": man.get("theme_color"), "background_color": man.get("background_color")}
-    light = {}
+    rgbs = {"theme_color": hexrgb(man.get("theme_color")), "background_color": hexrgb(man.get("background_color"))}
+    medias = set()
     for mt in metas:
         key = "meta theme-color" + (f"[{mt['media']}]" if mt.get("media") else "")
-        (light if "prefers-color-scheme: light" in (mt.get("media") or "") else want)[key] = mt.get("content")
-    rgbs = {k: hexrgb(v) for k, v in want.items()}
+        rgbs[key] = hexrgb(mt.get("content"))
+        scheme = re.search(r"prefers-color-scheme:\s*(light|dark)", mt.get("media") or "")
+        if scheme:
+            medias.add(scheme.group(1))
     rgbs.update(colors)
-    lrgbs = {k: hexrgb(v) for k, v in light.items()}
-    if (metas and light and None not in rgbs.values() and len(set(rgbs.values())) == 1
-            and None not in lrgbs.values() and len(set(lrgbs.values())) == 1 and set(lrgbs.values()) != set(rgbs.values())):
-        ok(f"R101 色は明暗 2 つ（暗 {man.get('theme_color')}＝マニフェスト・アイコン {len(colors)} 枚の地／明 {next(iter(light.values()))}）")
+    one = set(rgbs.values())
+    if metas and medias == {"light", "dark"} and None not in one and len(one) == 1 and min(next(iter(one))) >= 200:
+        ok(f"R134 色は 1 つ・いつも明るい（{man.get('theme_color')}＝マニフェスト・明暗の meta・アイコン {len(colors)} 枚の地）")
     else:
-        ng.append(f"色が割れている／明の meta が無い: 暗={ {k: v for k, v in rgbs.items()} } 明={lrgbs}")
+        ng.append(f"色が割れている／明暗の meta が揃っていない／暗い地: {rgbs}・media={sorted(medias)}")
     return _finish(ng)
 
 

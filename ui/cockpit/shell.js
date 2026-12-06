@@ -106,6 +106,8 @@ export function template() {
           <i class="dot" id="cp-term-dot"></i>
           <span id="cp-term-who"></span>
           <span id="cp-term-state"></span>
+          <!-- R144-M3-S1c（本人の裁定 2026-11-27「宛先は本人が替える」）: 結んだ端末が新しい会話へ移った 1 行（1 枚のとき・分けたら各ペインの見出し） -->
+          <span id="cp-term-moved" role="status" hidden><span id="cp-term-moved-text"></span> <button class="cpclose" id="cp-term-moved-go" type="button"></button></span>
           <!-- ここは ui/hud/dialog.js の paintDlgHead が**中身を全消しして作り替える**。
                自分の要素を同じ箱へ置くと、会話が届いた瞬間に消える（実測: 名前も状態も消えて
                件数の「0」だけが残った）。だから dialog 専用の箱を 1 つ分けて渡す。 -->

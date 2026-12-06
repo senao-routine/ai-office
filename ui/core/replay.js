@@ -1,5 +1,5 @@
 // Replay is a projection of supplied facts. No live world, clock or I/O is mutated.
-import { assignOverflow, assignSeats, buildWorld, countByZone, zoneOf } from "./world.js";
+import { assignOverflow, assignSeats, buildWorld, countByZone, deskViewWorld, zoneOf } from "./world.js";
 
 export const REPLAY_SECONDS = 20;
 export const AWAY_SECONDS = 20 * 60;
@@ -62,8 +62,9 @@ function eventAgent(agent, event) {
 function snapshot(base, agents, ts) {
   const list = [...agents.values()];
   const seats = assignSeats(list);
-  return { ...base, agents: list, seats, overflow: assignOverflow(list, seats),
+  const world = { ...base, agents: list, seats, overflow: assignOverflow(list, seats),
     counts: countByZone(list), generatedAt: ts };
+  return base.deskView ? deskViewWorld(world) : world;
 }
 
 /** Compile at most the API's event batch into seekable world keyframes once.
@@ -96,6 +97,7 @@ export function createReplay(world, events, { since = 0, until = since } = {}) {
       session: e.sid, crew: 1, sessions: [], state: "waiting", kind: "idle",
       activity: "", pending: false, feed: [], work: null, stuckTool: "", minions: 0,
     };
+    delete a.wait;
     a.zone = zoneOf(a);
     templates.set(e.sid, a);
     if (current && current.session !== e.sid) {

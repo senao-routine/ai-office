@@ -43,8 +43,8 @@ const { PX_CELLS } = CELLS;
 const FLAT_HINT = "PX_CELLS が平らな形（ベンダーの入れ子でない）＝ design/gen_cells.py の表化（3 ベンダー × 24 コマ）待ち";
 
 test("cockpit cells: 寸法の定数とベンダーの並び（契約）", () => {
-  assert.equal(CELLS.PX_CELL_W, 12);
-  assert.equal(CELLS.PX_CELL_H, 16);
+  assert.equal(CELLS.PX_CELL_W, 24);
+  assert.equal(CELLS.PX_CELL_H, 32);
   assert.ok(Array.isArray(CELLS.PX_VENDORS), `PX_VENDORS が export されていない（${FLAT_HINT}）`);
   assert.deepEqual([...CELLS.PX_VENDORS], [...TOP_VENDORS]);
 });
@@ -152,7 +152,7 @@ test("cockpit tiles（R110-S2）: 職業の小道具と机の小物のタイル�
     for (const prop of Object.keys(TOP_ARCH_TILES)) {
       const at = topPropAt([0, 0], prop, PX_CELLS[v][c]);
       assert.ok(at, `${v}.${c}: ${prop} を置けない`);
-      assert.ok(at.y >= -2 && at.y + at.h <= 16 && at.x >= 0 && at.x + at.w <= 12, `${v}.${c}: ${prop} がセルから外れた（${JSON.stringify(at)}）`);
+      assert.ok(at.y >= -4 && at.y + at.h <= 32 && at.x >= 0 && at.x + at.w <= 24, `${v}.${c}: ${prop} がセルから外れた（${JSON.stringify(at)}）`);
     }
   }
 });

@@ -1,0 +1,55 @@
+[
+  {
+    "name": "three-questions",
+    "questions": [
+      {"q": "どの方式で進める？", "options": ["方式A (Recommended)", "方式B"], "multi": 0},
+      {"q": "どの機能を\n入れる？", "options": ["検索", "通知", "履歴", "共有"], "multi": 1},
+      {"q": "いつ出す？", "options": ["今日", "来週"], "multi": 0}
+    ],
+    "picks": [[0], [0, 2], [1]],
+    "note": "  次の公開に合わせる  ",
+    "text": "1. どの方式で進める？: 方式A (Recommended)\n2. どの機能を 入れる？: 検索, 履歴\n3. いつ出す？: 来週\n補足: 次の公開に合わせる",
+    "cut": false
+  },
+  {
+    "name": "one-multi",
+    "questions": [
+      {"q": " 対象　は？ ", "options": ["", "  Mac   版", "スマホ版", "英語版", "Web版", "予備"], "multi": 1}
+    ],
+    "picks": [[0, 3]],
+    "note": " \n ",
+    "text": "1. 対象 は？: Mac 版, Web版",
+    "cut": false
+  },
+  {
+    "name": "note-envelope-limit",
+    "questions": [{"q": "Q", "options": ["A"], "multi": 1}],
+    "picks": [[0]],
+    "note": "x\u0000",
+    "noteRepeat": 1000,
+    "text": "1. Q: A",
+    "cut": true
+  },
+  {
+    "name": "shorten-question-first",
+    "questions": [{"q": "0123456789012345678901234567890123456789012345678901234567890123456789", "options": ["A"], "multi": 1}],
+    "picks": [[0]],
+    "note": "a",
+    "noteRepeat": 1928,
+    "text": "1. 012345678901234567890123456789012345678901234567890123456789: A\n補足: ",
+    "suffix": "a",
+    "suffixRepeat": 1928,
+    "cut": false
+  },
+  {
+    "name": "unicode-limit",
+    "questions": [{"q": "Q", "options": ["A"], "multi": 1}],
+    "picks": [[0]],
+    "note": "🍃",
+    "noteRepeat": 2100,
+    "text": "1. Q: A\n補足: ",
+    "suffix": "🍃",
+    "suffixRepeat": 1988,
+    "cut": true
+  }
+]

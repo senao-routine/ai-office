@@ -143,7 +143,7 @@
   --session: var(--cp-accent);
   /* R110 骨格 A: 3 カラムの左（部屋＋受付）と右（名簿）の列の幅。左は index.js が倍率から書く（184k ＋ 18＝×3 570・×4 754・
      .main の inline）＝ここは JS が書く前の 1 フレームの値（×3）。2 カラムは下の段の clamp（端末 80 桁が先）。 */
-  --cp-left-w: 570px;
+  --cp-left-w: 530px;
   --cp-right-w: clamp(280px, 18vw, 320px);
   --cp-font-base: 14px;
   --cp-font-small: 12px;
@@ -234,7 +234,7 @@
   grid-area: var(--cp-area-office, office);
   display: grid; grid-template-columns: minmax(0, 1fr);
   /* 部屋の段は絵の丈ちょうど（index.js が倍率から --cp-room-h を出す）。未設定の間だけ ×3 の丈 */
-  grid-template-rows: auto auto minmax(0, var(--cp-room-h, 480px));
+  grid-template-rows: auto auto minmax(0, var(--cp-room-h, 288px));
 }
 /* 行は名指しで置く（接続の案内が空＝display:none の間に部屋の段が 2 行目へ繰り上がると、空の 3 行目が絵の丈を取って
    部屋の段が半分に潰れた＝1920×1080 で段 371px・下に 372px の空き） */
@@ -364,7 +364,7 @@
 /* ── 01 オフィス（ここだけがピクセル）── */
 /* hud.css は 3D 用に `.viewport { position: absolute; inset: 0 }` と
    `.viewport canvas { width: 100%; height: 100% }` を持っている。そのままだと
-   ①部屋が画面全体に浮き上がって他の面を覆い ②552×480 のドットが引き伸ばされて滲む。
+   ①部屋が画面全体に浮き上がって他の面を覆い ②512×288 のドットが引き伸ばされて滲む。
    コックピットの部屋は**流し込み＋原寸**（整数倍の掟）なので、両方をここで打ち消す。
    `.viewport canvas` と同じ詳細度で後から書く＝勝つ（詳細度を下げると黙って負ける）。 */
 .ui-cockpit .cpstage { min-height: 0; background: var(--cp-panel); overflow: auto; }
@@ -380,9 +380,12 @@
   width: 4px; height: 4px; border-radius: 50%; background: var(--cp-ink-faint);
 }
 .ui-cockpit #sec-office .swatch.lit { background: var(--cp-accent); }
+/* R147: 「選択中: 名前」の札は、名前の長さで題名行の段数を変えない。基準の幅は 9em の決め打ち（中身の幅ではない）＝
+   1 段目に 9em 入るなら 1 段目の余りを使い、入らないなら（字が大きい・列が狭い）いつも 2 段目。長い名前は … で切り、全文は title に。
+   前は中身の幅（240px まで）を先に取り、長い名前の人を選ぶたびに「動きを止める」ごと 2 段目へ落ちて部屋が 22px 上下した */
 .ui-cockpit #cp-pick {
   color: var(--cp-ink-soft); white-space: nowrap; overflow: hidden;
-  text-overflow: ellipsis; max-width: 240px;
+  text-overflow: ellipsis; max-width: 240px; flex: 1 1 9em; min-width: 0;
 }
 /* 「動きを止める」は UA の白いボタンのまま（2px の outset の枠）だった＝端末の足元の「閉じる」（.cpclose）と同じ
    hairline の枠の小さなボタンにそろえる。止めている間（aria-pressed）は背景の明度差で押し込んだ側に見せる。
@@ -665,6 +668,10 @@
 .hud.ui-cockpit .cppane[hidden] { display: none; }
 .hud.ui-cockpit .cppane-head { grid-row: 1; display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 8px; min-width: 0; }
 .hud.ui-cockpit .cppane-head .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* R144-M3-S1c: 結んだ端末が新しい会話へ移った 1 行と［切り替える］（追従の時だけ出る・見出しの幅に収める） */
+.hud.ui-cockpit .cppane-head .cppane-moved[hidden] { display: none; }
+.hud.ui-cockpit .cppane-head .cppane-moved:not([hidden]) { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; font-size: var(--cp-font-small); }
+.hud.ui-cockpit .cppane-head .cppane-moved-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .hud.ui-cockpit .cppane-head .cpacts { margin-left: auto; }
 .hud.ui-cockpit .cppane-body { grid-row: 2; position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .hud.ui-cockpit .cppane-body.term > .cpxt { width: 100%; height: 100%; }
@@ -852,6 +859,12 @@
 
 @media (min-width: 900px) {
   .hud.ui-cockpit #btn-settings::after { content: " " attr(aria-label); }
+  /* R145: 部屋の凡例（下の 900〜1400 の段で消す＝出るのは 3 カラムの幅だけ） */
+  .ui-cockpit .cpfoot:has(.cp-foot-legend > :not([hidden])) {
+    grid-template-columns: auto minmax(0, auto) auto minmax(90px, 1fr) auto;
+    grid-template-areas: "seats legend today login end";
+  }
+  .ui-cockpit .cp-foot-legend:has(> :not([hidden])) { grid-area: legend; display: flex; gap: 10px; align-items: center; overflow-x: auto; white-space: nowrap; }
   /* R110-D2: 配達の手応え（#toast）は端末の列の真ん中に出す（.main の真ん中・nowrap のままだと、長い「配達失敗: …」が
      左の列の受付に掛かり、答えのボタンの中心を覆った＝2 カラムの 1194×834 で 2 回目の答えが押せなかった・形状の門 ⑳）。
      幅は端末の列の内（折り返す）。--cp-toast-left＝端末の列の左端（左の列の幅＋溝）・--cp-toast-right＝右の列（名簿）の幅＋溝
@@ -869,10 +882,10 @@
 
 /* 中幅（900〜1400）は 2 カラム: 左＝部屋＋受付・その下に名簿（常に見える・切替のタブは R110 で撤去）／右＝端末（指示欄はその下）。 */
 @media (min-width: 900px) and (max-width: 1400px) {
-  /* R105: 左の列＝画面から端末の 636px（80 桁）を引いた幅・上限 440（1280 で 410px だと部屋が ×1＝184px まで縮んでいた）。
-     R110: 窓の間の溝 8 と端末の窓の罫 2 も引く（646）＝端末の中身は 636 のまま。1024 で 378px＝部屋 ×2（368＋余白 8＋罫 2）が
-     ちょうど入る・1024 未満は端末の 80 桁を優先して 280px まで（部屋は ×1）。
-     段を増やさない（幅の段は 1 列・2 カラム・3 カラムの 3 つだけ＝cockpit_smoke の「文字列の段」） */
+  /* R145: 2 カラムの幅では凡例を出さない（足元の並びは元のまま） */
+  .ui-cockpit .cpfoot:has(.cp-foot-legend > :not([hidden])) { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "seats today login end"; }
+  .ui-cockpit .cp-foot-legend:has(> :not([hidden])) { display: none; }
+  /* 左の列は 280〜440px。端末の中身に 636px、窓の溝と罫に 10px を残す。 */
   .hud.ui-cockpit { --cp-left-w: clamp(280px, calc(100vw - 646px), 440px); }
   /* 行: 左の列（部屋＋受付）は中身の丈／名簿は残り。端末は 2 行をまたぐ 1 つの升目。
      R110-D1: 名簿の行の最低（--cp-roster-min）＝溝 8・罫 2・1 段の見出し 34・詰めた行 2 つ（余白 16・罫 1・名前 1 行・溝 4・いま 1 行
@@ -910,8 +923,10 @@
   .ui-cockpit #sec-roster .cpledsearch { order: 0; flex: 1 1 5em; min-width: 5em; }
   .ui-cockpit #sec-roster > :is(.secno, .sectitle) { flex: none; white-space: nowrap; }
   /* 部屋と名簿の見出しも 1 段に保つ（1024×768 の 378px で部屋の見出しが 2 段 60px に折れ、名簿の 2 行目が窓の下に切れた）。
-     見出しが 400px 以下では数の要約を畳む（@container cpsec・2 カラムだけ）＝部屋の席数は足元の #cp-foot-seats と同じ文・
-     名簿の「要対応 N · エラー M」はヘッダーの「あなた待ち N」と行の状態の語が言う。凡例・「動きを止める」・絞り込みは残す */
+     見出しが 440px 以下では数の要約を畳む（@container cpsec・2 カラムだけ）＝部屋の席数は足元の #cp-foot-seats と同じ文・
+     名簿の「要対応 N · エラー M」はヘッダーの「あなた待ち N」と行の状態の語が言う。凡例・「動きを止める」・絞り込みは残す。
+     R147: 境を 400 → 440px（2 カラムの左の列の上限）へ。「机 n/12・待機 n・受付 n」は前の「席 n/9 · 受付 n」より長く、名簿も
+     「要対応 N · エラー M」と 2 つ並ぶと、440px の列（1280×800・1366×768）で見出しが 2 段に折れて名簿の 2 行目を押し出した */
   .ui-cockpit :is(#sec-office, #sec-roster) { container: cpsec / inline-size; }
   /* 指示欄は端末の升目の下端に置き、端末の窓をその丈だけ持ち上げる（重ねない）。2 カラムで「端末の下の行」を足すと、
      その行が左の列（部屋＋受付／名簿）と行を共有して、開いた瞬間に部屋の段が 134px まで潰れた（1280×800 の実測）＝丈は固定
@@ -932,7 +947,7 @@
    （全文は行の title）、「▾ あと N 件」を下端の帯から見出しの右の札へ上げる。問い合わせ先は 2 カラムの .cpright だけ（上の段）。
    丈の問い合わせ（max-height）＝幅の段（@media の width）を増やさない。em は問い合わせ先の字の大きさ（⚙ 文字の大きさに追従） */
 .ui-cockpit #cp-roster-more-chip { display: none; }
-@container cpsec (max-width: 400px) {
+@container cpsec (max-width: 440px) {
   .ui-cockpit :is(#cp-office-meta, #cp-roster-meta) { display: none; }
 }
 @container cproster (max-height: 18.2em) {
@@ -1031,11 +1046,10 @@
   .ui-cockpit .cpcenter { grid-template-rows: auto auto auto auto; }
   .ui-cockpit .cpright { grid-template-rows: auto auto auto; }
   /* 面ごとの最低の丈。これが無いと「中身 0 でも成立する」ので、グリッドは遠慮なく潰す。
-     部屋の箱は倍率に合わせる（index.js が #stage に data-room-scale を出す）。×2（368×320）に ×3 の 480 を
-     課したら、部屋の下に 160px の空きが出た（390×844 の実測）。1 列は丈の上限 480＝×2 か ×3 だけ */
-  .ui-cockpit .cpstage { min-height: 480px; }
-  .ui-cockpit .cpstage[data-room-scale="2"] { min-height: 320px; }
-  .ui-cockpit .cpstage[data-room-scale="1"] { min-height: 160px; }
+     部屋の箱は倍率に合わせる（index.js が --cp-room-h を絵の丈に合わせる）。 */
+  .ui-cockpit .cpstage { min-height: var(--cp-room-h, 288px); }
+  .ui-cockpit .cpstage[data-room-scale="1"] { min-height: 288px; }
+  .ui-cockpit .cpstage[data-room-scale="0.5"] { min-height: 144px; }
   /* 指示欄を開いても部屋の箱の丈は変えない。hud の幅 820 以下の則（.sheet-open #stage に 75vh）は 3D の舞台を
      指示欄の上に残すための則で、ここでは部屋の箱が 320→633px に伸びて部屋の下に 313px の空きが出た
      （390×844・612×900 では 480→675px の実測・形状の門 ⑩）。同じ詳細度で後から書く＝勝つ */
@@ -1434,3 +1448,26 @@
 .act .act-event-text { min-width: 0; }
 .act .act-event-expired .act-event-word, .act .act-event-withdrawn .act-event-word { color: var(--act-ink-soft); font-weight: 400; white-space: normal; }
 /* ACTIVITY_END */
+
+/* 部屋の凡例（R145）は、足元に席数と接続状態を並べられる幅（3 カラム＝1400 超）でだけ添える。
+   幅の段は増やさない: 900 以上の段で出し、900〜1400 の段で消す（どちらも上の既存の段の中）。1 列では出さない（下の既定）。 */
+.ui-cockpit .cp-foot-legend { display: none; }
+.ui-cockpit .cp-foot-legend > :not([hidden]) { display: inline-flex; gap: 10px; align-items: center; }
+.ui-cockpit [data-project-mark] { flex: none; }
+.ui-cockpit .proj .c-project [data-project-mark] { color: var(--session); }
+.ui-cockpit .robot-key { display: inline-flex; align-items: center; gap: 4px; }
+.ui-cockpit .robot-swatch { width: 9px; height: 9px; border: 1px solid var(--cp-ink-faint); }
+
+/* R147: 待機場所の理由の札（「順番 N」「枠待ち」だけ・指示待ちは印だけ）。字は small の token（⚙ 文字の大きさに追従・
+   R110 の門＝全部の字 ≥ small）・作法は名札（.cpname）と同じ＝角 0・等幅。確認待ちの朱より目立たせない（ink-faint・細い罫） */
+.ui-cockpit .room-wait-label {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 0 3px;
+  border: 1px solid var(--cp-line);
+  border-radius: 0;
+  background: var(--cp-panel);
+  color: var(--cp-ink-faint);
+  font-family: var(--t-mono); font-size: var(--cp-font-small); line-height: 1.3; font-style: normal;
+}

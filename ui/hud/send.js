@@ -1,6 +1,6 @@
 // 投函・承認返信・配達の手応え・トースト。状態は mount ごとのインスタンスに閉じる。
 import { deliveryState, deliveryTransitions, isMuted, stalledSends } from "/ui/core/world.js";
-import { approvalReply, postInstruction } from "/ui/platform/api.js";
+import { approvalReply, postFunnel, postInstruction } from "/ui/platform/api.js";
 import { now } from "/ui/platform/clock.js";
 import { deliveryChip } from "/ui/hud/delivery.js";
 
@@ -16,19 +16,35 @@ export function init({ shell, T, DEMO, attnKeyFor, getWorld, render }) {
   const toastEl = shell.querySelector("#toast");
   // R67: トーストは直近2件の縦スタック（連続送信で前のメッセージが無告知で消えるのを根絶）。
   // #toast コンテナの hidden は ops_smoke の判定面なので維持（子0件のときだけ true）
-  const showToast = (msg, ok = true, state = "") => {
+  // R142-S1-A2: action＝{ label, run, ms? } を渡すと押せるボタンを 1 つ添える（「取り違えた」）。押すとそのトーストを閉じて run を呼ぶ
+  const dropToast = (t) => {
+    t.remove();
+    if (!toastEl.children.length) toastEl.hidden = true;
+  };
+  const showToast = (msg, ok = true, state = "", action = null) => {
     const t = document.createElement("div");
     t.className = `tmsg${ok ? "" : " err"}`;
     t.textContent = msg;
     if (state) t.append(" ", deliveryChip({ T, state, hint: state === "stalled" }));
+    if (action) {
+      // 押せる知らせは新しい 1 件だけ残す（前の「取り違えた」は新しい許可の知らせが置き換える）
+      for (const old of [...toastEl.children]) if (old.dataset.act) old.remove();
+      t.dataset.act = "1";
+      const act = document.createElement("button");
+      act.type = "button";
+      act.className = "tmsg-act";
+      act.textContent = action.label;
+      act.addEventListener("click", () => { dropToast(t); action.run(); });
+      t.append(act);
+    }
     toastEl.append(t);
-    while (toastEl.children.length > 2) toastEl.firstChild.remove();
+    // 押せない知らせは直近 2 件まで。押せる知らせ（「取り違えた」）は時間まで残す＝続く配達の知らせに押し出されない
+    //（別モデルの見直し 2026-11-21 medium・並ぶのは最大 3 件）
+    const plain = () => [...toastEl.children].filter((c) => !c.dataset.act);
+    while (plain().length > 2) plain()[0].remove();
     toastEl.hidden = false;
     requestAnimationFrame(() => t.classList.add("show"));
-    setTimeout(() => {
-      t.remove();
-      if (!toastEl.children.length) toastEl.hidden = true;
-    }, 2600);
+    setTimeout(() => dropToast(t), action?.ms || 2600);
   };
   const sendingChip = deliveryChip({ T, state: "sending" });
   sendingChip.id = "compose-state";
@@ -44,9 +60,18 @@ export function init({ shell, T, DEMO, attnKeyFor, getWorld, render }) {
       b.disabled = on;
     }
   };
+  // R142-S1-A2: 画面の入口の記号（via＝app-key・app-click・app-armed・表は server/office_funnel.py の APPROVAL_VIA）。
+  // 明るい画面のカード（answerFromCenter）が隠しトレイのボタンを押す間だけ withVia で置き、allow・send が呼ばれた瞬間に読む
+  //（押す間の外は空＝トレイ・シート・入力欄・再送の答えは今までどおり印なし）。表示と計数のためで認証ではない・決定に使わない。
+  let via = "";
+  const withVia = (mark, run) => {
+    via = typeof mark === "string" ? mark : "";
+    try { return run(); } finally { via = ""; }
+  };
   // shownAskId（R100-0）: 画面に出していた要求の番号（ask.askId・要求が無ければ ""）。渡されたら、押した瞬間に
   // 最古の要求へ決め直さない＝表示していない要求へ拒否や文章が効かない。undefined は従来どおり（今の要求へ）。
   const send = async (session, name, text, attnKey = "", shownAskId = undefined) => {
+    const tail = via ? [via] : [];     // 入口の記号（押した瞬間に読む＝最初の await より前）
     if (DEMO) { showToast(T("demo_no_send")); return false; }
     if (!session || !text) return false;
     if (sending) {
@@ -70,7 +95,7 @@ export function init({ shell, T, DEMO, attnKeyFor, getWorld, render }) {
           if (getWorld()) render();
           return false;
         }
-        await approvalReply(session, "deny", text, cur);
+        await approvalReply(session, "deny", text, cur, ...tail);
         showToast(T("dstate_to", name), true, "pending");
       } else {
         await postInstruction(session, text);
@@ -97,12 +122,16 @@ export function init({ shell, T, DEMO, attnKeyFor, getWorld, render }) {
     }
   };
   const allow = async (agent) => {
+    const tail = via ? [via] : [];     // 入口の記号（押した瞬間に読む＝最初の await より前）
     if (DEMO) { showToast(T("demo_no_send")); return false; }
     if (sending) { showToast(T("dstate_sending"), false); return false; }
     sending = true;
     sendingUi(true);
     try {
-      await approvalReply(agent.session, "allow", "", agent.ask?.askId || "");
+      const started = now();
+      await approvalReply(agent.session, "allow", "", agent.ask?.askId || "", ...tail);
+      // R142-S1-A2: 許可の POST の所要（画面のカードから出した許可だけ・計器の失敗は握る＝操作を止めない）
+      if (tail.length) postFunnel("delay_reply", (now() - started) * 1000);
       showToast(T("dstate_to", agent.name), true, "pending");
       answered.set(agent.session, { key: attnKeyFor(agent), at: now() });
       recentSends.set(agent.session, now());
@@ -173,7 +202,8 @@ export function init({ shell, T, DEMO, attnKeyFor, getWorld, render }) {
     prevAgents = w.agents;
   };
   return {
-    send, allow, showToast, update,
+    send, allow, showToast, update, withVia,
+    busy: () => sending,               // 前の答え・指示の返事待ちか（明るい画面のカードが、押す前に実際の送信の状態で止まるために読む）
     answeredKey: (session) => answered.get(session)?.key || "",
     answeredAt: (session) => answered.get(session)?.at ?? null,
     retryAnswer: (session) => { answered.delete(session); if (getWorld()) render(); },

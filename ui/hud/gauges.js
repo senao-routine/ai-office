@@ -13,7 +13,7 @@ export const fmtTok = (v) => v >= 1e9 ? `${(v / 1e9).toFixed(1)}B` :
   v >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `${(v / 1e3).toFixed(1)}K` : String(v);
 
 /** ctx: shell, T, lang, getWorld() */
-export function init({ shell, T, lang, getWorld, onPins = () => {}, demo = false }) {
+export function init({ shell, T, lang, getWorld, onPins = () => {}, onStatusBoard, demo = false }) {
   let kicked = false;
   // ── 経費ゲージ（左サイドバー常設・status_board 60秒ポーリング） ──────
   const gaugesEl = shell.querySelector("#gauges");
@@ -85,13 +85,14 @@ export function init({ shell, T, lang, getWorld, onPins = () => {}, demo = false
     if (document.hidden) return;
     if (!getWorld()) return;
     // R97-C: デモ（静的ホスト）には /api/status_board が無い。畳んだまま何も要求しない
-    if (demo) { gaugesEl.hidden = true; onPins([]); return; }
+    if (demo) { gaugesEl.hidden = true; onPins([]); onStatusBoard?.(null); return; }
     let sb;
     try {
       sb = await getStatusBoard();
     } catch {
       gaugesEl.hidden = true;                  // エラーは黙って畳む
       onPins([]);
+      onStatusBoard?.(null);
       return;
     }
     const jpy = sb.fx?.jpyPerUsd || 155;
@@ -276,6 +277,7 @@ export function init({ shell, T, lang, getWorld, onPins = () => {}, demo = false
     gaugesEl.hidden = creditsCard.hidden && moneyCard.hidden;
     pins.sort((a, b) => a.rank - b.rank);
     onPins(pins.slice(0, 4));
+    onStatusBoard?.(sb);
   };
   const gaugeTimer = frozen ? 0 : setInterval(refreshGauges, 60000);
 

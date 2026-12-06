@@ -1,0 +1,10 @@
+{
+  "badgeCircle": [".yyy.", "y...y", "y...y", "y...y", ".yyy."],
+  "badgeTriangle": ["..y..", ".yyy.", ".y.y.", "yy.yy", "yyyyy"],
+  "badgeSquare": ["yyyyy", "y...y", "y...y", "y...y", "yyyyy"],
+  "badgeDiamond": ["..y..", ".y.y.", "y...y", ".y.y.", "..y.."],
+  "badgeStar": ["..y..", "yyyyy", ".yyy.", ".y.y.", "y...y"],
+  "badgeCross": ["..y..", "..y..", "yyyyy", "..y..", "..y.."],
+  "badgeDrop": ["..y..", "..yy.", ".yyyy", "yyyyy", ".yyy."],
+  "badgeHex": ["..y..", "yyyyy", "yyyyy", "yyyyy", "..y.."]
+}

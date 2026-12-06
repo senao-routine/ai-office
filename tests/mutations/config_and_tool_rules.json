@@ -1,0 +1,113 @@
+{
+  "name": "設定の形の決まり 1 本・守りの道具の事前検査（2026-11-23 の提案 2 つ）",
+  "mutations": [
+    {
+      "id": "CR1",
+      "title": "設定の形の決まりが projects の値が辞書かを見ない",
+      "edits": [
+        {
+          "file": "server/office_common.py",
+          "old": "all(isinstance(k, str) and isinstance(v, dict) for k, v in projects.items())",
+          "new": "all(isinstance(k, str) for k, v in projects.items())"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_projects_index.ProjectsIndexTests.test_config_shape_rule_is_the_one_the_scan_uses"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CR2",
+      "title": "一覧の読み手（projects_index）が形の決まりの 1 本を使わず、前の緩い決まりに戻る",
+      "edits": [
+        {
+          "file": "server/projects_index.py",
+          "old": "    if not office_common.config_shape_ok(config):\n        return {\"projects\": {}}\n",
+          "new": "    if not isinstance(config, dict) or not isinstance(config.get(\"projects\"), dict):\n        return {\"projects\": {}}\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_projects_index.ProjectsIndexTests.test_config_shape_rule_is_the_one_the_scan_uses"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "CR3",
+      "title": "走査の道の形の検めが、決まりの 1 本でなく独自の緩い検めに戻る",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    return office_common.config_shape_ok(config)\n",
+          "new": "    return isinstance(config.get(\"projects\", {}), dict)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_projects_index.ProjectsIndexTests.test_config_shape_rule_is_the_one_the_scan_uses"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MT1",
+      "title": "守りの道具の事前検査が unittest の名前の実在を見ない",
+      "edits": [
+        {
+          "file": "tools/mutation_check.py",
+          "old": "                    if kind == \"unittest\":\n                        unittest_target(self.repo, arg)\n",
+          "new": "                    if False:\n                        unittest_target(self.repo, arg)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_mutation_check.MutationCheckTest.test_preflight_finds_missing_test_names"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MT2",
+      "title": "守りの道具の事前検査が node のファイルの実在を見ない",
+      "edits": [
+        {
+          "file": "tools/mutation_check.py",
+          "old": "                    elif not arg.startswith(\"-\"):\n                        node_target(self.repo, arg)\n",
+          "new": "                    elif False:\n                        node_target(self.repo, arg)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_mutation_check.MutationCheckTest.test_preflight_finds_missing_test_names"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "MT3",
+      "title": "守りの道具が unittest のメソッドの実在を見ない（クラスまでで通す）",
+      "edits": [
+        {
+          "file": "tools/mutation_check.py",
+          "old": "        require(found, f\"unittest の名前のメソッドがファイルに無い: {name}\")\n",
+          "new": "        pass\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_mutation_check.MutationCheckTest.test_preflight_finds_missing_test_names"
+          ]
+        }
+      ]
+    }
+  ]
+}

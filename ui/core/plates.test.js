@@ -122,3 +122,16 @@ test("placePlates: 当たった札の横へずらす（持ち主の体の幅に�
   const far = placePlates([{ cx: 100, top: 100, w: 100, h: 18 }, { cx: 110, top: 100, w: 100, h: 18, reach: 6 }], B);
   assert.equal(far[1].side, "down");
 });
+
+test("待機中の名札は頭上の理由札を避けて足元に置き、収まらなければ隠す", () => {
+  const plate = { cx: 30, top: 50, head: 20, w: 42, h: 12, footOnly: true };
+  const reason = { left: 12, top: 49, w: 35, h: 12 };
+  const [moved] = placePlates([plate], B, { reserved: [reason] });
+  assert.ok(moved.top >= reason.top + reason.h && !overlaps(moved, reason));
+  assert.deepEqual(placePlates([plate], { w: 84, h: 65 }, { reserved: [reason] }), [null]);
+  const later = { ...plate, footOnly: false, head: 5 };
+  const [, hidden] = placePlates([plate, later], { w: 84, h: 66 }, { tries: 0 });
+  assert.equal(hidden, null, "後から置く名前も待機中の人の名札に重ねない");
+  const [under] = placePlates([plate], B, { avoid: [{ left: 10, top: 62 - 1, w: 40, h: 8 }] });
+  assert.ok(under.top >= plate.top);
+});

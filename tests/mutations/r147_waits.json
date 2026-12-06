@@ -1,0 +1,746 @@
+{
+ "name": "R147 V2-a 待ちの理由と待ちの札の口（札を検める・pid の先祖で会話を引く・優先・中継へ出す形）の守り",
+ "mutations": [
+  {
+   "id": "WAIT1",
+   "title": "札の版を等号だけで見る（True を 1 と読む）",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "_int(data.get(\"v\"), 1, 1) is None:",
+     "new": "data.get(\"v\") != 1:"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_poison_values_are_dropped"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT2",
+   "title": "心拍の古い札も読む",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    if not -FUTURE_SKEW <= now - mtime <= WAIT_STALE:   # 心拍が古い（か、未来すぎる）＝死んだ札\n        return None\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_heartbeat_decides_life"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT3",
+   "title": "列の名前を頭だけ検める",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "_LANE_RE = re.compile(r\"[a-z0-9][a-z0-9-]{0,23}\\Z\")",
+     "new": "_LANE_RE = re.compile(r\"[a-z0-9][a-z0-9-]{0,23}\")"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_poison_values_are_dropped"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT4",
+   "title": "since の範囲を見ない",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    if not now - SINCE_MAX <= since <= now + FUTURE_SKEW:\n        return None\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_poison_values_are_dropped"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT5",
+   "title": "ハードリンクの札も読む",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:",
+     "new": "if not stat.S_ISREG(st.st_mode):"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_names_links_and_other_files_are_ignored"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT6",
+   "title": "リンクの札をたどって読む",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd",
+     "new": "os.O_RDONLY | os.O_NONBLOCK, dir_fd=dir_fd"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_names_links_and_other_files_are_ignored"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT7",
+   "title": "大きすぎる札も読む",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    if len(raw) > TICKET_MAX:\n        return None\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_poison_values_are_dropped"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT8",
+   "title": "札の数の上限を外す",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "if _NAME_RE.match(n))[:TICKETS_MAX]",
+     "new": "if _NAME_RE.match(n))"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_at_most_64_tickets_are_read"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT9",
+   "title": "札が無くても ps を読む",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "        if not tickets:\n            return {}\n        owners = {}\n",
+     "new": "        owners = {}\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_no_tickets_means_no_process_listing"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT10",
+   "title": "確かめた pid が無くても ps を読む",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "        if not owners:\n            return {}\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_no_tickets_means_no_process_listing"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT11",
+   "title": "since がプロセスの起動より前の札も採る（pid の使い回し）",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "if started is None or ticket[\"since\"] < started - START_SLACK:",
+     "new": "if started is None:"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_dead_reused_and_unowned_tickets_are_dropped"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT12",
+   "title": "1 つの会話の札は後から並んだ方を採る",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "ticket[\"since\"] < best[session][\"since\"]",
+     "new": "ticket[\"since\"] > best[session][\"since\"]"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_the_earliest_ticket_wins_per_session_and_n_is_capped"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT13",
+   "title": "順番の上限を外す",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "\"n\": min(N_MAX, t[\"ahead\"] + 1)",
+     "new": "\"n\": t[\"ahead\"] + 1"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_the_earliest_ticket_wins_per_session_and_n_is_capped"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT14",
+   "title": "先祖を 64 段までたどる",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "PARENT_DEPTH = 16 ",
+     "new": "PARENT_DEPTH = 64 "
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_depth_and_cycles_do_not_hang"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT15",
+   "title": "確認待ちの会話にも待ちを付ける",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    if row.get(\"ask\") or row.get(\"approvalMin\") or row.get(\"question\"):\n        return None\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ReasonTest.test_someone_being_asked_never_waits"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT16",
+   "title": "別の機と Bot にも待ちを付ける",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "if not isinstance(row, dict) or row.get(\"external\") or row.get(\"vendor\") == \"bot\":",
+     "new": "if not isinstance(row, dict):"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ReasonTest.test_other_machines_and_bots_do_not_wait"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT17",
+   "title": "順番待ちを付けない",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    if isinstance(turn, dict) and turn.get(\"k\") == \"turn\":\n        return dict(turn)\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ReasonTest.test_priority"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT18",
+   "title": "順番待ちの値を写さずに渡す",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "        return dict(turn)\n",
+     "new": "        return turn\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ReasonTest.test_the_returned_turn_is_a_copy"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT19",
+   "title": "起動の時刻が読めない pid の札も採る",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "if started is None or ticket[\"since\"] < started - START_SLACK:",
+     "new": "if started is not None and ticket[\"since\"] < started - START_SLACK:"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_dead_reused_and_unowned_tickets_are_dropped"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT20",
+   "title": "休憩の会話も指示待ちと言う",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    if row.get(\"state\") == \"waiting\":\n        return {\"k\": \"idle\"}\n",
+     "new": "    if row.get(\"state\") in (\"waiting\", \"resting\"):\n        return {\"k\": \"idle\"}\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ReasonTest.test_turn_and_quota_do_not_depend_on_state_but_idle_does"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT21",
+   "title": "中継へ出す形に列の名前を残す",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    out = {\"k\": value[\"k\"]}\n    n = _int(value.get(\"n\"), 1, N_MAX)",
+     "new": "    out = {\"k\": value[\"k\"]}\n    if \"lane\" in value:\n        out[\"lane\"] = value[\"lane\"]\n    n = _int(value.get(\"n\"), 1, N_MAX)"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.CleanTest.test_only_the_fixed_shape_goes_out",
+      "tests.test_relay_agent.RelayAgentTest.test_redact_wait_is_kind_number_and_time_only"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT22",
+   "title": "知らない種類の待ちを通す",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "or not isinstance(value.get(\"k\"), str) or value[\"k\"] not in KINDS:",
+     "new": "or not isinstance(value.get(\"k\"), str):"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.CleanTest.test_only_the_fixed_shape_goes_out"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT23",
+   "title": "死んでいない札も掃除で消す",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "if not stat.S_ISREG(st.st_mode) or now - st.st_mtime <= PRUNE_AFTER:",
+     "new": "if not stat.S_ISREG(st.st_mode):"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_prune_removes_only_dead_tickets"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT24",
+   "title": "前の走査の待ちを残す",
+   "edits": [
+    {
+     "file": "server/office_server.py",
+     "old": "            if wait:\n                e[\"wait\"] = wait\n            else:\n                e.pop(\"wait\", None)\n",
+     "new": "            if wait:\n                e[\"wait\"] = wait\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ScanWiringTest.test_rows_get_their_reason_and_stale_ones_are_removed"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT25",
+   "title": "失敗した回・分からなかった回に前の待ちを残す",
+   "edits": [
+    {
+     "file": "server/office_server.py",
+     "old": "    except Exception:\n        for e in employees:\n            e.pop(\"wait\", None)\n",
+     "new": "    except Exception:\n        pass\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ScanWiringTest.test_an_unknown_round_and_a_failure_leave_no_reason_at_all"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT26",
+   "title": "行の pid から会話を引く（一覧で確かめない）",
+   "edits": [
+    {
+     "file": "server/office_server.py",
+     "old": "        pids = {a[\"pid\"]: sid for sid, a in (agents or {}).items()\n                if sid in sessions and isinstance(a, dict) and isinstance(a.get(\"pid\"), int)}\n",
+     "new": "        pids = {e[\"pid\"]: e.get(\"session\") for e in employees if isinstance(e.get(\"pid\"), int)}\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ScanWiringTest.test_only_pids_confirmed_by_the_agents_listing_are_used"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT27",
+   "title": "組の状態が代表と違っても待ちを付ける",
+   "edits": [
+    {
+     "file": "server/office_server.py",
+     "old": "if isinstance(lead.get(\"wait\"), dict) and lead.get(\"state\") == state:",
+     "new": "if isinstance(lead.get(\"wait\"), dict):"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ScanWiringTest.test_roster_carries_the_lead_reason_only_when_the_group_agrees"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT28",
+   "title": "roster が行の待ちの値を共有する",
+   "edits": [
+    {
+     "file": "server/office_server.py",
+     "old": "            proj[\"wait\"] = dict(lead[\"wait\"])\n",
+     "new": "            proj[\"wait\"] = lead[\"wait\"]\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ScanWiringTest.test_roster_carries_the_lead_reason_only_when_the_group_agrees"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT29",
+   "title": "中継が待ちの形を刈らない",
+   "edits": [
+    {
+     "file": "server/relay_agent.py",
+     "old": "        wait = office_waits.clean(e[\"wait\"])\n",
+     "new": "        wait = e[\"wait\"]\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_relay_agent.RelayAgentTest.test_redact_wait_is_kind_number_and_time_only"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT30",
+   "title": "中継の表から待ちを外す",
+   "edits": [
+    {
+     "file": "server/relay_agent.py",
+     "old": "    \"wait\",                                                 # R147 V2-a",
+     "new": "    # \"wait\",                                               # R147 V2-a"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_relay_agent.RelayAgentTest.test_redact_wait_is_kind_number_and_time_only"
+     ]
+    }
+   ],
+   "expect": "AssertionError|KeyError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT31",
+   "title": "名簿に居ない会話の pid も渡す",
+   "edits": [
+    {
+     "file": "server/office_server.py",
+     "old": "                if sid in sessions and isinstance(a, dict) and isinstance(a.get(\"pid\"), int)}\n",
+     "new": "                if isinstance(a, dict) and isinstance(a.get(\"pid\"), int)}\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ScanWiringTest.test_only_pids_confirmed_by_the_agents_listing_are_used"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT32",
+   "title": "分からなかった回を「順番待ちなし」として進める",
+   "edits": [
+    {
+     "file": "server/office_server.py",
+     "old": "        if turns is None:\n            raise LookupError(\"turn waits unknown\")\n",
+     "new": "        if turns is None:\n            turns = {}\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ScanWiringTest.test_an_unknown_round_and_a_failure_leave_no_reason_at_all"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT33",
+   "title": "プロセスの一覧が読めない回を「順番待ちなし」と返す",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "        if not tree:\n            return None\n",
+     "new": "        if not tree:\n            return {}\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_a_failed_listing_is_unknown_not_empty"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT34",
+   "title": "途中の失敗を「順番待ちなし」と返す",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    except Exception:                       # noqa: BLE001  札の口の失敗で走査を落とさない（分からなかった回）\n        return None\n",
+     "new": "    except Exception:                       # noqa: BLE001\n        return {}\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TurnTest.test_a_failed_listing_is_unknown_not_empty"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT35",
+   "title": "リンクの置き場を読む・掃除する",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)",
+     "new": "os.O_RDONLY | os.O_DIRECTORY)"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_a_linked_directory_is_neither_read_nor_pruned"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT36",
+   "title": "float にできない数の札で全部の札を落とす",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    try:\n        number = float(value)\n    except OverflowError:\n        return None\n",
+     "new": "    number = float(value)\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.TicketTest.test_poison_values_are_dropped"
+     ]
+    }
+   ],
+   "expect": "AssertionError|OverflowError",
+   "timeout": 180
+  },
+  {
+   "id": "WAIT37",
+   "title": "休憩の会話の順番待ちと枠待ちを落とす",
+   "edits": [
+    {
+     "file": "server/office_waits.py",
+     "old": "    if isinstance(turn, dict) and turn.get(\"k\") == \"turn\":\n        return dict(turn)\n",
+     "new": "    if row.get(\"state\") == \"resting\":\n        return None\n    if isinstance(turn, dict) and turn.get(\"k\") == \"turn\":\n        return dict(turn)\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_office_waits.ReasonTest.test_turn_and_quota_do_not_depend_on_state_but_idle_does"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  }
+ ]
+}

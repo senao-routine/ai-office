@@ -31,25 +31,28 @@ function hits(a, b, gx, gy) {
 
 /**
  * 名札の置き場所を決める。
- * @param {Array<{cx:number, top:number, head?:number, w:number, h:number}|null>} plates
+ * @param {Array<{cx:number, top:number, head?:number, footOnly?:boolean, w:number, h:number}|null>} plates
  *   cx＝足元の中心の x・top＝札を置きたい上端の y（足元の 1px 下）・head＝頭の上端の y（無ければ上へは回さない）・w×h＝札の寸法・
  *   reach＝横へずらしてよい範囲（札が [cx − reach, cx + reach]＝持ち主の体の幅に掛かっている間だけ・無ければ横へはずらさない）。
+ *   footOnly は待機中の名札。足元より上には出さず、収まらなければ隠す。
  *   数でない・0 以下の寸法の札は null を返す（置かない＝並びの位置は保つ）。
  * @param {{w:number, h:number}} bounds 部屋の枠（CSS px）
- * @param {{gap?: {x:number, y:number}, tries?: number, avoid?: Array<{left:number, top:number, w:number, h:number}>}} [opts]
+ * @param {{gap?: {x:number, y:number}, tries?: number, avoid?: Array<{left:number, top:number, w:number, h:number}>, reserved?: Array<{left:number, top:number, w:number, h:number}>}} [opts]
  *   avoid＝札で隠したくない矩形（頭上の印）。札どうしの置き場所を決めた後で、掛かる札だけを上へずらす（札の丈まで）
+ *   reserved＝頭上に表示済みの理由札。配置と印を避ける移動の両方で空けておく。
  * @returns {Array<{left:number, top:number, w:number, h:number, side:"foot"|"down"|"up", overlap:boolean, under:boolean}|null>}
  *   left・top＝札の左上（枠の内・整数に丸めない＝呼び手が丸める）。side＝足元のまま／下へ逃がした／頭の上へ回した。
  *   under＝避けたい矩形に掛かったまま（ずらせなかった）。
  */
-export function placePlates(plates, bounds, { gap = PLATE_GAP, tries = PLATE_TRIES, avoid = [] } = {}) {
+export function placePlates(plates, bounds, { gap = PLATE_GAP, tries = PLATE_TRIES, avoid = [], reserved = [] } = {}) {
   const list = Array.isArray(plates) ? plates : [];
   const W = finite(bounds?.w) && bounds.w > 0 ? bounds.w : 0;
   const H = finite(bounds?.h) && bounds.h > 0 ? bounds.h : 0;
   const gx = finite(gap?.x) && gap.x >= 0 ? gap.x : PLATE_GAP.x;
   const gy = finite(gap?.y) && gap.y >= 0 ? gap.y : PLATE_GAP.y;
   const n = Number.isInteger(tries) && tries >= 0 ? tries : PLATE_TRIES;
-  const placed = [];
+  const waiting = reserved.length > 0 || list.some((p) => p?.footOnly);
+  const placed = [...reserved];
   const out = [];
   /** 上端 top の候補が枠の内で、置いた札のどれとも重ならないか。重なれば最初に当たった札を返す */
   const firstHit = (cand) => placed.find((q) => hits(cand, q, gx, gy)) || null;
@@ -84,7 +87,7 @@ export function placePlates(plates, bounds, { gap = PLATE_GAP, tries = PLATE_TRI
       top = hit.top + hit.h + gy;
     }
     // 部屋の下へはみ出す（か逃がし切れない）札は頭の上から上へ
-    if (!got && finite(p.head)) {
+    if (!got && !p.footOnly && finite(p.head)) {
       top = p.head - gy - h;
       for (let k = 0; k <= n && inside(top); k += 1) {
         const cand = { left, top, w, h };
@@ -98,20 +101,26 @@ export function placePlates(plates, bounds, { gap = PLATE_GAP, tries = PLATE_TRI
     // 逃がし切れない札は足元に重ねて置く（枠の内へ寄せる）＝消さない
     const entry = got ? { ...got, overlap: false }
       : { left, top: Math.min(Math.max(p.top, 0), Math.max(0, H - h)), w, h, side: "foot", overlap: true };
+    // 待機場所では名前は足元だけ。理由札に重なる最後の候補も貼らない。
+    if (w > W || (!got && waiting)) {
+      out.push(null);
+      continue;
+    }
     placed.push(entry);
     out.push(entry);
   }
   // 避けたい矩形（頭上の印）に掛かる札は、札の丈まで上へずらして印の上端の手前で止める（ほかの札・印・枠に当たらない所だけ）
   const marks = (Array.isArray(avoid) ? avoid : []).filter((r) => r && finite(r.left) && finite(r.top)
     && finite(r.w) && finite(r.h) && r.w > 0 && r.h > 0);
-  for (const e of placed) {
+  for (const [i, e] of out.entries()) {
+    if (!e) continue;
     e.under = false;
     if (!marks.length) continue;
     const covered = marks.filter((m) => hits(e, m, 0, 0));
     if (!covered.length) continue;
     const top = Math.min(...covered.map((m) => m.top)) - gy - e.h;
     const moved = { ...e, top };
-    const free = top >= 0 && e.top - top <= e.h * PLATE_NUDGE
+    const free = top >= (list[i].footOnly ? list[i].top : 0) && e.top - top <= e.h * PLATE_NUDGE
       && !marks.some((m) => hits(moved, m, 0, 0)) && !placed.some((q) => q !== e && hits(moved, q, gx, gy));
     if (free) e.top = top;
     else e.under = true;

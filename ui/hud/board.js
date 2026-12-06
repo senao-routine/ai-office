@@ -1,12 +1,12 @@
 // R98-W1: 「誰が・何を」の 2 階層（プロジェクト → セッション）と、様式に依らないクロームの貼り替え。
 // ui/iso/index.js から移設。描画（右レールの行／台帳の行）は様式側＝ここはデータ整形と共通部だけ。
-import { activityGloss, agoStr, buildWorld, tidyActivity, zoneOf } from "/ui/core/world.js";
+import { activityGloss, agoStr, buildWorld, deskViewAgent, tidyActivity, zoneOf } from "/ui/core/world.js";
 import { attnKind, errOf, waitMinutes, waitWord, withKindFields } from "/ui/core/kind.js";
 import { deliveryChip } from "/ui/hud/delivery.js";
 import { el, optional } from "/ui/hud/shell.js";
 
 export const ZONES = ["desk", "meeting", "queue", "lounge", "external"];
-export const zoneLabel = (T, z) => (ZONES.includes(z) ? T(`zone_${z}`) : "");
+export const zoneLabel = (T, z) => ((z === "wait" || ZONES.includes(z)) ? T(`zone_${z}`) : "");
 
 /** ❗の内容キー。質問文が変われば別の❗として扱う（回答済み楽観表示の解除判定に使う）。
  *  R100-0: 承認フックの 1 件ごとの番号（ask.askId）も含める＝同じセッションで 2 件並んだとき、1 件目に答えた後の
@@ -69,8 +69,8 @@ export function departmentBoard(office, w, T) {
       const member = employees.get(brief.session) || {};
       const data = { ...(lead ? p : {}), ...brief, ...member };
       // b4-mac: Mac の画面だけが読む err・permMode・minionsLive を足す（buildWorld はスマホと共有＝そこでは捨てている）
-      const model = withKindFields(buildWorld({ employees: [data] }).agents[0], data);
-      const vendor = String(data.vendor || p.vendor || (a.external ? "openclaw" : "claude")).toLowerCase();
+      const memberAgent = buildWorld({ employees: [data] }).agents[0];
+      const model = withKindFields(w.deskView ? deskViewAgent(memberAgent) : memberAgent, data);
       const detail = data.detail || data.bg?.detail
         || (model.attention || errOf(model) ? attnLine(T, model, w.lang) : "") || model.question
         || activityGloss(model, w.lang) || zoneLabel(T, model.zone);
@@ -81,7 +81,8 @@ export function departmentBoard(office, w, T) {
         // R123-A: /rename の名前 → Claude Code の自動タイトル（Mac だけ・中継には載らない）→ これまでの名前
         name: data.title || data.aiTitle || member.name || brief.name
           || (members.length === 1 ? a.name : T("board_session", i + 1)),
-        vendor: ["claude", "codex", "openclaw", "bot"].includes(vendor) ? vendor : "other",
+        vendor: ["claude", "codex", "openclaw", "bot"].includes(model.vendor) ? model.vendor : "other",
+        model: data.model, effort: data.effort,
         detail: tidyActivity(plainDetail, 40),
         level: typeof level === "number" && Number.isFinite(level) ? level : null });
     });
@@ -110,6 +111,8 @@ export function boardFromWorld(w, T, live = new Map(), eventSids = null) {
         const row = {
           ...a, ...brief, crew: 1, sessions: [],
           name: "", vendor: brief.vendor || "",
+          roomVendor: brief.vendor ?? (brief.session === a.session ? a.roomVendor : ""),
+          model: brief.model ?? (brief.session === a.session ? a.model : ""),
           state: brief.state || a.state,
           attention: Boolean(brief.attention),
           question: lead ? a.question : "", questionOptions: lead ? a.questionOptions : [],
@@ -119,8 +122,9 @@ export function boardFromWorld(w, T, live = new Map(), eventSids = null) {
           // 配達の状態は過去には出さない（現在の 📴/📨 が過去のフレームに残る）
           ask: null, listening: true, pending: false,
         };
+        if (brief.session !== a.session) delete row.wait;
         row.zone = zoneOf(row);
-        return row;
+        return w.deskView ? deskViewAgent(row) : row;
       })
       : [a]));
   for (const a of rows) {
@@ -142,6 +146,7 @@ export function boardFromWorld(w, T, live = new Map(), eventSids = null) {
       // 名前とベンダーは**そのセッション本人**のものを live から借りる（代表の名前を配らない）
       name: known.sessionName || a.name || name,
       vendor: known.vendor || (a.vendor && a.vendor !== "other" ? a.vendor : "other"),
+      roomVendor: known.roomVendor ?? a.roomVendor, model: a.model || known.model,
       detail: tidyActivity(a.question || activityGloss(past, w.lang) || zoneLabel(T, a.zone), 40),
       level: null,
       // 証拠は「いま」の事実なので過去の再生には出さない（嘘をつかない）
@@ -168,12 +173,14 @@ export function boardFromWorld(w, T, live = new Map(), eventSids = null) {
       ...(group.sessions[0] || {}), ...brief, session, crew: 1, sessions: [],
       id: group.sessions[0]?.id || known.key,
       name: known.sessionName || session, vendor: known.vendor || "other",
+      roomVendor: known.roomVendor ?? brief.vendor ?? known.vendor, model: brief.model || known.model,
       state: brief.state || "waiting", attention: Boolean(brief.attention),
       question: "", questionOptions: [], approvalMin: Number(brief.approvalMin) || 0,
       // 代表の「いま何をしているか」（kind / activity / verb / target）は本人のものではない
       kind: "", activity: "", verb: "", target: "",
       stuckTool: "", ask: null, work: null, feed: [], evidence: null, level: null,
     };
+    delete row.wait;
     row.zone = zoneOf(row);
     row.detail = tidyActivity(activityGloss(row, w?.lang) || zoneLabel(T, row.zone), 40);
     group.sessions.push(row);

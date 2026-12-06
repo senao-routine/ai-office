@@ -221,6 +221,19 @@ class R69GroupTest(unittest.TestCase):
         self.assertNotIn("bg", roster)
         self.assertNotIn("detail", roster)
 
+    def test_model_and_effort_follow_the_represented_session(self):
+        a = self._emp("sess-a", "/work/demo", "Demo", age=90, approvalMin=1, model="model-1")
+        b = self._emp("cx-00002", "/work/demo", "Demo", age=1, model="model-2", effort="high")
+        expected = {"sess-a": {"model": "model-1"}, "cx-00002": {"model": "model-2", "effort": "high"}}
+        for mode in ("project", "session"):
+            rows = office.group_by_project([a, b], mode=mode)
+            if mode == "project":
+                self.assertEqual(rows[0]["session"], "sess-a")
+            for row in rows:
+                for entry in [row, *row["sessions"]]:
+                    settings = {k: entry[k] for k in ("model", "effort") if k in entry}
+                    self.assertEqual(settings, expected[entry["session"]])
+
     def test_sessions_include_each_members_vendor(self):
         employees = [self._emp("sess-a", "/work/demo", "開発", vendor="claude"),
                      self._emp("cx-b", "/work/demo", "開発", vendor="codex")]

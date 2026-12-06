@@ -1,0 +1,1015 @@
+{
+  "name": "R144-M3-S1b master の不具合の修理（overlay の索引・名前を写さない・止め札・重ねの数・前後の比較・差し戻し 1 の読めない設定・定型の言葉・食い違いの印）",
+  "mutations": [
+    {
+      "id": "S1",
+      "title": "索引から interactive の行を落とす（実物の形を 0 件に戻す）",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "    for row in parse_live(raw).rows:\n        result[row.sid] = {",
+          "new": "    for row in [r for r in parse_live(raw).rows if r.kind != \"interactive\"]:\n        result[row.sid] = {"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_live_contract.AgentsContractTest.test_overlay_index_keeps_every_real_interactive_row"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1b",
+      "title": "形の契約を破った行（sid が uuid でない）を索引に入れない（表示を止める）",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "    for row in parse_live(raw).rows:\n        result[row.sid] = {",
+          "new": "    live = parse_live(raw)\n    for row in (live.rows if live.ok else ()):\n        result[row.sid] = {"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_sources_claude_bg.MakeHomeTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2",
+      "title": "overlay が agents の名前を employees へ写す（旧い版に戻す）",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "        name = bg.get(\"name\")\n",
+          "new": "        name = bg.get(\"name\") or agent.get(\"name\")\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_sources_claude_bg.OverlayTest.test_agent_name_never_reaches_the_entry"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S3",
+      "title": "索引に名前を入れる",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "            \"cwd\": row.cwd, \"startedAt\": row.startedAt,\n        }\n    return result",
+          "new": "            \"cwd\": row.cwd, \"startedAt\": row.startedAt, \"name\": row.name,\n        }\n    return result"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_live_contract.AgentsContractTest.test_overlay_index_keeps_every_real_interactive_row"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S4",
+      "title": "索引に名前を入れ、overlay も写す（中継の出力に agents の名前が出る）",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "            \"cwd\": row.cwd, \"startedAt\": row.startedAt,\n        }\n    return result",
+          "new": "            \"cwd\": row.cwd, \"startedAt\": row.startedAt, \"name\": row.name,\n        }\n    return result"
+        },
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "        name = bg.get(\"name\")\n",
+          "new": "        name = bg.get(\"name\") or agent.get(\"name\")\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_relay_agent.AllowlistRedactionTest.test_r144_s1b_agents_names_never_reach_the_relay"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S5",
+      "title": "ask があっても agents の待ちで state を替える",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "    if not info.get(\"ask\"):\n        if agent.get(\"waiting\"):",
+          "new": "    if True:\n        if agent.get(\"waiting\"):"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_sources_claude_bg.OverlayTest.test_state_changes_only_when_agents_say_waiting_without_an_ask"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W1",
+      "title": "止め札を見ない（agentsOverlay:false でも重ねる）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    overlay_on = agents_overlay_enabled(config)\n",
+          "new": "    overlay_on = True\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_agents_overlay_switch_is_read_on_every_scan"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W2",
+      "title": "止め札を 1 回だけ読む（走査のたびに読まない）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    overlay_on = agents_overlay_enabled(config)\n",
+          "new": "    overlay_on = globals().setdefault(\"_OVERLAY_ONCE\", agents_overlay_enabled(config))\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_agents_overlay_switch_is_read_on_every_scan"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W3",
+      "title": "鍵が無い・真偽でない値で止める（出荷時の既定を無効へ）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    return cfg.get(AGENTS_OVERLAY_KEY) is not False\n",
+          "new": "    return cfg.get(AGENTS_OVERLAY_KEY) is True\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_agents_overlay_switch_is_read_on_every_scan"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W4",
+      "title": "止めても agents を空にしない",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if not overlay_on:\n        agents = {}\n",
+          "new": "    if not overlay_on:\n        pass\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_agents_overlay_switch_is_read_on_every_scan"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "W5",
+      "title": "止め札が中継の配達員の走査に届かない（relay_agent の走査は止めない）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if not overlay_on:\n        agents = {}\n",
+          "new": "    if not overlay_on and \"relay_agent\" not in sys.modules:\n        agents = {}\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_relay_agent.AllowlistRedactionTest.test_r144_s1b_agents_names_never_reach_the_relay"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C1",
+      "title": "元から waiting の行も「替えた」に数える",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "                changed = waits and before != \"waiting\" and info.get(\"state\") == \"waiting\"\n",
+          "new": "                changed = waits\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_overlay_counts_feed_the_diagnostics_line"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C2",
+      "title": "ask のある行も候補に数える",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "                waits = bool(agent and agent.get(\"waiting\")) and not info.get(\"ask\")\n",
+          "new": "                waits = bool(agent and agent.get(\"waiting\"))\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_overlay_counts_feed_the_diagnostics_line"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C3",
+      "title": "最後まで waiting かを見ずに kept を数える",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "                overlay_stat[\"kept\"] += int(changed and info.get(\"state\") == \"waiting\")\n",
+          "new": "                overlay_stat[\"kept\"] += int(changed)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_overlay_counts_feed_the_diagnostics_line"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "C4",
+      "title": "診断に重ねの行を出さない",
+      "edits": [
+        {
+          "file": "server/office_diag.py",
+          "old": "    if over:\n        lines.append(over)\n",
+          "new": "    if over and False:\n        lines.append(over)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_diag.OverlayLineTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G1",
+      "title": "席の区分の写しが画面とずれる（waiting も lounge に数える）",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    if p.get(\"state\") == \"resting\":\n        return \"lounge\"",
+          "new": "    if p.get(\"state\") in (\"resting\", \"waiting\"):\n        return \"lounge\""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.SnapshotCountsTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G2",
+      "title": "散歩の写しが 60 秒の決まりを見ない",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "            and math.isfinite(age) and age >= STROLL_MIN_AGE\n",
+          "new": "            and math.isfinite(age)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.SnapshotCountsTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G3",
+      "title": "前後の比較に名前を載せる",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "        \"agentsCli\": agents_cli,\n        \"problems\": problems,\n    }",
+          "new": "        \"agentsCli\": agents_cli,\n        \"problems\": problems,\n        \"names\": [p.get(\"name\") for p in people],\n    }"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.SnapshotCountsTest.test_counts_are_numbers_only"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G4",
+      "title": "開いた区間を最後の state の記録で切らない",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "        cap = float(meta[0]) if meta else now\n",
+          "new": "        cap = now\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.TimelineWaitingTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G5",
+      "title": "常駐の口に X-Office-Local を付けない",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "headers={\"X-Office-Local\": \"1\"})",
+          "new": "headers={})"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.SnapshotToolTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G6",
+      "title": "食い違いの一覧に会話の id の全体を出す",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "            out.append((row_label(row.sid, n if pos is None else pos), row.status, state))\n",
+          "new": "            out.append((row.sid, row.status, state))\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.MismatchTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "G7",
+      "title": "食い違いが 3 本以上でも 0 を返す",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    return (0 if len(bad) <= MISMATCH_MAX else 1), checked, bad, aside, tree is not None\n",
+          "new": "    return 0, checked, bad, aside, tree is not None\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.MismatchTest.test_tool_lists_only_opposite_rows_with_short_ids"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F1a",
+      "title": "走査が設定を load_config から直に読む（読めない設定で本体の走査ごと落ちる）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    config = _scan_config()\n",
+          "new": "    config = load_config()\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_unreadable_config_keeps_the_scan_and_the_last_switch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F1b",
+      "title": "走査が設定を load_config から直に読む（中継の配達員の走査ごと落ちる）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    config = _scan_config()\n",
+          "new": "    config = load_config()\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_relay_agent.AllowlistRedactionTest.test_r144_s1b_unreadable_config_keeps_the_relay_scan_and_the_last_switch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F1c",
+      "title": "読めない回に直前の設定でなく既定を返す（止め札が勝手に有効へ戻る）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if _SCAN_CONFIG[\"path\"] == path and isinstance(_SCAN_CONFIG[\"text\"], str):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_unreadable_config_keeps_the_scan_and_the_last_switch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F1d",
+      "title": "JSON として壊れた設定・辞書でない設定を読めない内に数えない",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if outcome.get(\"state\") == \"broken\" or not isinstance(config, dict) or not _config_shape_ok(config):\n",
+          "new": "    if not isinstance(config, dict) or not _config_shape_ok(config):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_unreadable_config_keeps_the_scan_and_the_last_switch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F1e",
+      "title": "最後に読めた設定を覚えない",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    _SCAN_CONFIG.update(path=path, text=text)\n",
+          "new": "    pass\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_unreadable_config_keeps_the_scan_and_the_last_switch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "L2",
+      "title": "形の破れた短い id も丸ごと出す（印を入力から作る）",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    return sid[:8] if scb._UUID_RE.match(sid or \"\") else \"row-%d\" % n\n",
+          "new": "    return sid[:8]\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.MismatchTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "T3a",
+      "title": "transcript の state に掲示で上書きした値を使う",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "                out[f.stem] = estimate.get(\"state\")\n",
+          "new": "                out[f.stem] = info.get(\"state\")\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.MismatchTest.test_an_ask_posting_does_not_change_the_comparison"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "T3b",
+      "title": "estimate の state を掲示の上書きの後の値にする",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        state = \"waiting\"\n        if ask[\"kind\"] == \"question\":\n",
+          "new": "        state = \"waiting\"\n        if isinstance(estimate, dict):\n            estimate[\"state\"] = state\n        if ask[\"kind\"] == \"question\":\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_parse_session_estimate_leaves_the_row_unchanged"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P6a",
+      "title": "最後の state に言葉を合わせない（state は待ちなのに「休憩中」のまま）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "                info = _align_state_phrase(info, estimate, before)\n",
+          "new": "                pass\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_state_phrase_follows_the_final_state"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P6b",
+      "title": "掲示のある行の言葉も替える",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if (info.get(\"ask\") or not estimate.get(\"phrased\") or state == parsed_state\n",
+          "new": "    if (not estimate.get(\"phrased\") or state == parsed_state\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_align_state_phrase_rules"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P6e",
+      "title": "止まった理由・中断の行（定型を置かなかった行）の言葉も替える",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if (info.get(\"ask\") or not estimate.get(\"phrased\") or state == parsed_state\n",
+          "new": "    if (info.get(\"ask\") or state == parsed_state\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_align_state_phrase_rules"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P6c",
+      "title": "hook の記録の重ねの前に言葉を合わせる（最後の state を見ない）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "                # R144-M3-S1b（差し戻し 1）: state から作った定型の言葉を、重ねの後の最後の state に合わせる（掲示のある行は変えない）\n                info = _align_state_phrase(info, estimate, before)\n",
+          "new": ""
+        },
+        {
+          "file": "server/office_server.py",
+          "old": "                changed = waits and before != \"waiting\" and info.get(\"state\") == \"waiting\"\n",
+          "new": "                changed = waits and before != \"waiting\" and info.get(\"state\") == \"waiting\"\n                info = _align_state_phrase(info, estimate, before)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_state_phrase_follows_the_final_state"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "P6d",
+      "title": "定型を置く前の言葉を estimate に残さない（working へ戻った行の言葉が戻らない）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        estimate.update(state=state, verb=status_verb, target=status_target, phrased=phrased)\n",
+          "new": "        estimate.update(state=state, verb=\"\", target=\"\", phrased=phrased)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_state_phrase_follows_the_final_state"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S4a",
+      "title": "形の崩れた office_json でも 0 を返す",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    ok = snap is not None and not snap[\"problems\"] and waiting is not None\n",
+          "new": "    ok = snap is not None and waiting is not None\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.SnapshotToolTest.test_broken_office_file_exits_2_without_a_traceback"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S4b",
+      "title": "必須の配列の型を確かめない（数の employees で例外）",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    if not isinstance(raw, list):\n        problems.append(key)\n        return [], False\n",
+          "new": "    if raw is None:\n        problems.append(key)\n        return [], False\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.SnapshotToolTest.test_broken_office_file_exits_2_without_a_traceback"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S5a",
+      "title": "途中で切れた応答を読めない内に数えない（traceback で終わる）",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    except (OSError, ValueError, RecursionError, http.client.HTTPException):   # 途中で切れた応答・深すぎる入れ子も「読めない」\n",
+          "new": "    except (OSError, ValueError, RecursionError):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.SnapshotToolTest.test_cut_off_response_is_unreadable_not_a_crash"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2a",
+      "title": "走査が設定を 2 回読む（間の書き換えの途中で既定を覚える）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        config = load_config(outcome=outcome)\n",
+          "new": "        load_config()\n        config = load_config(outcome=outcome)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_scan_reads_the_config_file_once"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2b",
+      "title": "走査が使う projects の形を検めずに最後に読めた設定にする",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if outcome.get(\"state\") == \"broken\" or not isinstance(config, dict) or not _config_shape_ok(config):\n",
+          "new": "    if outcome.get(\"state\") == \"broken\" or not isinstance(config, dict):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_unreadable_config_keeps_the_scan_and_the_last_switch"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2c",
+      "title": "形の崩れた projects で設定の鍵を探すと落ちる",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if not isinstance(projects, dict):\n        return None\n    for pat in projects:\n        if isinstance(pat, str) and nfc(pat) in key_src:\n",
+          "new": "    for pat in projects:\n        if nfc(pat) in key_src:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_projects_shape_never_breaks_the_lookup"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2d",
+      "title": "最後に読めた設定の道を見ない（別の道の読み失敗で前の道の設定を返す）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if _SCAN_CONFIG[\"path\"] == path and isinstance(_SCAN_CONFIG[\"text\"], str):\n",
+          "new": "    if isinstance(_SCAN_CONFIG[\"text\"], str):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_last_config_belongs_to_its_path_and_survives_deep_nesting"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F2e",
+      "title": "覚えた設定を写しで返す（深い入れ子で RecursionError＝既定へ戻る）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    _SCAN_CONFIG.update(path=path, text=text)\n",
+          "new": "    _SCAN_CONFIG.update(path=path, text=text, last=config)\n"
+        },
+        {
+          "file": "server/office_server.py",
+          "old": "            config = _finish_config(json.loads(_SCAN_CONFIG[\"text\"]))\n",
+          "new": "            config = copy.deepcopy(_SCAN_CONFIG[\"last\"])\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_last_config_belongs_to_its_path_and_survives_deep_nesting"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F3",
+      "title": "最後の行の止まった理由を見ずに言葉を替える（StopFailure だけが理由を運ぶ回）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "            or isinstance(info.get(\"err\"), dict) or info.get(\"interruptedAt\")):\n",
+          "new": "            ):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_stop_failure_reason_keeps_the_words"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F4",
+      "title": "組の言葉を組の state に合わせない（avatarMode=project で作業中と指示待ちが並ぶ）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        if estimates and lead.get(\"state\") != state:\n",
+          "new": "        if False:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_scan_office.OverlayScanTest.test_project_mode_group_words_follow_the_group_state"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F5",
+      "title": "timeline の在るかの確かめを例外の扱いの外へ出す",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    try:\n        if not path.is_file():\n            return None\n        db = sqlite3.connect(",
+          "new": "    if not path.is_file():\n        return None\n    try:\n        db = sqlite3.connect("
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.TimelineWaitingTest.test_existence_check_errors_are_unreadable"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F8",
+      "title": "保存した office_json の深すぎる入れ子（RecursionError）を受けない",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    except (OSError, ValueError, RecursionError):                              # 深すぎる入れ子も「読めない」\n",
+          "new": "    except (OSError, ValueError):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.ReadErrorsTest.test_deep_json_is_unreadable_not_a_crash"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F8b",
+      "title": "常駐の応答の深すぎる入れ子（RecursionError）を受けない",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "    except (OSError, ValueError, RecursionError, http.client.HTTPException):   # 途中で切れた応答・深すぎる入れ子も「読めない」\n",
+          "new": "    except (OSError, ValueError, http.client.HTTPException):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.ReadErrorsTest.test_deep_json_is_unreadable_not_a_crash"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F8c",
+      "title": "読み取り済みの一覧の深すぎる入れ子（RecursionError）を受けない",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "            data = json.loads(Path(agents_file).read_text(encoding=\"utf-8\"))\n        except (OSError, ValueError, RecursionError):\n",
+          "new": "            data = json.loads(Path(agents_file).read_text(encoding=\"utf-8\"))\n        except (OSError, ValueError):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.ReadErrorsTest.test_deep_agents_list_is_unmeasurable_not_a_crash"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F9",
+      "title": "float に入らない巨大な整数で OverflowError を受けない",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "        try:\n            return float(value)\n        except OverflowError:\n            return math.inf if value > 0 else -math.inf\n",
+          "new": "        return float(value)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.SnapshotCountsTest.test_huge_numbers_are_counted_like_the_screen"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F10",
+      "title": "row-<番号> を parse_live の行の中の番号にする（一覧の元の位置とずれる）",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "            out.append((row_label(row.sid, n if pos is None else pos), row.status, state))\n",
+          "new": "            out.append((row_label(row.sid, n), row.status, state))\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.MismatchTest"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F10b",
+      "title": "元の位置を種類を見ずに当てる（落ちた知らない種類の同じ pid と sid に当たる）",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "                    if isinstance(items[i], dict) and items[i].get(\"kind\") == row.kind\n",
+          "new": "                    if isinstance(items[i], dict)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.MismatchTest.test_list_positions_count_the_rows_parse_live_dropped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F10c",
+      "title": "元の位置の pid を parse_live と違う読み方で比べる（真偽の pid が 1 に当たる）",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "                    and scb._positive_int(items[i].get(\"pid\")) == row.pid\n",
+          "new": "                    and items[i].get(\"pid\") == row.pid\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.MismatchTest.test_list_positions_count_the_rows_parse_live_dropped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F10d",
+      "title": "元の位置を毎回一覧の頭から探す（同じ行の 2 本目が 1 本目の位置になる）",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "        pos = next((i for i in range(start, len(items))\n",
+          "new": "        pos = next((i for i in range(len(items))\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.MismatchTest.test_list_positions_count_the_rows_parse_live_dropped"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "F11",
+      "title": "timeline の 2 つの読みを 1 つの読み取りのトランザクションにしない",
+      "edits": [
+        {
+          "file": "tools/identity_gate.py",
+          "old": "        db.execute(\"BEGIN\")\n",
+          "new": ""
+        },
+        {
+          "file": "tools/identity_gate.py",
+          "old": "        db.execute(\"COMMIT\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_snapshot.TimelineWaitingTest.test_two_reads_share_one_read_transaction"
+          ]
+        }
+      ]
+    }
+  ]
+}

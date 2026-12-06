@@ -1,5 +1,5 @@
 #!/bin/bash
-# AI Office 本番サーバー運用: start / stop / status / log
+# AI Office 本番サーバー運用: start / stop / status / boss / log
 # 注意: P4常駐(launchd)登録中は 4780 は daemon が唯一の所有者。start/stop は拒否する
 #       （stop=kill は KeepAlive で即復活する偽成功・直後の start は daemon を EADDRINUSE ループに落とすため）。
 set -u
@@ -49,6 +49,33 @@ case "${1:-status}" in
       echo "停止中 (start で起動)"
     fi
     ;;
+  boss)
+    # R143-S2a: ボスの報告を端末で 1 画面（GET /api/boss/brief だけ・文と名前の一覧だけ＝返事の本文と提案は出さない）。
+    # 組み立ては office_boss.cli_lines（画面と同じ数）。まだ作っている（warming）ときは 1 秒おきに 5 回まで待つ
+    if ! lsof -ti tcp:$PORT -sTCP:LISTEN >/dev/null 2>&1; then echo "停止中 (start で起動)"; exit 1; fi
+    for _ in 1 2 3 4 5; do
+      curl -s --max-time 5 -H "X-Office-Local: 1" "http://127.0.0.1:$PORT/api/boss/brief" | python3 -I -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import office_boss
+try:
+    value = json.load(sys.stdin)
+except ValueError:
+    print("ボスのまとめを読めませんでした"); sys.exit(1)
+if not isinstance(value, dict) or value.get("ok") is not True:
+    value = value if isinstance(value, dict) else {}
+    why = str(value.get("why") or "")
+    if why == "warming":
+        sys.exit(3)
+    print(("ボスは止めてあります（" if value.get("disabled") else "ボスのまとめがありません（") + why + "）")
+    sys.exit(1)
+print("\n".join(office_boss.cli_lines(value)))' "$ROOT/server"
+      rc=$?
+      [ "$rc" = "3" ] || exit "$rc"
+      sleep 1
+    done
+    echo "ボスのまとめをまだ作っています（もう一度どうぞ）"; exit 1
+    ;;
   log) tail -n "${2:-30}" "$LOG" ;;
-  *) echo "usage: officectl.sh start|stop|status|log [n]"; exit 1 ;;
+  *) echo "usage: officectl.sh start|stop|status|boss|log [n]"; exit 1 ;;
 esac

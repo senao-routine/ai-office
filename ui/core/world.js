@@ -28,7 +28,11 @@ export function buildWorld(office) {
     ? office.roster
     : (Array.isArray(office.employees) ? office.employees : []).map(fromEmployee);
 
-  const agents = triageSort(raw).map((p) => ({
+  const agents = triageSort(raw.map((row) => {
+    const { wait: value, ...fields } = row;
+    const wait = cleanWait(value);
+    return wait ? { ...fields, wait } : fields;
+  })).map((p) => ({
     id: p.projectId || p.session || "",
     session: p.session || "",
     projectKey: projectKey(p),
@@ -43,6 +47,7 @@ export function buildWorld(office) {
     state: p.state || "idle",
     kind: p.kind || "idle",
     zone: zoneOf(p),
+    ...(p.wait ? { wait: p.wait } : {}),
     activity: activityText(p),
     verb: p.verb || "", target: p.target || "",
     attention: needsAttention(p),
@@ -62,6 +67,7 @@ export function buildWorld(office) {
     external: p.external || null,
     // R98: ベンダー（claude / codex / openclaw / bot / other）。リプレイの世界にも要る＝ここで正規化する。
     vendor: vendorOf(p),
+    roomVendor: p.vendor ?? "",
     sessions: Array.isArray(p.sessions) ? p.sessions : [],
     feed: Array.isArray(p.feed) ? p.feed : [],
     work: p.work || null,
@@ -109,7 +115,7 @@ function emptyWorld() {
     officeName: "", lang: "ja", generatedAt: 0,
     setup: null,
     agents: [], seats: new Map(), overflow: new Map(), history: [],
-    counts: { desk: 0, meeting: 0, queue: 0, lounge: 0, external: 0, attention: 0 },
+    counts: { desk: 0, wait: 0, meeting: 0, queue: 0, lounge: 0, external: 0, attention: 0 },
     tasks: { pending: 0, inProgress: 0, completed: 0 }, today: null,
     relay: null, launchable: [], avatarMode: "project",
   };
@@ -287,17 +293,46 @@ export function labelDensityMax(viewportWidth) {
   return Number(viewportWidth) >= 1000 ? 12 : 6;
 }
 
+/** Only the documented display fields cross into the room, including on old or relayed rows. */
+export function cleanWait(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  if (value.k === "idle") return { k: "idle" };
+  if (value.k === "quota") return { k: "quota" };
+  if (value.k !== "turn") return null;
+  const wait = { k: "turn" };
+  if (Number.isInteger(value.n) && value.n >= 1 && value.n <= 99) wait.n = value.n;
+  if (typeof value.lane === "string" && /^[a-z0-9][a-z0-9-]{0,23}$/.test(value.lane)) wait.lane = value.lane;
+  return wait;
+}
+
+export const deskViewZone = (zone) => zone === "wait" ? "desk" : zone;
+
+/** 3D と帯には待機場所がない。席表・台帳・再生にも同じ区分を渡す。 */
+export function deskViewAgent(agent) {
+  // 設置時にも席数に合わせて再計算するので、休憩・会議より優先した待ちの根拠を残す。
+  return agent.zone === "wait" ? { ...agent, zone: deskViewZone(agent.zone) } : agent;
+}
+
+export function deskViewWorld(world) {
+  if (!world) return world;
+  const agents = world.agents.map(deskViewAgent);
+  const counts = { ...world.counts, desk: world.counts.desk + world.counts.wait, wait: 0 };
+  return { ...world, agents, counts, deskView: true };
+}
+
 export function zoneOf(employee) {
   if (!employee) return "desk";
   if (employee.external) return "external";
   if (needsAttention(employee)) return "queue";       // あなたの席の前に並ぶ
+  const wait = employee.vendor !== "bot" && cleanWait(employee.wait);
+  if (wait?.k === "turn" || wait?.k === "quota") return "wait";
   if (employee.state === "resting") return "lounge";
   if (Number(employee.minions) > 0 && employee.state !== "resting") return "meeting";
-  return "desk";
+  return wait ? "wait" : "desk";
 }
 
 /** 表示順＝トリアージ順。❗→稼働→待機→休憩→external。 */
-const ZONE_ORDER = { queue: 0, desk: 1, meeting: 1, lounge: 3, external: 4 };
+const ZONE_ORDER = { queue: 0, desk: 1, wait: 1, meeting: 1, lounge: 3, external: 4 };
 export function triageSort(employees) {
   const list = Array.isArray(employees) ? [...employees] : [];
   return list.sort((a, b) => {
@@ -314,7 +349,7 @@ export function triageSort(employees) {
 /**
  * cwd を正規化してプロジェクトを識別。未搬送の場合は既存の識別子へ縮退する。
  */
-function projectKey(a) {
+export function projectKey(a) {
   if (a.projectKey) return a.projectKey;
   const cwd = typeof a.cwd === "string" ? a.cwd.normalize("NFC").replace(/\/+$/, "") || (a.cwd ? "/" : "") : "";
   return cwd ? `cwd:${cwd}` : `id:${a.projectId || a.id || a.session || ""}`;
@@ -331,7 +366,7 @@ export function assignSeats(agents, slots = DESK_SLOTS) {
   const size = DEFAULT_SPEC.desks.seatsPerPod, pods = Math.ceil(slots / size);
   const groups = new Map(), taken = new Set(), owned = new Set();
   for (const a of Array.isArray(agents) ? agents : []) {
-    if (!a || zoneOf(a) !== "desk") continue;
+    if (!a || deskViewZone(zoneOf(a)) !== "desk") continue;
     const key = projectKey(a);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(a);
@@ -380,7 +415,7 @@ export function assignOverflow(agents, seats, spare = QUEUE_SLOTS) {
   const list = Array.isArray(agents) ? agents : [];
   let next = list.filter((a) => zoneOf(a) === "queue").length;   // 実際の待機列の後ろから
   for (const a of list) {
-    if (!a || zoneOf(a) !== "desk") continue;
+    if (!a || deskViewZone(zoneOf(a)) !== "desk") continue;
     if (seats && seats.has(a.id)) continue;
     if (next >= spare) break;
     out.set(a.id, next);
@@ -494,7 +529,7 @@ export function stableIndex(str, n) {
 }
 
 export function countByZone(agents) {
-  const out = { desk: 0, meeting: 0, queue: 0, lounge: 0, external: 0, attention: 0 };
+  const out = { desk: 0, wait: 0, meeting: 0, queue: 0, lounge: 0, external: 0, attention: 0 };
   for (const a of Array.isArray(agents) ? agents : []) {
     const z = zoneOf(a);
     if (z in out) out[z] += 1;
@@ -642,6 +677,18 @@ const clip = (s, n) => {
   return a.length <= n ? a.join("") : a.slice(0, n - 1).join("") + "…";
 };
 
+/** 3D の名札とタブの頭文字をそろえる（「制作本部(works)」の識別名は works）。 */
+export function labelParts(name) {
+  const { base, seq } = splitSeq(String(name || "").trim());
+  const tail = tailToken(base);
+  // 頭文字は最初の「文字」（かな・漢字・英字）。日付で始まる名前（「20261116 説明アニメApp」）が「2」になり、
+  // あなたの番の番号（1・2・3）と見分けが付かなかった（本番の実データ 2026-11-19）。文字が無ければ今までどおり先頭の 1 字
+  const norm = tail.normalize("NFC");
+  const letter = (norm.match(/\p{L}/u) || base.normalize("NFC").match(/\p{L}/u) || [])[0];
+  const [initial] = (letter || [...norm][0] || "?").toUpperCase();
+  return { seq, tail, initial };
+}
+
 /**
  * 全員ぶんの { short, badge } を一度に決める（衝突を見て割るので個別には決められない）。
  * 決定則は id 昇順で安定＝ポーリングのたびに記号が入れ替わらない。
@@ -653,9 +700,8 @@ export function assignLabels(agents) {
 
   const rows = list.map((a) => {
     const full = String(a.name || a.dept || a.session || "?");
-    const { base, seq } = splitSeq(full);
-    const tail = tailToken(base);
-    return { a, full, seq, tail, short: clip(seq ? `${tail} ${seq}` : tail, 14) };
+    const { seq, tail, initial } = labelParts(full);
+    return { a, full, seq, tail, initial, short: clip(seq ? `${tail} ${seq}` : tail, 14) };
   });
 
   // 短縮名が衝突したら、その組だけフルネームへ戻す（別人が同じ名前に見えるのが最悪）
@@ -671,7 +717,7 @@ export function assignLabels(agents) {
     if (r.seq) cands.push(r.seq);
     const t = [...r.tail];
     if (t.length) {
-      cands.push(t[0].toUpperCase());
+      cands.push(r.initial);
       if (t.length > 1) cands.push((t[0] + t[1]).toUpperCase());
       if (t.length > 2) cands.push((t[0] + t[1] + t[2]).toUpperCase());
     }

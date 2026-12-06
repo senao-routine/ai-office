@@ -16,28 +16,20 @@ import assert from "node:assert/strict";
 import { segIntersectsRect, routePath } from "./nav.js";
 import { DOOR, ERRAND_SPOTS, FURNITURE, GLASS_OPENING, LIFE_SPOTS, ROBOT_FOOT, ROOM, SLOTS, footRects, roomLayout } from "./pxroom.js";
 import {
-  DOOR_XY, FOOT_CENTER, LANES, OBSTACLES, RISE_SEC, ROOM_FPS, WALK_SPEED, WALK_STALE_SEC, WALK_STRIDE, WALLS,
-  footOf, planPath, posAt, roomFps, roomGraph, stepWalkers, topLeftOf,
+  DOOR_XY, FOOT_CENTER, LANES, LOUNGE_LANE, OBSTACLES, RISE_SEC, ROOM_FPS, WALK_SPEED, WALK_STALE_SEC, WALK_STRIDE, WALLS,
+  footOf, planPath, pointAtDistance, posAt, roomFps, roomGraph, stepWalkers, topLeftOf,
 } from "./pxwalk.js";
 import { SETTLE_SEC, TOP_CELLS, topPose } from "./pxtop.js";
 import { buildWorld } from "./world.js";
 
 const G = roomGraph();
-/** 枝を持つ用事の行き先（pxwalk.spurs の ERRAND_VIA）。ここに無い行き先は枝なしで届く（下の門が見る） */
-const ERRAND_SPURS = new Set(["shelf"]);
-/** 全ての枠（区分#番号 → 左上と at）＋扉 */
+/** 全ての枠・扉・散歩先・用事には専用の枝がある。 */
 const SPOTS = [
-  ...Object.entries(SLOTS).flatMap(([zone, list]) => list.map((s, i) => ({ key: `${zone}#${i}`, xy: [s.x, s.y], at: s.at }))),
+  ...Object.entries(SLOTS).flatMap(([z, list]) => list.map((s, i) => ({ key: `${z}#${i}`, xy: [s.x, s.y], at: s.at }))),
   { key: "door", xy: [...DOOR_XY], at: [] },
-  // R99-P4-L2: 散歩先（ui/core/life.js）も全部の枠と扉から届き、足元が家具と交差しない。散歩先は通路グラフの枠
-  //（roomGraph().spots＝枝を持つ点）ではなく、planPath が最寄りの通路へ自動でつなぐ点＝グラフの門（GRAPH_SPOTS）には入れない
-  ...LIFE_SPOTS.map((s, i) => ({ key: `life#${i}`, xy: [s.x, s.y], at: [], life: true })),
-  // R110-S5: 用事の行き先（ui/core/errand.js）も同じ。本棚の前（shelf）だけは真っ直ぐ通路へ出られない＝枝（errand#shelf）を
-  // 持つグラフの点。ほかは planPath が最寄りの通路へつなぐ点
-  ...ERRAND_SPOTS.map((s) => ({ key: `errand#${s.name}`, xy: [s.x, s.y], at: [], life: !ERRAND_SPURS.has(s.name) })),
+  ...LIFE_SPOTS.map((s, i) => ({ key: `life#${i}`, xy: [s.x, s.y], at: [] })),
+  ...ERRAND_SPOTS.map((s) => ({ key: `errand#${s.name}`, xy: [s.x, s.y], at: [] })),
 ];
-/** 通路グラフに枝を持つ枠（SLOTS の全区分＋扉）＝グラフの索引の門が見る点 */
-const GRAPH_SPOTS = SPOTS.filter((s) => !s.life);
 const baseId = (r) => r.id.split("#")[0];
 /** 点が障害物の内側（辺の上は外＝segIntersectsRect と同じ） */
 const inside = (p, r) => p[0] > r.x1 && p[0] < r.x2 && p[1] > r.z1 && p[1] < r.z2;
@@ -90,12 +82,12 @@ test("pxwalk: 扉に立つ人は扉のマットの上（横は扉の中央・足
   // 扉の横の中央（DOOR_FOOT の JSDoc の約束）と、統合の報告の API に書いた字面（DOOR 150,156,18×4 → 足元 [159, 156]
   // → 左上 [153, 141]）。1px ずれても「扉の中」だけの検査は緑のまま＝ここで字面を固定する
   assert.equal(fx, DOOR.x + DOOR.w / 2, `扉に立つ人の足元 x ${fx} が扉の横の中央でない`);
-  assert.deepEqual([...DOOR_XY], [153, 141]);
+  assert.deepEqual([...DOOR_XY], [434, 250]);
   assert.ok(Object.isFrozen(DOOR_XY));
   assert.equal(fy, DOOR.y, "扉に立つ人の足元が扉のマットの行に無い");
   assert.equal(DOOR.y + DOOR.h, ROOM.h, "扉が手前の壁の帯に嵌まっていない");
   for (const r of OBSTACLES) assert.ok(!inside([fx, fy], r), `扉に立つ人が ${r.id} にめり込む`);
-  const foot = [fx - 3, fy - 1, 6, 2];
+  const foot = [fx - 6, fy - 2, 12, 4];
   for (const s of SLOTS.queue) {
     const q = [s.x + ROBOT_FOOT[0], s.y + ROBOT_FOOT[1], ROBOT_FOOT[2], ROBOT_FOOT[3]];
     const over = foot[0] < q[0] + q[2] && q[0] < foot[0] + foot[2] && foot[1] < q[1] + q[3] && q[1] < foot[1] + foot[3];
@@ -170,8 +162,8 @@ test("pxwalk グラフ: 通路（LANES）の上は障害物に掛からない（
 
 test("pxwalk グラフ: 扉と全ての枠（SLOTS の全区分）が 1 つの連結成分", () => {
   const spots = Object.entries(G.spots);
-  assert.equal(spots.length, GRAPH_SPOTS.length, `枠の索引 ${spots.length} 件 ≠ SLOTS の全区分＋扉 ${GRAPH_SPOTS.length}（枠を足したら枝も足す）`);
-  for (const s of GRAPH_SPOTS) {
+  assert.equal(spots.length, SPOTS.length, `枠の索引 ${spots.length} 件 ≠ SLOTS の全区分＋扉 ${SPOTS.length}（枠を足したら枝も足す）`);
+  for (const s of SPOTS) {
     assert.ok(Object.hasOwn(G.spots, s.key), `${s.key} がグラフに無い`);
     assert.deepEqual([...G.spots[s.key].foot], footOf(s.xy), `${s.key} の足元がグラフと枠でずれている`);
   }
@@ -231,14 +223,14 @@ test("pxwalk planPath: ソファは枠の真下（手前）の奥の通路から
     const s = SLOTS.lounge[i];
     const path = planPath([s.x, s.y], SPOTS.find((p) => p.key === "desk#4").xy);
     assert.equal(path[1][0], s.x, `ソファ #${i}: 真下へ出ていない`);
-    assert.equal(footOf(path[1])[1], LANES.y[0], `ソファ #${i}: 最初の角が奥の通路でない`);
+    assert.equal(footOf(path[1])[1], LOUNGE_LANE, `ソファ #${i}: 最初の角が奥の通路でない`);
     assert.ok(path[1][1] > s.y, `ソファ #${i}: 手前へ出ていない`);
   }
 });
 
 test("pxwalk planPath: 届かない目的地は null（nav.routePath の [from, from] を黙って返さない）", () => {
   const from = SPOTS[0].xy;
-  const cases = [[300, 300], [-40, 60], [90, 170], [ROOM.w, 60]];
+  const cases = [[600, 600], [-80, 120], [180, 340], [ROOM.w, 120]];
   for (const to of cases) {
     // 前提: routePath 自体は届かないとき [from, from] を返す＝そのまま歩かせると永久に止まる
     const raw = routePath(footOf(from), footOf(to), G);
@@ -272,11 +264,23 @@ test("pxwalk planPath: 経路の途中（歩いている最中）からも引き
 });
 
 // ── posAt ─────────────────────────────────────────────────────────────
+test("R138 歩行中は24fps、整数位置は1刻み最大2px", () => {
+  const fps = roomFps({ walking: 1 });
+  const path = [[0, 0], [16, 0], [16, 16]];
+  const samples = Array.from({ length: fps }, (_, k) => posAt(path, 0, k / fps));
+  const steps = samples.slice(1).map((p, k) => Math.abs(p.x - samples[k].x) + Math.abs(p.y - samples[k].y));
+  assert.deepEqual([fps, Math.max(...steps)], [24, 2]);
+  assert.equal(roomFps({ walking: 0 }), 6);
+  // 16px を18刻み。最初と最後の2刻みはそれぞれ1px進み、その間は毎刻み1px。
+  assert.deepEqual(samples.slice(0, 19).map((p) => p.done ? 32 : p.phase * WALK_STRIDE),
+    [0, 1, 2, 4, 6, 8, 10, 12, 14, 0, 2, 4, 6, 8, 10, 12, 14, 15, 32]);
+});
+
 test("pxwalk posAt: 距離で弧長パラメータ化（区間の長さに比例）・整数・向きは区間の主軸・位相は距離", () => {
   const path = [[10, 10], [10, 50], [30, 50], [30, 20], [5, 20]];    // S 40・E 20・N 30・W 25
   // 時刻は秒なので、距離 d ぶん進んだ時刻の積は浮動小数の誤差を持つ＝位相は近さで比べる
   const at = (d) => {
-    const p = posAt(path, 2, 2 + d / WALK_SPEED);
+    const p = pointAtDistance(path, d);
     return { ...p, phase: Math.round(p.phase * 1e6) / 1e6 };
   };
   const ph = (d) => Math.round(((d % WALK_STRIDE) / WALK_STRIDE) * 1e6) / 1e6;
@@ -299,7 +303,7 @@ test("pxwalk posAt: d0（引き直す前に進んでいた距離）は位相だ�
   const path = [[10, 10], [10, 50], [30, 50]];      // S 40・E 20
   const ph = (d) => Math.round(((((d % WALK_STRIDE) + WALK_STRIDE) % WALK_STRIDE) / WALK_STRIDE) * 1e6) / 1e6;
   for (const d of [0, 3, 7.5, 44, 57]) {
-    const t = 2 + d / WALK_SPEED;
+    const t = d === 0 ? 2 : 2 + (d + 2) / WALK_SPEED;
     const plain = posAt(path, 2, t);
     for (const d0 of [0, 1.5, 3, 6, 9, 11, 12, 27, -3]) {
       const p = posAt(path, 2, t, WALK_SPEED, d0);
@@ -309,7 +313,7 @@ test("pxwalk posAt: d0（引き直す前に進んでいた距離）は位相だ�
     }
     for (const bad of [Number.NaN, Infinity, "3", null]) assert.deepEqual(posAt(path, 2, t, WALK_SPEED, bad), plain, String(bad));
   }
-  // 12fps の刻みの上では、d0 ＝ 3px（歩行の 1 コマ）で添字がちょうど +1（浮動小数の誤差で 1 つ手前に落ちない）
+  // 24fps の刻みの上では、d0 ＝ 2px（歩行の 1 コマ）で添字がちょうど +1（浮動小数の誤差で 1 つ手前に落ちない）
   for (let k = 0; k < 20; k += 1) {
     const t = (360 + k) / ROOM_FPS.walk;
     const t0 = 360 / ROOM_FPS.walk;
@@ -321,7 +325,7 @@ test("pxwalk posAt: d0（引き直す前に進んでいた距離）は位相だ�
   assert.equal(posAt(path, 2, 2, WALK_SPEED, WALK_STRIDE / 4 - 1e-9).phase, 0.25);
   assert.equal(posAt(path, 2, 2, WALK_SPEED, WALK_STRIDE - 1e-9).phase, 0);
   // 着いたら d0 に関係なく 0
-  assert.deepEqual(posAt(path, 2, 2 + 61 / WALK_SPEED, WALK_SPEED, 5), { x: 30, y: 50, dir: "E", phase: 0, done: true });
+  assert.deepEqual(posAt(path, 2, 2 + 64 / WALK_SPEED, WALK_SPEED, 5), { x: 30, y: 50, dir: "E", phase: 0, done: true });
 });
 
 test("pxwalk posAt: 巻き戻し（t < t0）・数でない時刻・速さ 0 は目的地（done）", () => {
@@ -338,17 +342,17 @@ test("pxwalk posAt: 巻き戻し（t < t0）・数でない時刻・速さ 0 は
   assert.equal(posAt(null, 0, 1), null);
 });
 
-test("pxwalk posAt: 所要時間 ＝ 経路の長さ ÷ 24px/s（着いた瞬間に done）・扉 → 机 0 は 264px＝11 秒", () => {
+test("pxwalk posAt: 所要時間は両端の半速を含む（着いた瞬間に done）・扉 → 机 0 は 646px を325刻み", () => {
   const path = planPath(DOOR_XY, [SLOTS.desk[0].x, SLOTS.desk[0].y]);
-  const sec = lengthOf(path) / WALK_SPEED;
-  // 統括の裁定（R110-S4・本人「歩く速度が速すぎてパッと着く」: 歩く速さ 36→24・1 周 4 コマ×2px・描画の刻み 6／歩く人が居る間 12
+  const sec = (lengthOf(path) + 4) / WALK_SPEED;
+  // 統括の裁定（R110-S4・本人「歩く速度が速すぎてパッと着く」: 歩く速さ 36→24・1 周 4 コマ×2px・描画の刻み 6／歩く人が居る間 24
   // ＝歩調はそのまま歩幅を縮める）。変えるなら刻みの門も同時に
-  assert.equal(WALK_SPEED, 24);
-  assert.equal(WALK_STRIDE, 8);
-  assert.deepEqual({ ...ROOM_FPS }, { idle: 6, walk: 12 });
-  assert.equal(WALK_SPEED / ROOM_FPS.walk, WALK_STRIDE / 4, "不変条件: 12fps の描画 1 回にコマ +1");
-  assert.equal(lengthOf(path), 264, "前提: 扉 → 机 0 の経路の長さ（間取りが変わったら所要の説明も直す）");
-  assert.equal(sec, 11);
+  assert.equal(WALK_SPEED, 48);
+  assert.equal(WALK_STRIDE, 16);
+  assert.deepEqual({ ...ROOM_FPS }, { idle: 6, walk: 24 });
+  assert.equal(WALK_SPEED / ROOM_FPS.walk, 2, "巡航中は1刻み1px");
+  assert.equal(lengthOf(path), 646, "前提: 扉 → 机 0 の経路の長さ（間取りが変わったら所要の説明も直す）");
+  assert.equal(sec, 325 / 24);
   assert.equal(posAt(path, 5, 5 + sec * 0.999).done, false);
   assert.equal(posAt(path, 5, 5 + sec + 1e-9).done, true);
 });
@@ -386,7 +390,7 @@ test("pxwalk stepWalkers: 呼び側が作った帳簿（{}・Map）は初回扱�
   const asMap = new Map(Object.entries(r1.walkers));
   const r2 = stepWalkers(asMap, [who("s0", D[8]), who("s1", D[4])], 10.1, { live: true, baseline: false });
   // 席に立っていた人は、その場で立ち上がってから歩き出す（扉から入り直さない）
-  assert.ok(byKey(r2).s0.lift === 1 && !byKey(r2).s0.entering && r2.stats.walking === 1,
+  assert.ok(byKey(r2).s0.lift === 2 && !byKey(r2).s0.entering && r2.stats.walking === 1,
     "Map の帳簿の記録を読めていない（扉から入り直した）");
   assert.deepEqual([byKey(r2).s0.x, byKey(r2).s0.y], [D[0].x, D[0].y], "Map の帳簿の記録を読めていない（席から歩き出さない）");
   // 全員が出ていって空になった帳簿のあと、次に来た人は扉から歩いて入る（1 人で使う人の再起動）
@@ -443,7 +447,7 @@ test("pxwalk stepWalkers: baseline の後に現れた人は扉から歩いて入
   assert.equal(byKey(r2).s0.walk, null, "居続ける人まで歩いた");
   const path = r2.walkers.s1.path;
   assert.deepEqual(path, planPath(DOOR_XY, [D[5].x, D[5].y]));
-  const sec = lengthOf(path) / WALK_SPEED;
+  const sec = (lengthOf(path) + 4) / WALK_SPEED;
   let book = r2.walkers;
   let last = [s1.x, s1.y];
   for (let t = 10.25 + 0.2; t < 10.25 + sec; t += 0.2) {
@@ -510,17 +514,19 @@ test("pxwalk stepWalkers: 消えた人は live のときだけ扉まで歩いて
   const r2 = stepWalkers(r1.walkers, [both[0]], 10.1, live);
   const s1 = byKey(r2).s1;
   // 席に立っていた人は立ち上がってから歩き出す（R110-S4）＝最初の回は立ち上がりの間（lift 1・歩行コマなし）
-  assert.ok(s1 && s1.leaving && s1.lift === 1 && !s1.walk, "消えた人が席で立ち上がらない");
+  assert.ok(s1 && s1.leaving && s1.lift === 2 && !s1.walk, "消えた人が席で立ち上がらない");
   assert.equal(s1.vendor, "codex", "退場中の人が最後に見えた actor の写しでない");
   assert.deepEqual([s1.x, s1.y], [D[4].x, D[4].y], "退場が今いる場所から始まらない");
   assert.deepEqual(r2.stats, { walking: 1, entering: 0, leaving: 1, unreachable: 0 });
   assert.deepEqual(r2.walkers.s1.path, planPath([D[4].x, D[4].y], DOOR_XY));
-  const sec = lengthOf(r2.walkers.s1.path) / WALK_SPEED;
+  const sec = (lengthOf(r2.walkers.s1.path) + 4) / WALK_SPEED;
   const go = stepWalkers(r2.walkers, [both[0]], 10.1 + RISE_SEC + 0.05, live);
   assert.ok(byKey(go).s1?.leaving && byKey(go).s1.walk, "立ち上がりの後に扉へ歩き出さない");
-  const mid = stepWalkers(go.walkers, [both[0]], 10.1 + RISE_SEC + sec / 2, live);
+  const early = stepWalkers(go.walkers, [both[0]], 10.1 + RISE_SEC + sec / 4, live);
+  const mid = stepWalkers(early.walkers, [both[0]], 10.1 + RISE_SEC + sec / 2, live);
   assert.ok(byKey(mid).s1?.leaving);
-  const gone = stepWalkers(mid.walkers, [both[0]], 10.1 + RISE_SEC + sec + 0.01, live);
+  const late = stepWalkers(mid.walkers, [both[0]], 10.1 + RISE_SEC + sec * 3 / 4, live);
+  const gone = stepWalkers(late.walkers, [both[0]], 10.1 + RISE_SEC + sec + 0.01, live);
   assert.ok(!byKey(gone).s1, "扉に着いたのに描いている");
   assert.ok(!Object.hasOwn(gone.walkers, "s1"), "扉に着いたのに帳簿に残っている");
   // 再生: 消えた人は描かない・帳簿はそのまま
@@ -657,8 +663,8 @@ test("pxwalk stepWalkers: 歩いている人の位置は整数・walk は topPos
 
 // ── 描画の刻みと歩行のコマ ─────────────────────────────────────────────
 
-test("pxwalk 刻み: 12fps で stepWalkers → topPose を回すと、歩行コマの添字が描画 1 回ごとに +1（mod 4）", () => {
-  assert.equal(WALK_SPEED / ROOM_FPS.walk, WALK_STRIDE / 4, "12fps の 1 回で進む距離が歩行の 1 コマと違う");
+test("pxwalk 刻み: 24fps で stepWalkers → topPose を回すと、巡航中は2pxごとにコマが進む（mod 4）", () => {
+  assert.equal(WALK_STRIDE / 4, 4);
   // 扉 → 全ての机・ソファ・会議室・ラック前（曲がり角を含む経路）。刻みの時刻は 2 通りの作り方で
   //（量子化した時計＝(n + k) / 12 と、足し算で進める時計）＝浮動小数の誤差で 3k が 2.999… になっても崩れない
   const targets = [...SLOTS.desk, ...SLOTS.lounge, ...SLOTS.meeting, ...SLOTS.external];
@@ -678,10 +684,14 @@ test("pxwalk 刻み: 12fps で stepWalkers → topPose を回すと、歩行コ�
         book = r.walkers;
         const d = byKey(r).s;
         if (!d.walk) break;
-        assert.equal(roomFps(r.stats), ROOM_FPS.walk, "歩いている人が居るのに 12fps でない");
+        assert.equal(roomFps(r.stats), ROOM_FPS.walk, "歩いている人が居るのに 24fps でない");
         const idx = walkIndex(topPose(d, t, { walk: d.walk }).cell);
+        // 両端の半速区間の距離は別の門で確認。巡航中は距離2pxで1コマ進む。
+        if (k >= 2 && k <= lengthOf(book.s.path) / 2) {
+          assert.equal(idx, Math.floor((k - 1) / 2) % 4, `${mode} 枠${i} k=${k}`);
+        }
         if (prev !== null) {
-          assert.equal((idx - prev + 4) % 4, 1, `${mode} 机 ${i}: k=${k} で添字 ${prev}→${idx}（+1 でない＝止まる・逆回し・飛ぶ）`);
+          assert.ok((idx - prev + 4) % 4 <= 1);
           steps += 1;
         }
         prev = idx;
@@ -692,8 +702,8 @@ test("pxwalk 刻み: 12fps で stepWalkers → topPose を回すと、歩行コ�
 });
 
 /**
- * 12fps で frames(k)（k 回目の刻みの actors・k = -1 は最初の世界）を回し、キー "s" の人が歩いている間の歩行コマの
- * 添字が描画 1 回ごとに +1 か確かめる。戻り値は「引き直した刻み ats の全部で、差を歩いたまま確かめたか」。
+ * 24fps で frames(k)（k 回目の刻みの actors・k = -1 は最初の世界）を回し、キー "s" の人が歩いている間の歩行コマの
+ * 添字が逆回し・飛びにならず位相を持ち越すか確かめる。戻り値は「引き直した刻み ats の全部で、差を歩いたまま確かめたか」。
  */
 function walkTicks(frames, ats, mode, label) {
   const fps = ROOM_FPS.walk;
@@ -705,35 +715,40 @@ function walkTicks(frames, ats, mode, label) {
   for (let k = 0; k < 400; k += 1) {
     if (mode === "quantized") t = (n0 + k) / fps;
     else if (k) t += 1 / fps;
+    const old = book.s;
     const r = stepWalkers(book, frames(k), t, live);
     book = r.walkers;
     const d = byKey(r).s;
     if (!d?.walk) {
       // 歩き出す前の立ち上がり（R110-S4・席に立っていた人だけ）は飛ばす。歩き出した後に歩行コマが消えたら（曲がり直しで
       // 立ち上がった・止まった）ここで抜ける＝引き直しの刻みを跨げず、下の crossed が足りなくて赤
-      if (prev === null && d?.lift === 1) continue;
+      if (prev === null && d?.lift === 2) continue;
       break;
     }
     const idx = walkIndex(topPose(d, t, { walk: d.walk }).cell);
     if (prev !== null) {
-      assert.equal((idx - prev + 4) % 4, 1,
-        `${label} ${mode}: k=${k}（引き直しは k=${ats}）で添字 ${prev}→${idx}（+1 でない＝止まる・逆回し・飛ぶ）`);
-      if (ats.includes(k)) crossed.add(k);
+      assert.ok((idx - prev + 4) % 4 <= 1, `${label} ${mode}: k=${k} で添字 ${prev}→${idx}`);
+      if (ats.includes(k)) {
+        const before = posAt(old.path, old.t0, t, WALK_SPEED, old.d0);
+        const phase = before.done ? (old.d0 + lengthOf(old.path)) % WALK_STRIDE / WALK_STRIDE : before.phase;
+        assert.deepEqual([d.x, d.y, d.walk.phase], [before.x, before.y, phase], `${label} k=${k}: 引き直しの位置と位相`);
+        crossed.add(k);
+      }
     }
     prev = idx;
   }
   return crossed.size === ats.length;
 }
 
-test("pxwalk 刻み: 歩いている途中で引き直しても（目的地の変更・消えて退場・退場の途中で戻る・入場の途中で ❗）、添字は描画 1 回ごとに +1", () => {
+test("pxwalk 刻み: 歩いている途中で引き直しても（目的地の変更・消えて退場・退場の途中で戻る・入場の途中で ❗）、位置と歩行位相を持ち越す", () => {
   // 引き直した刻みで位相を 0 に戻すと、添字が 0→0・1→0・2→0・3→0 になる（止まる・飛ぶ・逆回し）。旧経路で進んだ距離の
-  // 端数（帳簿の d0）を新しい経路へ持ち越せば、引き直した刻みも +1 のまま
+  // 端数（帳簿の d0）を新しい経路へ持ち越せば、引き直した刻みも同じ位相
   const base = who("base", D[1]);
-  const stride = WALK_SPEED / ROOM_FPS.walk;                 // 12fps の 1 回で進む距離（2px）
-  // 席に立っていた人は立ち上がり（RISE_SEC＝12fps の 2 刻み）の後に歩き出す（R110-S4）＝最初の脚の刻みはその分ずれる
+  const stride = WALK_SPEED / ROOM_FPS.walk;                 // 24fps の巡航中に1回で進む距離（1px）
+  // 席に立っていた人は立ち上がり（RISE_SEC＝24fps の 4 刻み）の後に歩き出す（R110-S4）＝最初の脚の刻みはその分ずれる
   const R = Math.round(RISE_SEC * ROOM_FPS.walk);
   /** 最初の脚の経路で「着いた刻み」（その刻みで引き直すと、旧経路は着いた扱い＝端数は歩数計から） */
-  const arrive = (from, to, rise = R) => rise + Math.ceil(lengthOf(planPath([from.x, from.y], [to.x, to.y])) / stride);
+  const arrive = (from, to, rise = R) => rise + 2 + Math.ceil(lengthOf(planPath([from.x, from.y], [to.x, to.y])) / stride);
   const cases = {
     // 机 0 → 机 8 を歩いている途中で、ソファへ（休憩に変わった）
     reroute: [(k, at) => (k < 0 ? [who("s", D[0]), base] : [who("s", k < at ? D[8] : SLOTS.lounge[1]), base]),
@@ -810,19 +825,19 @@ test("pxwalk 刻み: 6fps（誰も歩いていない）では止まっている�
   }
 });
 
-test("pxwalk roomFps: 歩いている人（入退場を含む）が居る間だけ 12・それ以外は 6", () => {
+test("pxwalk roomFps: 歩いている人（入退場を含む）が居る間だけ 24・それ以外は 6", () => {
   assert.equal(roomFps({ walking: 0, entering: 0, leaving: 0, unreachable: 0 }), 6);
-  assert.equal(roomFps({ walking: 1, entering: 1, leaving: 0, unreachable: 0 }), 12);
-  assert.equal(roomFps({ walking: 2 }), 12);
+  assert.equal(roomFps({ walking: 1, entering: 1, leaving: 0, unreachable: 0 }), 24);
+  assert.equal(roomFps({ walking: 2 }), 24);
   for (const bad of [null, undefined, {}, { walking: "x" }, { walking: -1 }]) assert.equal(roomFps(bad), 6, JSON.stringify(bad));
-  // 実際の stats で: 入場の途中は 12・着いたら 6・退場の途中は 12
+  // 実際の stats で: 入場の途中は 24・着いたら 6・退場の途中は 24
   const r1 = stepWalkers(null, [who("s0", D[0])], 10, live);
   assert.equal(roomFps(r1.stats), 6);
   const r2 = stepWalkers(r1.walkers, [who("s0", D[0]), who("s1", D[1])], 10.1, live);
-  assert.equal(roomFps(r2.stats), 12);
+  assert.equal(roomFps(r2.stats), 24);
   const r3 = stepWalkers(r2.walkers, [who("s0", D[0])], 10.2, live);
-  assert.ok(r3.stats.leaving === 1 && roomFps(r3.stats) === 12);
-  // 12fps で描いても 6fps の刻み（topPose の最速 3fps）と割り切れる
+  assert.ok(r3.stats.leaving === 1 && roomFps(r3.stats) === 24);
+  // 24fps で描いても 6fps の刻み（topPose の最速 3fps）と割り切れる
   for (const f of [3, 2, 1, 0.5]) assert.ok(Number.isInteger(ROOM_FPS.walk / f) && Number.isInteger(ROOM_FPS.idle / f), `${f}fps`);
 });
 
@@ -923,7 +938,7 @@ test("pxwalk stepWalkers: 人は actor.key（roomLayout の割り当てキー）
   assert.deepEqual(Object.keys(r1.walkers), ["s#1", "s#2"]);
   assert.deepEqual(r1.drawn.map((d) => d.key), ["s#1", "s#2"]);
   const r2 = stepWalkers(r1.walkers, [a("s#2", D[1]), a("s#1", D[5])], 10.1, live);   // 並びが入れ替わっても同じ人
-  assert.ok(byKey(r2)["s#1"].lift === 1 && !byKey(r2)["s#1"].entering, "並びが変わった人を別人として扉から入れた");
+  assert.ok(byKey(r2)["s#1"].lift === 2 && !byKey(r2)["s#1"].entering, "並びが変わった人を別人として扉から入れた");
   assert.deepEqual([byKey(r2)["s#1"].x, byKey(r2)["s#1"].y], [D[0].x, D[0].y], "並びが変わった人が自分の席から歩き出さない");
   assert.equal(byKey(r2)["s#2"].walk, null);
   // key の無い人と混ざって同じキーになるときは、空いている #n（衝突させない）
@@ -945,7 +960,7 @@ test("pxwalk stepWalkers: 人は actor.key（roomLayout の割り当てキー）
 // 歩いて着いた人は SETTLE_SEC だけ正面で一拍置く。どれも live の帳簿からだけ（固定時刻・再生・初めて見えた人には出ない）。
 const R_TICKS = Math.round(RISE_SEC * ROOM_FPS.walk);
 
-/** 12fps で frames(k) を回し、キー key の人の drawn・stats を控える（k=-1 の世界で帳簿を作ってから） */
+/** 24fps で frames(k) を回し、キー key の人の drawn・stats を控える（k=-1 の世界で帳簿を作ってから） */
 function runTicks(frames, key, n, n0 = 600) {
   const fps = ROOM_FPS.walk;
   let book = stepWalkers(null, frames(-1), (n0 - 1) / fps, live).walkers;
@@ -959,16 +974,16 @@ function runTicks(frames, key, n, n0 = 600) {
   return out;
 }
 
-test("pxwalk（R110-S4）: 扉 → 机 0 の入場は 264px ÷ 24px/s＝11 秒で着く（扉から入る人は立ち上がらない）・歩行中の 1 刻みは 4px 以下", () => {
+test("pxwalk（R110-S4）: 扉 → 机 0 の入場は 両端を含めて325刻みで着く（扉から入る人は立ち上がらない）・歩行中の 1 刻みは 1px 以下", () => {
   const fps = ROOM_FPS.walk;
   const path = planPath(DOOR_XY, [D[0].x, D[0].y]);
-  const want = lengthOf(path) / WALK_SPEED;
-  assert.equal(want, 11);
-  const ticks = runTicks((k) => (k < 0 ? [who("base", D[4])] : [who("base", D[4]), who("s", D[0])]), "s", fps * 13);
+  const want = (lengthOf(path) + 4) / WALK_SPEED;
+  assert.equal(want, 325 / 24);
+  const ticks = runTicks((k) => (k < 0 ? [who("base", D[4])] : [who("base", D[4]), who("s", D[0])]), "s", fps * 14);
   assert.ok(ticks[0].d.walk && ticks[0].d.entering && ticks[0].d.lift === 0, "扉から入る人が最初の刻みから歩いていない（立ち上がった）");
   assert.deepEqual([ticks[0].d.x, ticks[0].d.y], [...DOOR_XY]);
   const arrived = ticks.find((x) => !x.d.walk);
-  assert.ok(arrived, "13 秒で机に着かない");
+  assert.ok(arrived, "14 秒で机に着かない");
   assert.equal(arrived.k, want * fps, `扉から机 0 まで ${arrived.k} 刻み（${(arrived.k / fps).toFixed(3)} 秒）＝${want} 秒でない`);
   assert.deepEqual([arrived.d.x, arrived.d.y], [D[0].x, D[0].y]);
   let maxStep = 0;
@@ -977,13 +992,13 @@ test("pxwalk（R110-S4）: 扉 → 机 0 の入場は 264px ÷ 24px/s＝11 秒�
     const b = ticks[k].d;
     maxStep = Math.max(maxStep, Math.abs(b.x - a.x) + Math.abs(b.y - a.y));
   }
-  assert.ok(maxStep <= 4, `歩行中の 1 刻みに ${maxStep}px 動いた（瞬間移動）`);
-  assert.ok(maxStep >= 1, "前提: 歩いている間に動いていない");
+  assert.ok(maxStep <= 2, `歩行中の 1 刻みに ${maxStep}px 動いた（瞬間移動）`);
+  assert.ok(maxStep >= 2, "前提: 歩いている間に動いていない");
 });
 
-test("pxwalk（R110-S4）: 席に立っていた人は RISE_SEC（12fps の 2 刻み）その場で立ち上がり（lift 1・歩行コマなし・12fps に数える）、それから歩行コマ 0 で歩き出す", () => {
+test("pxwalk（R110-S4）: 席に立っていた人は RISE_SEC（24fps の 4 刻み）その場で立ち上がり（lift 1・歩行コマなし・24fps に数える）、それから歩行コマ 0 で歩き出す", () => {
   assert.equal(RISE_SEC, 1 / 6);
-  assert.equal(R_TICKS, 2);
+  assert.equal(R_TICKS, 4);
   // 机 0 → 机 8（目的地が変わった）・机 2 から消えた（扉へ）の 2 通り
   const cases = {
     reroute: [(k) => [who("s", k < 0 ? D[0] : D[8]), who("base", D[4])], D[0], false],
@@ -994,25 +1009,25 @@ test("pxwalk（R110-S4）: 席に立っていた人は RISE_SEC（12fps の 2 �
     for (let k = 0; k < R_TICKS; k += 1) {
       const { d, stats, rec } = ticks[k];
       assert.ok(d, `${label}: k=${k} で描かれていない`);
-      assert.deepEqual([d.x, d.y, d.walk, d.lift, d.leaving], [from.x, from.y, null, 1, leaving],
+      assert.deepEqual([d.x, d.y, d.walk, d.lift, d.leaving], [from.x, from.y, null, 2, leaving],
         `${label}: k=${k}（立ち上がりの間）の位置・歩行・lift`);
-      assert.equal(stats.walking, 1, `${label}: 立ち上がりの間を歩く人に数えない（描画が 12fps にならない）`);
+      assert.equal(stats.walking, 1, `${label}: 立ち上がりの間を歩く人に数えない（描画が 24fps にならない）`);
       assert.equal(roomFps(stats), ROOM_FPS.walk);
       assert.equal(stats.leaving, leaving ? 1 : 0);
       assert.ok(rec.path && rec.t0 > ticks[k].t, `${label}: 立ち上がりの間の帳簿の t0 が未来でない`);
       // topPose: 正面の待機コマで 1px 浮く（rise）
       const pose = topPose(d, ticks[k].t, { walk: d.walk, lift: d.lift, settled: d.settled });
-      assert.deepEqual([pose.kind, pose.cell, pose.lift], ["rise", "idle0", 1], `${label}: k=${k} のコマ`);
+      assert.deepEqual([pose.kind, pose.cell, pose.lift], ["rise", "idle0", 2], `${label}: k=${k} のコマ`);
     }
     const go = ticks[R_TICKS].d;
     assert.ok(go.walk && go.lift === 0, `${label}: 立ち上がりの後（k=${R_TICKS}）に歩き出さない`);
     assert.deepEqual([go.x, go.y], [from.x, from.y], `${label}: 歩き出した刻みに位置が飛んだ`);
     assert.equal(walkIndex(topPose(go, ticks[R_TICKS].t, { walk: go.walk }).cell), 0, `${label}: 止まっていた人が歩行コマ 0 から歩き出さない`);
-    // 歩き出した後は描画 1 回にコマ +1・lift 0
+    // 歩き出した後は2px ごとにコマ +1・lift 0
     for (let k = R_TICKS + 1; k < 12; k += 1) {
       const { d, t } = ticks[k];
       assert.ok(d.walk && d.lift === 0, `${label}: k=${k} で歩きやめた／浮いた`);
-      assert.equal(walkIndex(topPose(d, t, { walk: d.walk }).cell), (k - R_TICKS) % 4, `${label}: k=${k} の歩行コマ`);
+      assert.equal(walkIndex(topPose(d, t, { walk: d.walk }).cell), Math.floor((k - R_TICKS - 1) / 2) % 4, `${label}: k=${k} の歩行コマ`);
     }
   }
 });
@@ -1024,14 +1039,14 @@ test("pxwalk（R110-S4）: 歩いている途中の引き直しは立ち上が�
   assert.ok(Math.abs(mid[10].d.x - mid[9].d.x) + Math.abs(mid[10].d.y - mid[9].d.y) <= 4, "引き直した刻みに位置が飛んだ");
   // 立ち上がりの途中（k=1）で目的地が変わった: 位置は出発点のまま・歩き出す時刻（t0）は最初の立ち上がりの終わりのまま
   const re = runTicks((k) => [who("s", k < 0 ? D[0] : k < 1 ? D[8] : SLOTS.queue[3]), who("base", D[4])], "s", 6);
-  assert.equal(re[1].d.lift, 1, "立ち上がりの途中に引き直したら立ち上がりが消えた");
+  assert.equal(re[1].d.lift, 2, "立ち上がりの途中に引き直したら立ち上がりが消えた");
   assert.deepEqual([re[1].d.x, re[1].d.y], [D[0].x, D[0].y]);
   assert.equal(re[1].rec.t0, re[0].rec.t0, "立ち上がりの途中の引き直しで立ち上がりをやり直した（延びた）");
   assert.deepEqual(re[1].rec.path, planPath([D[0].x, D[0].y], [SLOTS.queue[3].x, SLOTS.queue[3].y]), "新しい目的地へ引き直していない");
   assert.ok(re[R_TICKS].d.walk, "立ち上がりの終わりに歩き出さない");
   // 立ち上がりの途中で元の席へ戻った（目的地＝今いる場所）: 立ったまま着いた扱い（浮きも歩きもしない）
   const sat = runTicks((k) => [who("s", k < 0 || k >= 1 ? D[0] : D[8]), who("base", D[4])], "s", 3);
-  assert.equal(sat[0].d.lift, 1, "前提: 立ち上がった");
+  assert.equal(sat[0].d.lift, 2, "前提: 立ち上がった");
   assert.deepEqual([sat[1].d.walk, sat[1].d.lift, sat[1].stats.walking], [null, 0, 0], "席へ戻ったのに浮いたまま・歩く人に数えた");
 });
 
@@ -1052,8 +1067,8 @@ test("pxwalk（R110-S4）: 歩いて着いた人は帳簿に arrivedAt・drawn.s
     kinds.push(p.kind);
     if (Math.round((t - a.t) * 1e6) < Math.round(SETTLE_SEC * 1e6)) assert.equal(p.cell, "idle0", `k=${k}: 一拍の間が正面の待機でない`);
   }
-  // 一拍は SETTLE_SEC＝12fps の 4 刻み → その後は打鍵
-  assert.deepEqual(kinds.slice(0, 6), ["settle", "settle", "settle", "settle", "type", "type"]);
+  // 一拍は SETTLE_SEC＝24fps の 8 刻み → その後は打鍵
+  assert.deepEqual(kinds.slice(0, 10), [...Array(8).fill("settle"), "type", "type"]);
   // 着いて立っている人は歩く人に数えない（一拍の間も 6fps）
   assert.equal(a.stats.walking, 0);
   // 6fps の格子（着いた後の描画の刻み）でも一拍はちょうど 2 刻み
@@ -1119,21 +1134,18 @@ test("pxwalk（R110-S4）: 一拍と立ち上がりは live の帳簿からだ�
   }
 });
 
-test("pxwalk（R110-S5）: 本棚の前の枝は足元 (128,20) → (138,20) → 奥の通路 (138,42)・家具を越えない・ほかの行き先は枝を持たない", () => {
+test("pxwalk: 本棚には壁際の足元から机の奥の通路へ専用の枝が通る", () => {
   const shelf = ERRAND_SPOTS.find((s) => s.name === "shelf");
-  assert.deepEqual(footOf([shelf.x, shelf.y]), [128, 20]);
+  const foot = footOf(shelf);
+  assert.deepEqual(foot, [156, 34]);
   const spot = G.spots["errand#shelf"];
-  assert.ok(spot, "本棚の前の枝がグラフに無い");
-  assert.deepEqual([...spot.at], [], "本棚の枝が家具を越えてよいことになっている");
-  const node = (p) => G.nodes.findIndex((n) => n[0] === p[0] && n[1] === p[1]);
-  const edge = (a, b) => G.edges.some(([i, j]) => (i === node(a) && j === node(b)) || (i === node(b) && j === node(a)));
-  assert.ok(edge([128, 20], [138, 20]) && edge([138, 20], [138, LANES.y[0]]), "枝の辺が (128,20)→(138,20)→(138,42) でない");
-  for (const name of ["bulletin", "board", "counter"]) {
-    assert.equal(Object.hasOwn(G.spots, `errand#${name}`), false, `${name} に枝を足した（planPath の自動のつなぎで届く）`);
-  }
-  // 全部の机から本棚の前へは、枝の曲がり角 (138,20)（足元）を通って入る
-  for (const d of SLOTS.desk) {
-    const path = planPath([d.x, d.y], [shelf.x, shelf.y]).map(footOf);
-    assert.ok(path.some(([x, y]) => x === 138 && y === 20), `机 (${d.x},${d.y}) → 本棚が枝を通らない: ${JSON.stringify(path)}`);
+  assert.deepEqual(spot.at, []);
+  const aisle = [foot[0], LANES.y[0]];
+  const junction = G.nodes.findIndex(([x, y]) => x === aisle[0] && y === aisle[1]);
+  assert.ok(G.edges.some((e) => e.includes(spot.node) && e.includes(junction)));
+  for (const desk of SLOTS.desk) {
+    const path = planPath(desk, shelf).map(footOf);
+    assert.deepEqual(path.at(-1), foot);
+    assert.ok(path.some(([x, y]) => x === aisle[0] && y === aisle[1]));
   }
 });

@@ -115,10 +115,23 @@ def _r87_dialog_pins(page):
         ng += 1
     return ng
 
+def _wait_term_still(page):
+    """開閉と横送りが終わり、窓が連続するフレームで同じ矩形になるまで待つ。"""
+    page.evaluate("""async () => {
+      const w=document.getElementById('termwrap'), b=document.getElementById('termbody');
+      const frame=()=>new Promise(requestAnimationFrame), box=()=>JSON.stringify(w.getBoundingClientRect());
+      let last;
+      do {
+        await Promise.allSettled([...w.getAnimations(),...b.getAnimations()].map(a=>a.finished));
+        last=box(); await frame(); await frame();
+      } while (box()!==last);
+    }""")
+
+
 def _r103_terminal_pins(page, room_height):
-    """R122-P2: 会話は全面の作業ビュー。見出し・本文・入力欄・戻る操作が画面内にある。"""
+    """会話の見出し・本文・入力欄・戻る操作と、縦の窓と横の全面表示。"""
     ng = 0
-    page.wait_for_timeout(250)
+    _wait_term_still(page)
     frame = page.evaluate("""() => {
       const r = id => { const n = document.getElementById(id), b = n.getBoundingClientRect();
         return { l:b.left, r:b.right, t:b.top, b:b.bottom, h:b.height, w:b.width }; };
@@ -128,10 +141,12 @@ def _r103_terminal_pins(page, room_height):
         close:{ h:cr.height, w:cr.width, name:close.getAttribute('aria-label'), hit:!!hit && (hit === close || close.contains(hit)) },
         name:document.getElementById('termname').textContent, state:document.getElementById('termstate').textContent,
         split:splitOffice(), session:TERM && TERM.session, expected:TERM && dispCrew(TERM.e),
+        bar:document.querySelector('.topbar').getBoundingClientRect().bottom,
         returnView:TERM && TERM.returnView, iw:innerWidth, ih:innerHeight };
     }""")
     good = (not frame["split"] and frame["term"]["l"] >= -1 and frame["term"]["r"] <= frame["iw"] + 1
-            and frame["term"]["t"] >= -1 and frame["term"]["b"] <= frame["ih"] + 1
+            and (frame["term"]["t"] > frame["bar"] if frame["ih"] > frame["iw"] else abs(frame["term"]["t"]) <= 1)
+            and abs(frame["term"]["b"] - frame["ih"]) <= 1
             and frame["head"]["b"] <= frame["body"]["t"] + 1 and frame["body"]["b"] <= frame["foot"]["t"] + 1
             and frame["field"]["h"] >= 44 and frame["field"]["b"] <= frame["ih"] + 1
             and frame["close"]["h"] >= 44 and frame["close"]["w"] >= 44 and frame["close"]["hit"]
@@ -143,7 +158,7 @@ def _r103_terminal_pins(page, room_height):
         ng += 1
     # 送る仕組みと履歴は既存の term 検査が引き続き確認する。
     page.locator("#term_close").click()
-    page.wait_for_timeout(250)
+    page.wait_for_function("() => !TERM")
     restored = page.evaluate("""() => ({ view:VIEW, term:!!TERM,
       open:document.getElementById('termwrap').classList.contains('open'), split:splitOffice() })""")
     if restored["view"] == frame["returnView"] and not restored["term"] and not restored["open"] and not restored["split"]:
@@ -2742,8 +2757,8 @@ def _r116_pins(p, base_url, device_id, secret, token):
         page.set_viewport_size({"width": 390, "height": 844})
         page.wait_for_timeout(400)
         page.evaluate("() => setView('office', true)")
-        if land == {"view": "wait", "split": False, "term": None, "card": pd["session"], "slot": "apvslot_wait", "open": True}:
-            print("  ✓ R116-S1（2 巡目のレビュー）横向きでセッション一覧から通知で来ても、ホームにその許可の人のカード（先に見ていた質問の人にしない）")
+        if land == {"view": "office", "split": False, "term": None, "card": pd["session"], "slot": "apvslot_home", "open": True}:
+            print("  ✓ R116-S1（2 巡目のレビュー）横向きでセッション一覧から通知で来ても、オフィスにその許可の人のカード（先に見ていた質問の人にしない）")
         else:
             bad(f"⑨ 横向きの一覧から通知で来たときのカード: {land}")
         if nxt == {"term": None, "card": pe["session"], "slot": "apvslot_wait", "doneD": True}:
@@ -3614,8 +3629,8 @@ def _r128_pins(p, base_url, device_id, secret, token):
                                timeout=30000)
         # ① 一覧の Bot の行 → 記録の画面（端末の画面）＋封書の要求
         n0 = len(sent)
-        v1 = page.evaluate("""() => { setView('list', true);
-          const row = document.querySelector('#list .recentrow[data-sess="bot-mailbox"]'); if (row) row.click();
+        v1 = page.evaluate("""() => { setView('wait', true);
+          const row = document.querySelector('#attncards .turngo[data-sess="bot-mailbox"]'); if (row) row.click();
           // 届き方の 1 行（termnote）は要求中は「Mac に要求中…」になる＝頁が届いた後に出す文（termStateLine）を見る
           return { row: !!row, term: !!TERM && TERM.session === 'bot-mailbox', sheet: document.getElementById('sheetwrap').classList.contains('open'),
                    say: document.getElementById('termsay').placeholder, note: TERM ? termStateLine(TERM.e) : '',
@@ -3886,13 +3901,13 @@ def _stale_cache_pins(p, base_url, device_id, secret, token):
             # 結合の失敗は <script> の error にならない＝止まるのは 4 秒の見張り。重い機械では理由が見張りの後に届く
             # （app.js は後から届いた理由で表示を差し替え、/diag を 1 回だけ送り直す＝R102-8）＝理由が出るまで待つ
             try:
-                page.wait_for_function("() => /vendorOf|needsAttention|zoneOf/.test(roomErrText())",
+                page.wait_for_function("() => /vendorOf|needsAttention|zoneOf|attentionQueue/.test(roomErrText())",
                                        polling=200, timeout=15000)
             except Exception:
                 pass
             page.wait_for_timeout(300)
             why = page.evaluate("() => roomErrText()")
-            named = any(n in why for n in ("vendorOf", "needsAttention", "zoneOf"))
+            named = any(n in why for n in ("vendorOf", "needsAttention", "zoneOf", "attentionQueue"))   # R141-D: 部屋があなたの番の順（attentionQueue）も読む
             proxy.broken = False
             d = load(app)                                               # ④ 版つきの道だけで読んで起動する（③④ を通して数える＝
             #                                                             今の版の道は immutable＝④ では手元から読まれて要求に出ない）
@@ -4406,7 +4421,7 @@ _ROOM_ALL_JS = """() => {
   for (const a of ags) {
     const p = s3.anchor(a.id);
     if (!p) { bad.push({ id: a.id, why: 'no-anchor' }); continue; }
-    const cx = hr.left + p.left, feet = hr.top + p.top - 1, head = feet - 16 * S, half = 6 * S;
+    const cx = hr.left + p.left, feet = hr.top + p.top - 1, head = feet - 32 * S, half = 12 * S;
     const inside = cx - half >= wr.left - 1 && cx + half <= wr.right + 1 && head >= wr.top - 1 && feet <= wr.bottom + 1;
     const hit = document.elementFromPoint(cx, (head + feet) / 2);
     const covered = !!hit && !w.contains(hit);
@@ -4481,11 +4496,11 @@ def _chip_pin(page, label):
     return 0
 
 
-# あなた待ちのカードの選択肢: 専用タブの一覧をスクロール（scrollIntoView・block nearest）→ 一覧の箱の中・画面の中にあり、
-# 中心が当たる。全件の縦一覧なので、1件目を含め必要な箇所へスクロールして届くことを検査する。
+# スマホは横帯で質問を選んでからカードの中を縦に送る。選択肢の当たりは実際の中心で測る。
 _OPTS_JS = """() => {
-  const dock = document.getElementById('home'), card = document.querySelector('#attncards .attncard');
+  const dock = document.getElementById(WIDE ? 'home' : 'attnwrap'), card = document.querySelector('#attncards .attncard');
   if (!dock || !card) return { sess: null, opts: [] };
+  if (!WIDE) card.scrollIntoView({inline:'start',block:'nearest',behavior:'instant'});
   dock.scrollTop = 0;
   const probe = (n) => {
     const d = dock.getBoundingClientRect(), r = n.getBoundingClientRect();
@@ -4512,7 +4527,9 @@ _OPTS_JS = """() => {
 
 
 def _tap_center(page, sel):
-    b = page.evaluate("""(sel) => { const n = document.querySelector(sel); if (!n) return null; n.scrollIntoView({ block: 'nearest' });
+    b = page.evaluate("""(sel) => { const n = document.querySelector(sel); if (!n) return null;
+      if (!WIDE) n.closest('#attnwrap [data-turn-session]')?.scrollIntoView({inline:'start',block:'nearest',behavior:'instant'});
+      n.scrollIntoView({ block: 'nearest' });
       const r = n.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
       return { x, y, hit: !!hit && (hit === n || n.contains(hit)), at: hit ? (hit.id || String(hit.className)) : null }; }""", sel)
     if b and b["hit"]:
@@ -4521,47 +4538,72 @@ def _tap_center(page, sel):
 
 
 def _r122_home_pin(page, label):
-    """R122-P2: 230pxのオフィス→あなたの番→全員の文章1行。最近を押すと本人の会話。
+    """スマホはホームに部屋とあなたの番。一覧の行から本人の会話を開く。
     R134: 広い画面（開いた Duo・iPad）はホームの部屋のカードを出さない（オフィスは右の列か重ねる窓）・最近を押すと真ん中の会話がその人に替わる（戻るは無い）。"""
     before = page.evaluate("() => VIEW")
     if page.evaluate("() => WIDE"):
         return _r134_home_pin(page, label, before)
     page.evaluate("() => { if (TERM) closeTerm(true, true); closeSheet(); closeMini(); setView('wait', true); }")
     page.wait_for_timeout(200)
+    home = page.evaluate("""() => {
+      const box=id=>document.getElementById(id).getBoundingClientRect();
+      document.getElementById('home').scrollTop=0;
+      const room=box('homeoffice'), win=box('officewin'), wait=box('wait'), home=box('home'), full=box('home_full');
+      const portrait=matchMedia('(orientation: portrait)').matches;
+      return {view:VIEW, separated:!box('recent').width && !box('list_search').width,
+        roomFits:Math.abs(room.width-win.width)<=1 && Math.abs(room.height-win.height)<=1,
+        layout:portrait ? Math.abs(room.width-innerWidth)<=1 && room.bottom<=wait.top+1
+          && (Math.abs(room.height-room.width*288/512)<=2
+            || (room.height<room.width*288/512 && room.height>=119 && [158,212,254,308].some(v=>Math.abs(wait.height-v)<=2))) : room.width>0 && room.right<=wait.left && Math.abs(room.height-home.height)<=2
+          && Math.abs(room.top-wait.top)<=1 && wait.bottom<=home.bottom+1,
+        full:full.width>=44 && full.height>=44 && full.right<=room.right && full.top>=room.top
+          && document.getElementById('home_full').contains(document.elementFromPoint(full.x+full.width/2,full.y+full.height/2)),
+        overflow:document.scrollingElement.scrollWidth>innerWidth+1};
+    }""")
+    page.locator("#home_full").click()
+    office_route = page.evaluate("""() => { const back=document.getElementById('office_back'), r=back.getBoundingClientRect(),
+      modes=document.getElementById('office_modes').getBoundingClientRect();
+      return VIEW==='office' && document.querySelector('#room > #officewin')!==null && r.width>=44 && r.height>=44
+        && r.right<=modes.left+1 && back.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)); }""")
+    page.locator("#office_back").click()
+    office_route = office_route and page.evaluate("() => VIEW==='wait' && !!document.querySelector('#homepreview > #officewin')")
+    page.locator("#tb_list").click()
     got = page.evaluate("""() => {
-      const home=document.getElementById('home'), office=document.getElementById('homeoffice'),
-        wait=document.getElementById('wait'), recent=document.getElementById('recent');
       const rows=[...document.querySelectorAll('#list .recentrow')];
-      return { view:VIEW, height:office.getBoundingClientRect().height,
-        order:!!(office.compareDocumentPosition(wait)&Node.DOCUMENT_POSITION_FOLLOWING)
-          && !!(wait.compareDocumentPosition(recent)&Node.DOCUMENT_POSITION_FOLLOWING),
-        inside:home.contains(office)&&home.contains(wait)&&home.contains(recent),
+      return { view:VIEW, listVisible:!!document.getElementById('recent').offsetHeight &&
+          !document.getElementById('wait').offsetHeight && !document.getElementById('homeoffice').offsetHeight,
         rows:rows.map(n=>({ sess:n.getAttribute('data-sess'), name:(n.querySelector('.recentname')||{}).textContent||'',
           line:(n.querySelector('.recentline')||{}).textContent||'', age:!!n.querySelector('.recenttime'), dot:!!n.querySelector('.recentdot'),
           expected:recentLine(sessionAgent(n.getAttribute('data-sess'))), nested:n.querySelectorAll('button').length })),
-        wanted:recentAgents(LAST_OFFICE).filter(e=>e&&e.session).map(e=>e.session),
+        wanted:recentAgents(LAST_OFFICE).filter(e=>!needsAttn(sessionAgent(e.session)) && !needsAttn(e)).map(e=>e.session),
         feed:document.querySelectorAll('#list .feed,#list .feedline').length,
         theme:document.documentElement.getAttribute('data-theme') };
     }""")
-    good = (got["view"] == "wait" and abs(got["height"] - 230) <= 1 and got["order"] and got["inside"]
+    good = (home["view"] == "wait" and home["separated"] and home["roomFits"] and home["layout"] and home["full"]
+            and not home["overflow"] and got["view"] == "list" and got["listVisible"]
             and sorted(r["sess"] for r in got["rows"]) == sorted(got["wanted"]) and not got["feed"]
             and all(r["name"] and r["line"] == r["expected"] and r["age"] and r["dot"] and not r["nested"] for r in got["rows"]))
     route = True
     if got["rows"]:
         session=got["rows"][0]["sess"]
-        page.locator("#list .recentrow").first.click()
-        page.wait_for_timeout(150)
+        first = page.locator("#list .recentrow").first
+        page.evaluate("""()=>document.addEventListener('click',()=>{
+          window.__listTermY=document.getElementById('termwrap').getBoundingClientRect().top;
+        },{once:true})""")
+        first.click()
+        _wait_term_still(page)
         route = page.evaluate("""s => !!TERM && TERM.session===s && document.getElementById('termwrap').classList.contains('open')
+          && Math.abs(window.__listTermY-document.getElementById('termwrap').getBoundingClientRect().top-
+             (document.body.classList.contains('motion-off')||matchMedia('(prefers-reduced-motion: reduce)').matches?0:16))<=2
           && document.getElementById('termname').textContent && document.getElementById('termstate').textContent""", session)
         page.locator("#term_close").click()
-        route = route and page.evaluate("() => !TERM && VIEW==='wait'")
-    page.locator("#homeoffice").click()
-    office_route = page.evaluate("() => VIEW==='office'")
+        page.wait_for_function("() => !TERM")
+        route = route and page.evaluate("() => !TERM && VIEW==='list'")
     page.evaluate("v => setView(v, true)", before)
     if good and route and office_route:
-        print(f"  ✓ R122-P2 {label}: ホームの230pxオフィス→あなたの番→全員{len(got['rows'])}件の文章1行・最近から本人の会話・戻る")
+        print(f"  ✓ R122-P2 {label}: ホームの部屋とあなたの番・全画面と戻る・一覧{len(got['rows'])}件の文章1行・最近から本人の会話・戻る")
         return 0
-    print(f"  ✗ R122-P2 {label}: ホームの構成・文章1行・会話導線が違う: {got} 会話={route} オフィス={office_route}")
+    print(f"  ✗ R122-P2 {label}: ホームの構成・文章1行・会話導線が違う: {home} {got} 会話={route} オフィス={office_route}")
     return 1
 
 
@@ -4578,7 +4620,7 @@ def _r134_home_pin(page, label, before):
         order:!!(wait.compareDocumentPosition(recent)&Node.DOCUMENT_POSITION_FOLLOWING), inside:home.contains(wait)&&home.contains(recent),
         rows:rows.map(n=>({ sess:n.getAttribute('data-sess'), line:(n.querySelector('.recentline')||{}).textContent||'',
           expected:recentLine(sessionAgent(n.getAttribute('data-sess'))) })),
-        wanted:recentAgents(LAST_OFFICE).filter(e=>e&&e.session).map(e=>e.session) };
+        wanted:recentAgents(LAST_OFFICE).filter(e=>!needsAttn(sessionAgent(e.session)) && !needsAttn(e)).map(e=>e.session) };
     }""")
     good = (got["view"] == "wait" and not got["homeHidden"] and got["office"] == "none" and got["order"] and got["inside"]
             and sorted(r["sess"] for r in got["rows"]) == sorted(got["wanted"]) and all(r["line"] == r["expected"] for r in got["rows"]))
@@ -4607,15 +4649,23 @@ def _r103_split_pin(page, label):
     got = page.evaluate("""() => ({
       split:splitOffice() || document.body.classList.contains('split-office'), wide:WIDE,
       rail:document.getElementById('splitwait').getClientRects().length > 0,
-      tabs:[...document.querySelectorAll('#tabbar > button')].map(n => n.id),
+      tabs:[...document.querySelectorAll('#tabbar > button')].filter(n=>n.offsetHeight).map(n => n.id),
+      reachable:[...document.querySelectorAll('#tabbar > button')].filter(n=>n.offsetHeight).every(n=>{
+        const r=n.getBoundingClientRect();return r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth+1
+          && r.bottom<=innerHeight+1 && n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),
       overflow:document.scrollingElement.scrollWidth > innerWidth + 1,
       iw:innerWidth, ih:innerHeight })""")
     if got["wide"]:
+        configured = page.locator("#tabbar > button").evaluate_all(
+            "ns => ns.filter(n=>getComputedStyle(n).display!=='none').map(n=>n.id)")
+        if got["tabs"] or configured != ["tb_wait", "tb_office", "tb_set"]:
+            print(f"  ✗ {label}: 広い形の非表示ナビの構成が違う: {configured}")
+            return 1
         return 0
     good = (not got["split"] and not got["rail"] and not got["overflow"]
-            and got["tabs"] == ["tb_wait", "tb_office", "tb_set"])
+            and got["reachable"] and got["tabs"] == ["tb_wait", "tb_list", "tb_set"])
     if good:
-        print(f"  ✓ R122-P2 {label}: スマホの形は分割せず会話・オフィス・設定の3タブ（横はみ出しなし）")
+        print(f"  ✓ R122-P2 {label}: スマホの形は分割せずホーム・一覧・設定の3タブ（横はみ出しなし）")
         return 0
     print(f"  ✗ R122-P2 {label}: 画面分割・タブ・横はみ出しが違う: {got}")
     return 1
@@ -4644,7 +4694,7 @@ _WIDE_JS = """() => {
     tabs: box(tabs), tabButtons: tabs ? [...tabs.querySelectorAll('button')].filter((b) => box(b)).length : 0,
     office: box(document.getElementById('term_office')), close: box(document.getElementById('office_close')),
     settings: box(document.getElementById('dock_set')), back: box(document.getElementById('term_close')),
-    selected: [...document.querySelectorAll('#list .recentrow.is-selected')].map((n) => n.getAttribute('data-sess')),
+    selected: [...document.querySelectorAll('#list .recentrow.is-selected,#wait [data-turn-session].is-selected')].map(n=>n.dataset.turnSession||n.dataset.sess),
     overflow: document.scrollingElement.scrollWidth > innerWidth + 1 };
 }"""
 
@@ -4771,6 +4821,192 @@ def _r134_wide_pin(page, label):
     return 0
 
 
+# ── R135（本人 2026-11-15「オフィスの様子は余白がすごい。ウィンドウいっぱいに」「ウィンドウを上手に開き直したり、見せ方をもっと上手に」）──
+# 窓を埋める倍率（roomFit）＝人と机の範囲（ROOM_USED）が窓の幅か高さいっぱい（端末の画素へ揃えた分の 4% まで）か、部屋が窓を覆う・人と机は窓の中。
+# あわせて部屋の窓（#scene3dwrap）と部屋の絵（canvas＝ドット絵は部屋そのもの）の重なりが窓の幅か高さの 9 割以上、依頼の 3 形
+#（開いた Duo の 3 列の右・2 列の重ね・スマホのオフィス）は幅も高さも 85% 以上（スマホは許可のカードが出ると窓が縦長＝人を切らずに
+# 埋まるのは幅だけ・実測 100%×86%）。以前の整数倍（roomScale）は 890×626 で 68%×59%・626×890 で 51%×47%・390×844 で範囲が幅の 85%＝赤。
+# R147（本人 2026-12-03 のボタン「机 12＋待機場所」）: 人と机の範囲（ROOM_USED）が部屋の幅いっぱい（184 のうち 177・前の間取りは 166）に
+# なった＝縦長の窓で人を切らずに埋まる高さは「窓の幅 ÷ 177 × 160」まで（スマホのオフィス 390×439 で 80%・前は 86%）。スマホの縦だけ
+# 下限を 78% にする（幅はいっぱいのまま・ほかの 2 形は 85% のまま）。縦長の窓での部屋の見せ方は V2-c（スマホ＝全画面の窓）で作り直す。
+R135_FILL_BOTH = {(390, 844): 0.78, (890, 626): 0.85, (626, 890): 0.85}
+_R135_FILL_JS = """() => {
+  const w = document.getElementById('scene3dwrap'), c = document.querySelector('#scene3d canvas');
+  if (!w || !c || !c.getClientRects().length) return null;
+  const wr = w.getBoundingClientRect(), cr = c.getBoundingClientRect();
+  const ix = Math.max(0, Math.min(wr.right, cr.right) - Math.max(wr.left, cr.left));
+  const iy = Math.max(0, Math.min(wr.bottom, cr.bottom) - Math.max(wr.top, cr.top));
+  const st = window.__scene3d && window.__scene3d.stats ? window.__scene3d.stats() || {} : {};
+  const used = Array.isArray(st.usedPx) ? Math.max(st.usedPx[0] / wr.width, st.usedPx[1] / wr.height) : 0;
+  return { win: [Math.round(wr.width), Math.round(wr.height)], canvas: [Math.round(cr.left - wr.left), Math.round(cr.top - wr.top), Math.round(cr.width), Math.round(cr.height)],
+           fx: ix / wr.width, fy: iy / wr.height, used, css: st.cssScale, fit: st.fit, fitsAll: st.fitsAll, mode: window.__scene3d && window.__scene3d.mode };
+}"""
+
+
+def _r135_3d_fill(page):
+    """R135: 3D の部屋の窓（#scene3dwrap）を撮り、地の色（窓の背景）でない画素の外接矩形が窓に占める割合を測る（名札は隠して撮る）。
+    窓の形が部屋の形（29:20）に合っているかも返す。"""
+    import io
+    from PIL import Image
+    page.evaluate("() => setView('office', true)")
+    page.wait_for_function("() => window.__scene3d && window.__scene3d.mode === '3d'", timeout=30000, polling=250)
+    res = None
+    # SwiftShader の 3D は負荷が高いと 1 コマに数秒かかる＝窓の形が替わった後のコマが描かれるまで撮り直す（最長 約 20 秒）
+    for _ in range(12):
+        page.wait_for_timeout(1500)
+        info = page.evaluate("""() => { const w = document.getElementById('scene3dwrap'), r = w.getBoundingClientRect();
+            const bg = getComputedStyle(w).backgroundColor.match(/\\d+/g).slice(0, 3).map(Number);
+            document.querySelectorAll('#plates, #emptyhint').forEach((n) => { n.dataset.r135Vis = n.style.visibility; n.style.visibility = 'hidden'; });
+            // R133: 許可のカードが下に出ている間（縦）は、部屋の窓が残りの丈いっぱい（一覧が覗かない）＝窓の形は部屋の形でなくてよい
+            return { w: r.width, h: r.height, bg, apv: !!document.querySelector('#app > #apvslot_home > #apvwrap.open') && matchMedia('(orientation: portrait)').matches }; }""")
+        png = page.locator("#scene3dwrap").screenshot()
+        page.evaluate("() => document.querySelectorAll('#plates, #emptyhint').forEach((n) => { n.style.visibility = n.dataset.r135Vis || ''; })")
+        im = Image.open(io.BytesIO(png)).convert("RGB")
+        W, H = im.size
+        pix = im.load()
+        bg = info["bg"]
+        x0, y0, x1, y1 = W, H, -1, -1
+        for y in range(2, H - 2, 2):                     # 縁の罫（1px）は数えない
+            for x in range(2, W - 2, 2):
+                p = pix[x, y]
+                if max(abs(p[0] - bg[0]), abs(p[1] - bg[1]), abs(p[2] - bg[2])) > 14:
+                    x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x), max(y1, y)
+        fx = (x1 - x0 + 2) / W if x1 >= 0 else 0
+        fy = (y1 - y0 + 2) / H if y1 >= 0 else 0
+        aspect = info["w"] / info["h"] if info["h"] else 0
+        shaped = info["apv"] or abs(aspect - 29 / 20) <= 0.04
+        res = {"ok": fx >= 0.9 and fy >= 0.9 and shaped, "fx": fx, "fy": fy, "apv": info["apv"],
+               "win": [round(info["w"]), round(info["h"])], "aspect": round(aspect, 3)}
+        if res["ok"]:
+            break
+    page.evaluate("() => setView('wait', true)")
+    return res
+
+
+def _r135_open_office(page, want):
+    """部屋の窓を見える形にする（スマホ＝オフィスのタブ・2 列＝［オフィス］で重ねる・3 列＝いつも右の列）。"""
+    if want == 2:
+        page.evaluate("() => openOffice()")
+    elif not want:
+        page.evaluate("() => setView('office', true)")
+    page.wait_for_timeout(350)
+
+
+def _r135_fill_pin(page, label):
+    """R135: 部屋の窓を部屋が埋める（ドット絵）。赤の件数を返す。"""
+    vw = page.viewport_size or {}
+    shape = (vw.get("width"), vw.get("height"))
+    want = WIDE_SHAPES.get(shape, 0)
+    before = page.evaluate("() => VIEW")
+    _r135_open_office(page, want)
+    f = page.evaluate(_R135_FILL_JS)
+    page.evaluate("(v) => setView(v, true)", before)
+    if not f or f.get("mode") != "pixel":
+        print(f"  ✗ R135 {label}: 部屋の窓かドット絵の部屋が無い: {f}")
+        return 1
+    both = R135_FILL_BOTH.get(shape)
+    # 窓を埋める＝人と机の範囲が窓の幅か高さいっぱい（96%）か、部屋の絵が窓を覆う（幅も高さも 96%）＝roomFit が「部屋が窓を覆う倍率」で
+    # 止めた形（iPad 横の右の列・閉じた Duo の横）と、端末の画素へ揃えた分（4% まで）を数える（ui/core/pxroom.test.js の R135 と同じ約束）
+    covers = min(f["fx"], f["fy"]) >= 0.96
+    ok = (f["used"] >= 0.96 or covers) and max(f["fx"], f["fy"]) >= 0.9 and (min(f["fx"], f["fy"]) >= both if both else True)
+    if not ok or not f["fitsAll"]:
+        at = _shot(page, f"pwa3d_r135_fill_{shape[0]}x{shape[1]}.png")
+        print(f"  ✗ R135 {label}: 部屋が窓を埋めない（人と机の範囲が窓の {f['used']:.0%}・部屋の絵が幅 {f['fx']:.0%}・高さ {f['fy']:.0%}"
+              f"{f'（この形は幅も高さも {both:.0%} 以上）' if both else ''}・人と机の範囲が窓に入る={f['fitsAll']}・窓 {f['win']}・部屋 {f['canvas']}・×{f['css']}）"
+              + (f"（画面= {at}）" if at else ""))
+        return 1
+    print(f"  ✓ R135 {label}: 部屋が窓を埋める（人と机の範囲が窓の {f['used']:.0%}・部屋の絵が幅 {f['fx']:.0%}・高さ {f['fy']:.0%}・×{f['css']:.2f}・人と机は窓の中）")
+    return 0
+
+
+def _r135_wide_open_pin(page, label):
+    """R135: 広い画面で部屋を大きく開く「見渡す」形 → ［戻る］・Esc・人を選ぶで戻る。会話の列の下書きと会話は覆っても残る。
+    スマホ（オフィスのタブが全画面）には［大きく］を出さない。赤の件数を返す。"""
+    vw = page.viewport_size or {}
+    want = WIDE_SHAPES.get((vw.get("width"), vw.get("height")), 0)
+    st_js = """() => { const box = (n) => { if (!n) return null; const cs = getComputedStyle(n); if (cs.display === 'none' || cs.visibility === 'hidden') return null;
+        const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)] : null; };
+      const b = document.getElementById('office_expand');
+      return { wide: OFFICE_WIDE, cls: document.body.classList.contains('office-wide'), view: VIEW, term: TERM ? TERM.session : null,
+        draft: (document.getElementById('termsay') || {}).value || '', inert: !!document.getElementById('termwrap').inert,
+        btn: box(b), text: b ? b.textContent : '', pressed: b ? b.getAttribute('aria-pressed') : null,
+        room: box(document.getElementById('room')), win: box(document.getElementById('scene3dwrap')), list: box(document.getElementById('home')),
+        iw: innerWidth, ih: innerHeight }; }"""
+    if not want:
+        _r135_open_office(page, 0)
+        s = page.evaluate(st_js)
+        page.evaluate("() => setView('wait', true)")
+        if s["btn"]:
+            print(f"  ✗ R135 {label}: スマホ（オフィスのタブが全画面）に［大きく］が出ている: {s['btn']}")
+            return 1
+        return 0
+    bad = []
+    page.evaluate("() => setView('wait', true)")
+    try:
+        page.wait_for_function("() => !!TERM", timeout=8000)
+    except PWTimeout:
+        pass
+    draft = "R135 大きく開いても消えない下書き"
+    page.evaluate("(t) => { const n = document.getElementById('termsay'); if (n) { n.value = t; n.dispatchEvent(new Event('input')); } }", draft)
+    _r135_open_office(page, want)
+    s0 = page.evaluate(st_js)
+    page.locator("#office_expand").click()
+    page.wait_for_timeout(400)
+    s1 = page.evaluate(st_js)
+    area = lambda b: (b[2] - b[0]) * (b[3] - b[1]) if b else 0  # noqa: E731
+    left_edge = 0 if want == 2 else (s0["list"] or [0, 0, 0, 0])[2]
+    if not (s1["wide"] and s1["cls"] and s1["pressed"] == "true" and "戻る" in s1["text"]):
+        bad.append(f"［大きく］で開かない／ボタンが［戻る］にならない（{s1['wide']}・{s1['cls']}・{s1['pressed']}・{s1['text']!r}）")
+    elif not (s1["room"] and abs(s1["room"][0] - left_edge) <= 2 and s1["room"][2] >= s1["iw"] - 1 and area(s1["win"]) >= 1.6 * area(s0["win"])):
+        bad.append(f"部屋が{'全幅' if want == 2 else '中央と右の列'}を占めない／窓が大きくならない（部屋 {s1['room']}・窓 {s0['win']} → {s1['win']}・左端 {left_edge}）")
+    elif not s1["inert"]:
+        bad.append("覆った会話の列が操作の外になっていない（inert）")
+    f = page.evaluate(_R135_FILL_JS)
+    if not f or max(f["fx"], f["fy"]) < 0.9 or not f["fitsAll"]:
+        bad.append(f"大きく開いた窓を部屋が埋めない: {f}")
+    bad_vis = _room_all_visible(page, f"{label}（大きく開いた形）")
+    if bad_vis:
+        bad.append("大きく開いた窓で見えない人が居る")
+    page.locator("#office_expand").click()                       # ［戻る］
+    page.wait_for_timeout(350)
+    s2 = page.evaluate(st_js)
+    if s2["wide"] or s2["cls"] or s2["inert"] or s2["draft"] != draft or s2["term"] != s0["term"]:
+        bad.append(f"［戻る］で元の形に戻らない／下書きか会話が変わった（{s2['wide']}・{s2['cls']}・inert {s2['inert']}・下書き {s2['draft']!r}・会話 {s0['term']} → {s2['term']}）")
+    page.locator("#office_expand").click()
+    page.wait_for_timeout(250)
+    page.keyboard.press("Escape")
+    page.wait_for_timeout(300)
+    s3 = page.evaluate(st_js)
+    if s3["wide"] or s3["cls"]:
+        bad.append("Esc で大きく開いた形から戻らない")
+    if want == 2 and s3["view"] != "office":
+        bad.append(f"2 列で Esc が重ねたオフィスまで閉じた（{s3['view']}）＝戻るのは 1 段ずつ")
+    # 人を選ぶ（名簿の別の人）＝大きく開いた形を閉じて、その人の会話へ
+    page.locator("#office_expand").click()
+    page.wait_for_timeout(250)
+    other = page.evaluate("""(cur) => { const n = [...document.querySelectorAll('#roster .rchip[data-sess]')].find((x) => x.getAttribute('data-sess') !== cur);
+        return n ? n.getAttribute('data-sess') : null; }""", s0["term"])
+    if other:
+        page.locator(f'#roster .rchip[data-sess="{other}"]').first.click()
+        page.wait_for_timeout(500)
+        s4 = page.evaluate(st_js)
+        if s4["wide"] or s4["cls"] or s4["term"] != other:
+            bad.append(f"名簿で人を選んでも大きく開いた形のまま／その人の会話にならない（{s4['wide']}・会話 {s4['term']}・期待 {other}）")
+        page.evaluate("(s) => { const e = sessionAgent(s); if (e) openTerm(e, true); }", s0["term"])
+    else:
+        bad.append("名簿に選べる別の人が居ない（前提）")
+    page.evaluate("() => { if (OFFICE_WIDE) setOfficeExpanded(false); const n = document.getElementById('termsay'); if (n) { n.value = ''; n.dispatchEvent(new Event('input')); } }")
+    if want == 2:
+        page.evaluate("() => closeOffice()")
+    page.wait_for_timeout(200)
+    if bad:
+        at = _shot(page, f"pwa3d_r135_wide_{vw.get('width')}x{vw.get('height')}.png")
+        print(f"  ✗ R135 {label}: " + "／".join(bad) + (f"（画面= {at}）" if at else ""))
+        return 1
+    print(f"  ✓ R135 {label}: ［大きく］で{'全幅' if want == 2 else '中央と右の列'}に開く（窓 {s0['win']} → {s1['win']}）→［戻る］・Esc・名簿で人を選ぶで戻る・下書きと会話は残る")
+    return 0
+
+
 def _r103_sheet_pins(page, label):
     """R103-4: 本文は即時に1回だけ、長い本文をスクロールしても返信欄と44pxの操作が見える。"""
     got = page.evaluate("""async () => {
@@ -4820,13 +5056,15 @@ def _shape_once(page, label, sent, serve, device_id, secret):
     page.wait_for_timeout(600)
     ng += _r103_split_pin(page, label)
     ng += _r134_wide_pin(page, label)
+    ng += _r135_fill_pin(page, label)
+    ng += _r135_wide_open_pin(page, label)
     ng += _r122_home_pin(page, label)
     page.evaluate("() => setView('office', true)")
     page.wait_for_timeout(200)
     ng += _pane_clear(page, label)
     ng += _room_all_visible(page, label)
     ng += _chip_pin(page, label)
-    # R122-P2: 下のタブ「会話」は横向きの小さい形でも押せる位置にある（ほかの面が覆わない）。覆っていたら何かを言ってから赤（クリックの 30 秒待ちで原因が消えない）
+    # R122-P2: 下のタブ「ホーム」は横向きの小さい形でも押せる位置にある（ほかの面が覆わない）。覆っていたら何かを言ってから赤（クリックの 30 秒待ちで原因が消えない）
     # R134: 広い画面（開いた Duo・iPad）には下のタブが無い＝一覧の列はいつも見えている（2 列の重ねたオフィスは閉じる）
     wide = page.evaluate("() => WIDE")
     tab_hit = {"inside": True} if wide else page.evaluate("""() => { const b = document.querySelector('#tb_wait'); if (!b) return { found: false };
@@ -4835,7 +5073,7 @@ def _shape_once(page, label, sent, serve, device_id, secret):
       return { found: true, rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], vw: innerWidth, vh: innerHeight,
         hit: who(e), up: e && e.parentElement ? who(e.parentElement) : null, inside: !!(e && (e === b || b.contains(e))) }; }""")
     if not tab_hit.get("inside"):
-        print(f"  ✗ R122-P2 {label}: 下のタブ「会話」が押せない（覆っている面・位置）: {tab_hit}")
+        print(f"  ✗ R122-P2 {label}: 下のタブ「ホーム」が押せない（覆っている面・位置）: {tab_hit}")
         return 1
     if wide:
         page.evaluate("() => setView('wait', true)")
@@ -5020,7 +5258,7 @@ def _b2_pins(page, label, serve, full):
         page.wait_for_timeout(450)
         seq.append(page.evaluate("() => window.__scene3d.view.state().roomScale"))
         page.evaluate("() => { setView('wait', true); setView('office', true); }")
-    if len(set(seq)) != 1 or seq[0] < 1:
+    if len(set(seq)) != 1 or seq[0] < 0.5:
         bad(f"会話ホームを往復すると部屋の整数倍率が変わる: {seq}")
     else:
         print(f"  ✓ B2 {label}: あなた待ちタブを 3 回往復しても部屋は ×{seq[0]} のまま（{seq}）")
@@ -5086,12 +5324,12 @@ def _plan_pin(page, label, sent, serve, device_id, secret):
           renderList(LAST_OFFICE);
           const lc = [...document.querySelectorAll('#list .recentrow')].find(n => n.getAttribute('data-sess') === e.session);
           return { sess: card ? card.getAttribute('data-attn-sess') : null, cardBtns, sheetBtns, tag, q, sheetLine, logText, cardMac, sheetMac, macBtn,
-                   listText: lc ? (lc.querySelector('.recentline') || {}).textContent || '' : '', expectedLine: recentLine(e) }; }""")
+                   inTurn: card?.dataset.turnSession===e.session && !!card.querySelector('.turnnumber'), duplicate: !!lc }; }""")
     approve = [t for t in plan["cardBtns"] + plan["sheetBtns"] if "✅" in t or t.startswith("承認して")]
     ghosts = plan["cardMac"] + plan["sheetMac"]
     fact_tail = "計画への修正の指示として届きます"
     faces = {"カード": plan["q"], "シート": plan["sheetLine"], "ログ": plan["logText"]}
-    if plan["listText"] != plan["expectedLine"]:
+    if not plan["inTurn"] or plan["duplicate"]:
         no_line = True
     else:
         no_line = False
@@ -5248,8 +5486,11 @@ def _play_pin(page, label, serve):
     z = page.evaluate("""() => ({
       title:document.getElementById('wait_title').textContent,
       cards:document.querySelectorAll('#attncards .attncard,#attncards .apvrow').length,
-      recent:document.querySelectorAll('#list .recentrow').length,
       count:document.getElementById('tb_wait_count').textContent })""")
+    if not page.evaluate("() => WIDE"):
+        assert not page.locator("#recent").is_visible()
+        page.locator("#tb_list").click()
+    z["recent"] = page.locator("#list .recentrow:visible").count()
     if z['title']=='あなたの番 0' and z['cards']==0 and z['recent']==2 and z['count']=='0':
         print(f"  ✓ R122-P2 {label}: あなたの番0件でも最近の2人を表示")
     else:
@@ -5347,6 +5588,382 @@ def _serve_many(page, serve, emps, want=None):
     page.wait_for_timeout(750)
 
 
+def _home_deck_pin(page, serve):
+    """実際の横スクロール、顔と部屋の選択、更新と会話の往復を同じ固定ワールドで見る。"""
+    page.evaluate("() => { setDeptFilter(''); setView('wait', true); }")
+    def entry(key, state, **fields):
+        return dict(session="deck-" + key, disp=key.upper(), dept="Studio", state=state, **fields)
+
+    question = entry("question", "waiting", question="確認しますか？")
+    worker = entry("work", "working", vendor="codex")
+    quota = entry("quota", "waiting", wait={"k": "quota"})
+    rest = entry("rest", "resting", vendor="bot")
+    rows = [rest, entry("idle", "waiting"), quota, question, worker,
+            entry("queue", "waiting", wait={"k": "turn", "n": 3})]
+    _serve_many(page, serve, rows)
+    page.wait_for_selector('#homeindex .homeicon canvas')
+    order = ["question", "work", "queue", "quota", "idle", "rest"]
+    cards = page.locator('#apvslot_wait[data-turn-session]:has(> #apvwrap.open), '
+                         '#attncards > [data-turn-session], #homecards > [data-session]')
+    assert cards.evaluate_all("ns=>ns.map(n=>n.dataset.turnSession||n.dataset.session)") == ["deck-" + s for s in order]
+    assert cards.evaluate_all("ns=>ns.map(n=>n.querySelector('.attnname .nm,.homeopen').textContent)") == [s.upper() for s in order]
+    assert page.locator("#homecards .homestate").all_text_contents() == ["作業中", "順番 3", "枠待ち", "指示待ち", "休憩"]
+    assert page.locator("#homeindex .homegroupname").all_text_contents() == ["あなたの番", "Studio"]
+    icons = page.locator("#homeindex button")
+    assert icons.count() == len(order)
+    assert icons.evaluate_all("""ns=>ns.every(n=>{
+        const c=n.querySelector('canvas'), r=n.getBoundingClientRect();
+        return c && c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3 && v)
+          && r.width>=44 && r.height>=44 && n.getAttribute('aria-label')?.includes(' · ');
+    })""")
+    assert page.evaluate("""() => {
+        const rect=id=>document.getElementById(id).getBoundingClientRect();
+        const room=rect('homeoffice'),index=rect('homeindex'),belt=rect('attnwrap'),tabs=rect('tabbar');
+        return document.scrollingElement.scrollWidth===innerWidth &&
+          (room.bottom<=index.top+1 || room.right<=index.left+1) && index.bottom<=belt.top+1 &&
+          belt.height>=44 && belt.bottom<=tabs.top && getComputedStyle(document.getElementById('attnwrap')).scrollSnapType==='x mandatory';
+    }""")
+
+    def selected(key):
+        page.wait_for_function("""s=>{
+            const belt=document.getElementById('attnwrap'), card=[...belt.querySelectorAll('[data-session],[data-turn-session]')]
+              .find(n=>(n.dataset.session||n.dataset.turnSession)===s), i=document.querySelector('#homeindex [aria-pressed="true"]');
+            const idx=document.getElementById('homeindex').getBoundingClientRect(), r=i?.getBoundingClientRect();
+            return card && Math.abs(card.getBoundingClientRect().left-belt.getBoundingClientRect().left)<=1 &&
+              i?.dataset.session===s && r.left>=idx.left-1 && r.right<=idx.right+1 &&
+              document.querySelector('#plates .plate.sel')?.dataset.sess===s;
+        }""", arg="deck-"+key)
+        # 帯が止まるまで待つ: アイコンを押した後のなめらかな移動（behavior: smooth）は、左端が 1px 以内に入った後も数フレーム続く。
+        # その間に次の scrollBy を重ねると、移動の続きが上書きして元のカードへ戻る（375×667・360×780 の検収で実測。指の操作では起きない）
+        page.wait_for_function("""() => { const b=document.getElementById('attnwrap'), x=b.scrollLeft, now=performance.now();
+            if(window.__beltX!==x){ window.__beltX=x; window.__beltAt=now; return false; }
+            return now-window.__beltAt>=250; }""")
+
+    page.locator('#homeindex [data-session="deck-work"]').click()
+    selected("work")
+    assert page.locator("#homeposition").inner_text() == "2 / 6"
+    # 1 枚の途中を狙って送り、ブラウザが次のカードの左端に止めることを確かめる。
+    page.evaluate("""() => { const b=document.getElementById('attnwrap');
+        b.scrollBy({left: b.clientWidth*0.72, behavior:'instant'}); }""")
+    selected("queue")
+    assert page.locator("#homeposition").inner_text() == "3 / 6"
+
+    newcomer = entry("arrival", "waiting", approvalMin=3, ask={"kind": "permission", "tool": "Bash", "min": 3})
+    _serve_many(page, serve, [newcomer, *rows])
+    selected("queue")
+    assert cards.first.get_attribute("id") == "apvslot_wait"
+    assert cards.first.get_attribute("data-turn-session") == "deck-arrival"
+    assert page.locator("#homeposition").inner_text() == "4 / 7"
+    card = page.locator('#homecards [data-session="deck-queue"]')
+    card.click(position={"x": 5, "y": 22})
+    page.wait_for_function("() => TERM?.session==='deck-queue'")
+    _wait_term_still(page)
+    page.locator("#term_close").click()
+    page.wait_for_function("() => !TERM")
+    selected("queue")
+    card.locator(".homewrite").click()
+    page.wait_for_function("() => SEL?.session==='deck-queue' && document.querySelector('#sheetwrap.open')")
+    page.evaluate("() => closeSheet()")
+    selected("queue")
+
+    def tap_robot(key):
+        hit = page.wait_for_function("""s=>{
+            const api=window.__scene3d, host=document.getElementById('scene3d'), r=host.getBoundingClientRect();
+            const a=api?.agents().find(a=>a.session===s), p=a && api.project(a.id);
+            if(!p || api.pick(p.left,p.top)!==a.id)return false;
+            const x=r.left+p.left,y=r.top+p.top;
+            return host.contains(document.elementFromPoint(x,y)) && {x,y};
+        }""", arg="deck-"+key).json_value()
+        page.touchscreen.tap(hit["x"], hit["y"])
+
+    tap_robot("work")
+    selected("work")
+    assert not page.locator("#minicard").is_visible()
+    page.locator("#home_full").click()
+    tap_robot("work")
+    assert page.locator("#minicard").is_visible()
+    assert page.evaluate("() => VIEW==='office' && MINI?.session==='deck-work'")
+    page.locator("#mini_close").click()
+    page.locator("#office_back").click()
+    _serve_many(page, serve, [worker, rest])
+    assert page.locator("#homecards .homecard").count() == 2
+    assert page.locator("#attnwrap #inboxzero").is_visible()
+    _serve_many(page, serve, [])
+    assert page.locator("#homeindex button").count() == 0
+    assert page.locator("#attnwrap .emptycta").is_visible()
+
+
+def _term_window_pin(page, serve, gestures):
+    """ホームの実カードから会話を開き、最初のフレーム・指に追従する途中・閉じた後を測る。"""
+    def person(key, state, **fields):
+        return dict(session="window-" + key, disp=key, dept="Studio", state=state, **fields)
+
+    _serve_many(page, serve, [
+        person("rest", "resting"), person("queue", "waiting", wait={"k": "turn", "n": 2}),
+        person("ask", "waiting", question="どちらにしますか？", questionOptions=[{"label": "A"}, {"label": "B"}]),
+        # 許可のカードは「Mac で許可してください」の形（_home_deck_pin と同じ材料）。remote と id8 を付けた形は、掲示の先読みが届くまで
+        # ホームの置き場に開かない（ここで見るのは窓の中の置き場と当たり＝封筒の検算は _r103_approval_action_pins が見る）
+        person("work", "working"), person("permit", "waiting", approvalMin=2,
+            ask={"kind": "permission", "tool": "Bash", "min": 2}),
+    ])
+    page.wait_for_selector('#apvslot_wait[data-turn-session="window-permit"] > #apvwrap.open')
+    card = '#attnwrap :is([data-turn-session="{0}"],.homecard[data-session="{0}"])'
+    face = '#homeindex [data-session="{0}"]'
+    portrait = page.viewport_size["height"] > page.viewport_size["width"]
+    order = page.locator('#attnwrap [data-turn-session], #attnwrap .homecard').evaluate_all(
+        "ns=>ns.filter(n=>n.offsetWidth).map(n=>n.dataset.turnSession||n.dataset.session)")
+    assert order == ["window-" + s for s in ("permit", "ask", "work", "queue", "rest")], order
+
+    def scroll_still(selector, prop):
+        return page.locator(selector).evaluate("""async (n,prop)=>{
+          let at=performance.now(), pos=n[prop];
+          while (performance.now()-at<250) {
+            await new Promise(requestAnimationFrame);
+            if (n[prop]!==pos) { pos=n[prop]; at=performance.now(); }
+          }
+          return pos;
+        }""", prop)
+
+    def aligned(s):
+        page.wait_for_function("""([sel,id])=>{
+          const b=document.getElementById('attnwrap');
+          return Math.abs(document.querySelector(sel)?.getBoundingClientRect().left-b.getBoundingClientRect().left)<=1 &&
+            document.querySelector('#homeindex [aria-pressed=true]')?.dataset.session===id;
+        }""", arg=[card.format(s), s])
+        return scroll_still("#attnwrap", "scrollLeft")
+
+    def choose(s):
+        icon = page.locator(face.format(s))
+        if icon.get_attribute("aria-pressed") != "true":
+            icon.click()
+        return aligned(s)
+
+    def opened(s, trigger, still=False):
+        first = page.locator(trigger).evaluate("""(n,sel)=>new Promise(resolve=>requestAnimationFrame(()=>{
+          const box=n=>{const r=n.getBoundingClientRect();return [r.x,r.y,r.width,r.height]};
+          const source=box(document.querySelector(sel)); n.click();
+          const back=document.getElementById('term_close'), r=back.getBoundingClientRect();
+          resolve({source,first:box(document.getElementById('termwrap')),
+            hit:back.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))});
+        }))""", card.format(s))
+        _wait_term_still(page)
+        frame = page.evaluate("""() => {
+          const w=document.getElementById('termwrap'), r=w.getBoundingClientRect(),
+            header=document.querySelector('.topbar').getBoundingClientRect(), room=document.getElementById('scene3d').getBoundingClientRect(),
+            mask=document.getElementById('termmask'), y=(r.top+header.bottom)/2, x=innerWidth/2;
+          return {box:[r.x,r.y,r.width,r.height], gap:r.top-header.bottom, session:TERM?.session,
+            room:room.top<=y && room.bottom>=y && room.left<=x && room.right>=x,
+            mask:getComputedStyle(mask).visibility==='visible' && Number(getComputedStyle(mask).opacity)>0,
+            hit:document.elementFromPoint(x,y)===mask, radius:getComputedStyle(w).borderTopLeftRadius,
+            fits:Math.abs(r.left)<1 && Math.abs(r.right-innerWidth)<1 && Math.abs(r.bottom-innerHeight)<1 &&
+              document.scrollingElement.scrollWidth<=innerWidth+1};
+        }""")
+        expected = frame["box"] if still else first["source"]
+        assert max(abs(a-b) for a, b in zip(first["first"], expected)) <= 2, (s, first, frame)
+        assert first["hit"], (s, first)
+        assert frame["session"] == s and frame["mask"] and frame["fits"], frame
+        if portrait:
+            assert 55 <= frame["gap"] <= 73 and frame["room"] and frame["hit"] and frame["radius"] == "20px", frame
+        else:
+            assert abs(frame["box"][1]) <= 1 and frame["radius"] == "0px", frame
+        assert page.locator("#termposition").inner_text() == f"{order.index(s)+1} / {len(order)}"
+        return frame["box"]
+
+    def reachable(selector):
+        assert page.locator(selector).evaluate("""n=>{
+          const r=n.getBoundingClientRect(), w=document.getElementById('termwrap').getBoundingClientRect();
+          return r.width>=44 && r.height>=44 && r.top>=w.top && r.bottom<=w.bottom+1 &&
+            n.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+        }"""), selector
+
+    def closed(s):
+        page.wait_for_function("""()=>!TERM && VIEW==='wait' && !document.querySelector('#termwrap.open') &&
+          getComputedStyle(document.getElementById('termmask')).visibility==='hidden'""")
+        return aligned(s)
+
+    ask, work, queue, permit = ("window-"+k for k in ("ask", "work", "queue", "permit"))
+    work_button = card.format(work) + " .homeopen"
+    before = choose(ask)
+    opened(ask, card.format(ask) + " .turngo")
+    opt = page.locator("#termbody .qactions button").first
+    opt.scroll_into_view_if_needed()
+    opt.click(trial=True)
+    option_box = opt.bounding_box()
+    assert option_box["width"] >= 44 and option_box["height"] >= 44, option_box
+    for sel in ("#termsay", "#term_send", "#term_close"):
+        reachable(sel)
+    if portrait:
+        page.touchscreen.tap(20, 20)
+    else:
+        page.locator("#term_close").click()
+    assert abs(closed(ask)-before) <= 1
+
+    choose(permit)
+    opened(permit, face.format(permit))
+    reachable("#apvslot_term #apvdeny")
+    for selector in ("#apvslot_term #apv_allow", "#apvslot_term #apv_fix"):
+        if page.locator(selector).is_visible():
+            reachable(selector)
+    page.locator("#apvslot_term #apvdeny").click(trial=True)
+    page.locator("#term_close").click()
+    closed(permit)
+
+    choose(work)
+    page.emulate_media(reduced_motion="reduce")
+    try:
+        opened(work, work_button, still=True)
+        page.locator("#term_close").click()
+        closed(work)
+    finally:
+        page.emulate_media(reduced_motion="no-preference")
+    if not gestures:
+        return
+
+    client = page.context.new_cdp_session(page)
+    def swipe(x, y, dx, dy, duration, held=None):
+        # Event timestamps control release velocity independently of the speed of this machine.
+        start = time.time()-duration
+        def touch(kind, fraction):
+            points = [] if kind=="touchEnd" else [{"x": x+dx*fraction, "y": y+dy*fraction}]
+            client.send("Input.dispatchTouchEvent", {"type": kind, "timestamp": start+duration*fraction, "touchPoints": points})
+        touch("touchStart", 0)
+        try:
+            for fraction in (.25, .5, .75, 1):
+                touch("touchMove", fraction)
+            if held:
+                held()
+        finally:
+            touch("touchEnd", 1)
+
+    try:
+        for distance, duration, closes in ((.20, .6, False), (.30, .6, True), (.12, .035, True)):
+            if not page.evaluate("() => !!TERM"):
+                box = opened(work, work_button)
+            head = page.locator("#termhead").bounding_box()
+            dy = round(box[3]*distance)
+            def follows():
+                page.wait_for_function("""([top,dy])=>{
+                  const w=document.getElementById('termwrap'), shade=Number(getComputedStyle(document.getElementById('termmask')).opacity);
+                  return Math.abs(w.getBoundingClientRect().top-top-dy)<=2 && shade>0 && shade<.5;
+                }""", arg=[box[1], dy], timeout=3000)
+            swipe(head["x"]+head["width"]/2, head["y"]+5, 0, dy, duration, follows)
+            if closes:
+                closed(work)
+            else:
+                _wait_term_still(page)
+                assert page.evaluate("()=>TERM?.session") == work
+                assert abs(page.locator("#termwrap").bounding_box()["y"]-box[1]) <= 1
+
+        box = opened(work, work_button)
+        page.locator("#termbody").evaluate("""b=>{
+          const pad=document.createElement('div');pad.style.minHeight='1800px';b.prepend(pad);b.scrollTop=0;
+        }""")
+        body = page.locator("#termbody").bounding_box()
+        x, y = body["x"]+body["width"]*.7, body["y"]+body["height"]*.75
+        def stationary():
+            assert abs(page.locator("#termwrap").bounding_box()["y"]-box[1]) <= 1
+        swipe(x, y, 0, -min(120, body["height"]*.55), .35, stationary)
+        page.wait_for_function("()=>document.getElementById('termbody').scrollTop>0")
+        pos = scroll_still("#termbody", "scrollTop")
+        swipe(x, body["y"]+body["height"]*.2, 0, min(100, body["height"]*.5), .4, stationary)
+        assert scroll_still("#termbody", "scrollTop") < pos
+        page.locator("#termbody").evaluate("""b=>{
+          const p=document.createElement('pre');p.id='window-code';p.style.cssText='overflow:auto;white-space:pre;min-height:48px';
+          p.textContent='0123456789'.repeat(100);b.prepend(p);b.scrollTop=0;
+        }""")
+        code = page.locator("#window-code").bounding_box()
+        swipe(code["x"]+code["width"]*.8, code["y"]+24, -100, 0, .35)
+        page.wait_for_function("()=>document.getElementById('window-code')?.scrollLeft>0")
+        scroll_still("#window-code", "scrollLeft")
+        assert page.evaluate("()=>TERM?.session") == work
+        # Swipe on the heading, outside the code and buttons. Observe the content transition on the real window.
+        page.evaluate("""()=>{ window.__windowSlides=0; document.getElementById('termbody').addEventListener('transitionrun',
+          e=>{if(e.target.id==='termbody' && e.propertyName==='transform')window.__windowSlides++}, {once:true}); }""")
+        head = page.locator("#termhead").bounding_box()
+        swipe(head["x"]+head["width"]*.65, head["y"]+16, -100, 1, .2)
+        page.wait_for_function("s=>TERM?.session===s && window.__windowSlides===1", arg=queue)
+        _wait_term_still(page)
+        assert page.locator("#termposition").inner_text() == "4 / 5"
+        aligned(queue)
+        page.locator("#term_close").click()
+        closed(queue)
+    finally:
+        client.detach()
+
+
+def _r141_room_pin(page, serve):
+    waiting = dict(session="pin-turn", disp="受付係", dept="受付", state="waiting", question="確認しますか？")
+    worker = dict(session="pin-work", disp="編集中", dept="編集", state="working", kind="tool")
+    _serve_many(page, serve, [waiting, worker])
+    if page.evaluate("() => WIDE"):
+        page.evaluate("() => openTerm(sessionAgent('pin-turn'), true)")
+    _r135_open_office(page, page.evaluate("() => WIDE"))
+    client = page.context.new_cdp_session(page)
+    for mode in ("pixel", "3d"):
+        page.locator("#office_mode_" + mode).click()
+        page.wait_for_function("mode => window.__scene3d?.mode === mode && SCENE3D==='ready'", arg=mode)
+        # 止まるのを待つ scroll_into_view_if_needed は使わない: SwiftShader の 3D は負荷が高いと 1 コマに 1 秒を超え、Playwright の「2 コマ続けて
+        # 同じ矩形」の待ちが 30 秒で時間切れになる（2026-12-04・負荷 100 前後の回で実測。箱の矩形は 4 秒のあいだ 1 種類＝動いていなかった）
+        page.evaluate("() => document.getElementById('scene3d').scrollIntoView({block: 'nearest'})")
+        # The actor can be walking in from the previous fixture. Wait for the
+        # visible desk sign and a hit on the robot itself before touching it.
+        sign = page.locator("#plates .islandsign", has_text="編集")
+        sign.wait_for(state="visible", timeout=30000)
+        assert not page.locator("#plates .islandsign", has_text="受付").count()
+        number = page.locator('#attncards [data-turn-session="pin-turn"] .turnnumber').inner_text()
+        assert page.locator('#plates [data-sess="pin-turn"] .turnnumber').inner_text() == number
+        assert not page.locator('#plates [data-sess="pin-work"]').count()
+        hit = page.wait_for_function("""() => {
+            const api=window.__scene3d, h=document.getElementById('scene3d').getBoundingClientRect();
+            const a=api.agents().find(a=>a.session==='pin-work'), p=a&&api.project(a.id);
+            if(!p || api.pick(p.left,p.top)!==a.id)return null;
+            const x=h.left+p.left,y=h.top+p.top;
+            return document.elementFromPoint(x,y)?.closest('#scene3d') && {x,y};
+        }""").json_value()
+        client.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [hit]})
+        try:
+            held = page.locator('#plates .plate.held[data-sess="pin-work"]')
+            held.wait_for(state="visible", timeout=3000)
+            assert held.locator(".nm").inner_text() == "編集中"
+            assert held.locator(".plateproject").inner_text() == "編集"
+        finally:
+            client.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+        page.wait_for_timeout(350)
+        assert not page.locator('#plates [data-sess="pin-work"]').count()
+        assert page.evaluate("() => !MINI && TERM?.session!=='pin-work'")
+    if not page.evaluate("() => WIDE"):
+        page.locator("#office_back").click()
+        hit = page.wait_for_function("""() => {
+            const scene=document.getElementById('scene3d'), r=scene.getBoundingClientRect(), api=window.__scene3d;
+            const a=api.agents().find(a=>a.session==='pin-work'), p=a&&api.project(a.id);
+            if(!p || api.pick(p.left,p.top)!==a.id)return null;
+            const x=r.left+p.left,y=r.top+p.top;
+            return scene.contains(document.elementFromPoint(x,y)) && {x,y};
+        }""").json_value()
+        page.touchscreen.tap(hit["x"], hit["y"])
+        page.wait_for_function("() => VIEW==='wait' && roomSelection()==='pin-work'")
+        assert not page.locator("#minicard").is_visible()
+        assert page.locator('#homeindex [aria-pressed="true"]').get_attribute("data-session") == "pin-work"
+        page.locator("#home_full").click()
+    legend = page.locator("#projectlegend button").filter(has_text="編集")
+    assert legend.locator(".projectinitial").inner_text() == "編"
+    assert legend.locator(".projectcount").inner_text() == "1人"
+    assert page.locator("#projectlegend button").evaluate_all("ns=>ns.every(n=>n.offsetHeight>=44)")
+    assert page.evaluate("""() => document.scrollingElement.scrollWidth===innerWidth
+        && ['#room','#projectlegend'].every(q=>{const n=document.querySelector(q);return n.scrollWidth<=n.clientWidth})""")
+    legend.click()
+    assert legend.get_attribute("aria-pressed") == "true"
+    assert page.locator("#roster .rchip").evaluate_all("ns=>ns.map(n=>n.dataset.sess)") == ["pin-work"]
+    if not page.evaluate("() => WIDE"):
+        page.locator("#tb_list").click()
+    assert page.locator("#list .projecttab .projectname").all_text_contents() == ["編集"]
+    assert page.locator("#attncards [data-turn-session]").count() == 0
+    assert page.evaluate("""() => document.scrollingElement.scrollWidth===innerWidth
+        && ['#room','#home','#projectlegend'].every(q=>{const n=document.querySelector(q);
+          return n.scrollWidth<=n.clientWidth})""")
+    client.detach()
+
+
 def _r104_polish_pins(page, label, sent, serve, device_id, secret):
     """R104-1: 残り8件。手元の許可文脈・更新待ち・入口1つ・定型1列・×2・名札の語・個別返信・状態1行。
     /instruct は呼び出し側の route が受け止める。時刻は必要な小区間だけ進め、最後に必ず戻す。"""
@@ -5376,7 +5993,8 @@ def _r104_polish_pins(page, label, sent, serve, device_id, secret):
       room:document.getElementById('officewin').getBoundingClientRect().bottom,
       roster:document.getElementById('topdock').getBoundingClientRect().top,
       cards:document.querySelectorAll('#room .attncard,#room #apvwrap').length })""")
-    check(bool(room and room["S"] >= 1 and room["n"] == 3 and room["ok"] == 3 and not room["bad"]
+    # R149: 部屋は 512×288（16:9）＝幅 390 の窓では ×0.75（端末の画素へそろえた倍率）。それより小さく落ちていないことを見る
+    check(bool(room and room["S"] >= 0.75 and room["n"] == 3 and room["ok"] == 3 and not room["bad"]
                and clear["ok"] and fit["roster"] >= fit["room"] - 1 and fit["cards"] == 0),
           "390×844は全員が部屋に見える・下に人の一覧・許可と質問はホーム", (room, clear, fit))
 
@@ -5542,7 +6160,7 @@ def _r104_polish_pins(page, label, sent, serve, device_id, secret):
         const q = sessionAgent('bot-mailbox'), r = sessionAgent('bot-nippou');
         const out = { isBot: isBot(q) && isBot(r) && !isBot(sessionAgent('e2e-r104-w')), term: canTermFor(q) && canTermFor(r), dlg: canDlgFor(q) || canDlgFor(r),
                       quick: quickForSheet(q).length + quickForSheet(r).length + quickForCard(q).length };
-        setView('wait', true); await wait(150);
+        setView('list', true); await wait(150);
         const row = document.querySelector('#list .recentrow[data-sess="bot-nippou"]'); if (row) row.click(); await wait(300);
         const sheet = document.getElementById('sheetwrap');
         out.rowOpensRecord = !!row && !sheet.classList.contains('open') && !!TERM && TERM.session === 'bot-nippou';
@@ -5603,7 +6221,7 @@ def _r104_polish_pins(page, label, sent, serve, device_id, secret):
     ok, why, session, text = _verify(sent[before], device_id, secret) if got else (False, "no-request", "", "")
     if got:
         page.wait_for_function("() => !SENDING && !NEXT_BUSY", timeout=3000)
-    check(inline["view"] == "wait" and inline["sess"] == idle["session"] and inline["visible"]
+    check(inline["view"] == ("wait" if page.evaluate("() => WIDE") else "list") and inline["sess"] == idle["session"] and inline["visible"]
           and inline["line"] == inline["expected"] and inline["nested"] == 0
           and confirm["rows"] == 1 and "続けて" in confirm["text"] and unsent and cancelled
           and ok and session == idle["session"] and text == "続けてください" and len(sent) == before + 1
@@ -5845,9 +6463,9 @@ def _b1_pins(page, label, sent, serve, device_id, secret):
       const pe = officeAgents(LAST_OFFICE).find(x => x.session === 'e2e-b1-pb');
       return { tag: (c.querySelector('.ktag .kw') || {}).textContent, head: (c.querySelector('.attnkind') || {}).textContent,
         age: (c.querySelector('.attnage') || {}).textContent, chip: chip ? (chip.querySelector('.skw') || {}).textContent : null,
-        listSt: lc ? (lc.querySelector('.recentline') || {}).textContent.trim() : null, expectedLine:recentLine(e),
+        inTurn:c.dataset.turnSession===e.session && !!c.querySelector('.turnnumber'), duplicate:!!lc,
         say: sayText(e), sayPerm: sayText(pe), permHead: askSummary(pe) }; }""")
-    if (wd["tag"] == wd["chip"] == "質問" and wd["listSt"] == wd["expectedLine"] and wd["head"] == "質問への回答・5分" and wd["age"] == "5分"
+    if (wd["tag"] == wd["chip"] == "質問" and wd["inTurn"] and not wd["duplicate"] and wd["head"] == "質問への回答・5分" and wd["age"] == "5分"
             and wd["head"] in wd["say"] and "止まっています" not in wd["say"] and "次の指示を待っています" not in wd["say"]
             and wd["permHead"] in wd["sayPerm"]):
         print(f"  ✓ B1 {label}: 同じ人の札・チップが「{wd['tag']}」・見出しと共通規則の最近の行「{wd['head']}」・吹き出しも同じ語")
@@ -6388,6 +7006,13 @@ def _shape_pins(p, base_url, cred, device_id, secret, only=None):
                     ng += _r104_polish_pins(page, label, sent, serve, device_id, secret)
                 if (w, h) in ((390, 844), (375, 667), (844, 390)):
                     ng += _b2_pins(page, label, serve, (w, h) == (390, 844))
+                if (w, h) in ((390, 844), (890, 626)):
+                    _r141_room_pin(page, serve)
+                if (w, h) in ((390, 844), (375, 667), (360, 780), (844, 390)):
+                    _home_deck_pin(page, serve)
+                if (w, h) in ((390, 844), (390, 664), (375, 667), (360, 780), (466, 678),
+                              (844, 390), (568, 320), (667, 325)):
+                    _term_window_pin(page, serve, (w, h) in ((390, 844), (375, 667), (360, 780), (844, 390)))
                 if errors:
                     print(f"  ✗ R99-P4-5 {label}: console/page error: {errors[:3]}")
                     ng += 1
@@ -6467,12 +7092,15 @@ def _en_pin(p, base_url, cred, token):
                 why = []
                 if qo["sess"] != "e2e-attn-0001" or len(qo["opts"]) != 3 or not all(o["ok"] for o in qo["opts"]):
                     why.append(f"カードの選択肢が見えない／当たらない（sess={qo['sess']}・{[(o['label'], o['ok']) for o in qo['opts']]}）")
+                if (page.locator("#homeindex .attention .homegroupname").inner_text() != "Your turn"
+                        or page.locator("#homecards .homewrite").first.inner_text() != "Write…"):
+                    why.append("顔の目次か指示ボタンの言葉が英語でない")
                 if "Your turn " not in qo.get("nav", ""):
                     why.append(f"カードの題が英語でない（{qo.get('nav')!r}）")
                 words = [x["text"] for x in chips["chips"]]
                 if not any("Allow" in t for t in words) or not any("Ask" in t for t in words) or chips["bang"]:
                     why.append(f"右上のチップが英語の語でない（{words}）")
-                page.locator("#tb_office").click()
+                page.locator("#home_full").click()
                 page.wait_for_timeout(200)
                 if page.evaluate(_ROOM_ALL_JS)["bad"]:
                     why.append("部屋の窓で見えないロボが居る")
@@ -6570,6 +7198,16 @@ def _r122_office_modes_body(p, base_url, cred):
                     good=good and any('/u/'+parts.get('b3','')+'/pwa/boot3d.js' in u for u in requests)
                 elif case in ('default','corrupt'):
                     good=good and requested_3d and versioned
+                    if case=='default':
+                        # R135: 3D は人と机の範囲を窓いっぱいに（IsoScene の frame "fill"）・窓は部屋の形（29:20）＝地でない画素の外接矩形が
+                        # 窓の幅と高さの 9 割以上。以前（R77 の balanced・下の余白 .17・正方形に近い窓）は 390×844 で高さの 6 割台だった。
+                        fill3d=_r135_3d_fill(page)
+                        if not fill3d['ok']:
+                            print(f"  ✗ R135 3D: 部屋が窓を埋めない: {fill3d}")
+                            ng+=1
+                        else:
+                            shape_note = "許可のカードが出ている間＝窓は残りの丈いっぱい" if fill3d['apv'] else "29:20"
+                            print(f"  ✓ R135 3D: 窓 {fill3d['win']}（{shape_note}）を部屋が埋める（幅 {fill3d['fx']:.0%}・高さ {fill3d['fy']:.0%}）")
                     page.evaluate("()=>setOfficeMode('pixel')")
                     page.wait_for_function("()=>SCENE3D==='ready'&&window.__scene3d.mode==='pixel'",timeout=30000)
                     good=good and page.evaluate("()=>localStorage.getItem('aioffice.officeMode')==='pixel'")
@@ -6643,34 +7281,48 @@ def main(argv):
                     return 1
                 print("  ✓ 部屋の canvas が描画された（Worker配信のESM・ドット絵）")
 
+                # 遅い回（負荷の高い機）は、ここまでに P7 の push から 180 秒を超えて同期切れになる＝保存の札の対象が 0 件になって偽の赤が出た
+                # （2026-12-04 に 2 回）。形状の節と同じく、中継の status を刻み直してから測る（同期切れそのものは R102-6 の節が別に見る）
+                why = _refresh_relay(base_url, token)
+                if why:
+                    print(f"  - 中継の status を刻み直せない（{why}）")
+                else:
+                    page.evaluate("() => { try { poll(); } catch (_) {} }")
+                    page.wait_for_timeout(600)
                 # R103-2a: 「送っても即座には届かない」相手をオフィスのロスター帯とあなた待ち一覧で見分けられること。
                 # 併せて **working には出さない**（心拍は待機ループ中しか打たないので working は
                 # 必ず listening:false になる＝そこに出すと忙しい社員全員に誤警告）。
                 page.wait_for_selector("#attncards .attncard", state="attached", timeout=20000)
                 page.wait_for_timeout(600)
-                # R122で構成が変わった。保存の札はホームの本人の最近行で見せる。
+                # R122で構成が変わった。保存の札は一覧の本人の行で見せる。
                 # あなたの番の札、次の操作で届く意味、稼働中への誤警告と休憩中の札を出さない条件は守る。
                 page.locator("#tb_wait").click()
                 page.wait_for_timeout(200)
                 mute = page.evaluate("""() => {
                   const home=document.getElementById('home'), hr=home.getBoundingClientRect(),
                     tabs=document.getElementById('tabbar').getBoundingClientRect(), before=home.scrollTop;
-                  const visible=n=>{if(!n)return false;n.scrollIntoView({block:'nearest'});
+                  const visible=n=>{if(!n)return false;
+                    if(!WIDE)n.closest('#attnwrap [data-turn-session]')?.scrollIntoView({inline:'start',block:'nearest'});
+                    n.scrollIntoView({block:'nearest'});
                     const r=n.getBoundingClientRect(), h=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
                     return r.width>0&&r.height>0&&r.top>=hr.top-1&&r.bottom<=Math.min(hr.bottom,tabs.top)+1
                       &&r.left>=0&&r.right<=innerWidth+1&&!!h&&(h===n||n.contains(h));};
-                  const rows=[...document.querySelectorAll('#list .recentrow[data-sess]')];
-                  const rowOf=e=>rows.find(n=>n.getAttribute('data-sess')===e.session);
+
                   const agents=recentAgents(LAST_OFFICE), saved=agents.filter(e=>e.state!=='resting'&&deliveryState(e,{offline:OFFLINE,stalled:STALE})==='saved');
                   const chips=[...document.querySelectorAll('#attncards .dchip.mute')];
                   const inAttn=chips.some(visible);
-                  const savedRows=saved.map(e=>{const row=rowOf(e),chip=row&&row.querySelector('.dchip.dstate-saved.mute');
-                    return {session:e.session,rowSession:row&&row.getAttribute('data-sess'),visible:visible(chip),
+                  const savedRows=saved.map(e=>{
+                    setView(needsAttn(e)||needsAttn(sessionAgent(e.session))?'wait':'list',true);
+                    const row=[...document.querySelectorAll('#list [data-sess], #attncards [data-turn-session]')]
+                      .find(n=>n.offsetHeight && (n.dataset.turnSession||n.dataset.sess)===e.session),chip=row&&row.querySelector('.dchip.dstate-saved.mute');
+                    return {session:e.session,rowSession:row&&(row.dataset.turnSession||row.dataset.sess),visible:visible(chip),
                       text:chip&&chip.textContent,title:chip&&chip.title};});
                   const busy=agents.filter(e=>e.state==='working'&&e.listening===false&&!needsAttn(e));
+                  setView('list',true);
+                  const rowOf=e=>[...document.querySelectorAll('#list .recentrow')].find(n=>n.dataset.sess===e.session);
                   const busySeen=busy.filter(rowOf).length;
                   const busyMuted=busy.some(e=>{const row=rowOf(e);return !!row&&!!row.querySelector('.dchip.mute');});
-                  home.scrollTop=before;
+                  setView('wait',true);home.scrollTop=before;
                   return {chips:chips.length,inAttn,savedRows,savedExpected:saved.length,
                     inRecent:savedRows.length>0&&savedRows.every(r=>r.session===r.rowSession&&r.visible
                       &&/保存|Saved/.test(r.text||'')&&/保存|saved/i.test(r.title||'')&&/次.*操作.*届|next.*action/i.test(r.title||'')),
@@ -6682,6 +7334,7 @@ def main(argv):
                 qo = page.evaluate(
                     """() => {
                       const card = document.querySelector('#attncards .attncard[data-kind="question"]');
+                      if (!WIDE && card) card.scrollIntoView({inline:'start',block:'nearest'});
                       const opts = [...(card ? card.querySelectorAll('.qopt') : [])].map(n => {
                         n.scrollIntoView({ block: 'nearest' });
                         const r = n.getBoundingClientRect();
@@ -6727,7 +7380,7 @@ def main(argv):
                 else:
                     print(f"  ✗ 通知が未購読なのに案内が出ない（❗が一生届かない）: {hint}")
                     ng += 1
-                page.locator("#tb_office").click()
+                page.locator("#home_full").click()
                 page.wait_for_timeout(200)
 
                 # R86-I: 「どのロボが誰か」＝名札とバッジが**全員ぶん一意**であること。
@@ -6775,7 +7428,7 @@ def main(argv):
                     ng += 1
 
                 if (mute["inAttn"] and mute["inRecent"] and mute["savedExpected"] == len(mute["savedRows"])):
-                    print(f"  ✓ R103-2a ホームの本人の最近行とあなたの番で保存が分かる（"
+                    print(f"  ✓ R103-2a 一覧の本人の行とあなたの番で保存が分かる（"
                           f"最近{mute['savedExpected']}件・次の操作で届く意味を維持）")
                 else:
                     print(f"  ✗ 本人の最近行かあなたの番に保存の札が出ない／意味が欠ける: {mute}")
@@ -6788,7 +7441,7 @@ def main(argv):
                 else:
                     print(f"  ✗ 稼働中に誤って📴を出している: {mute}")
                     ng += 1
-                page.locator("#tb_office").click()
+                page.locator("#home_full").click()
                 page.wait_for_timeout(200)
 
                 stats = None
@@ -6808,28 +7461,29 @@ def main(argv):
                     print(f"  ✗ drawCalls 上限超過: {stats}")
                     ng += 1
 
-                # R122-P3: ここからは選んだドット絵の既存の門。整数倍の実寸で置き、引き伸ばさない。
-                # 既定3Dと両者の切替は _r122_office_modes で別に検査する。
+                # R122-P3: ここからは選んだドット絵の既存の門。既定3Dと両者の切替は _r122_office_modes で別に検査する。
+                # R135→R148: 部屋は ×1（512×288＝1 ドット 1 画素）で描き、CSS で窓を埋める倍率（roomFit・非整数あり）へ拡大する＝pixelated（近傍補間＝にじまない）・
+                # WebGL 無し。以前の門（整数倍の実寸で置き、引き伸ばさない）は R135 で置き換えた（整数倍だけでは開いた Duo の窓で ×1 に落ちた）。
                 px = page.evaluate(
                     """() => {
                         const c = document.querySelector('#scene3d canvas');
                         if (!c) return null;
                         const r = c.getBoundingClientRect();
                         const st = window.__scene3d.stats();
-                        return {w: c.width, h: c.height, cssW: Math.round(r.width), cssH: Math.round(r.height),
-                                scale: st.scale, gl: !!(c.getContext('webgl2') || c.getContext('webgl')),
+                        return {w: c.width, h: c.height, cssW: r.width, cssH: r.height,
+                                scale: st.scale, css: st.cssScale, fit: st.fit, gl: !!(c.getContext('webgl2') || c.getContext('webgl')),
                                 render: getComputedStyle(c).imageRendering};
                     }""")
                 if not px:
                     print("  ✗ 部屋の canvas が無い")
                     ng += 1
-                elif not (px["scale"] in (1, 2, 3, 4) and px["w"] == 184 * px["scale"] and px["h"] == 160 * px["scale"]
-                          and px["cssW"] == px["w"] and px["cssH"] == px["h"] and not px["gl"]
+                elif not (px["scale"] == 1 and px["w"] == 512 and px["h"] == 288 and isinstance(px["css"], (int, float)) and px["css"] >= 0.5
+                          and abs(px["cssW"] - 512 * px["css"]) <= 1 and abs(px["cssH"] - 288 * px["css"]) <= 1 and not px["gl"]
                           and px["render"] == "pixelated"):
-                    print(f"  ✗ 部屋が整数倍の実寸のドット絵でない（引き伸ばし・WebGL・にじみ）: {px}")
+                    print(f"  ✗ 部屋が ×1 の canvas を窓を埋める倍率で拡大したドット絵でない（倍率・WebGL・にじみ）: {px}")
                     ng += 1
                 else:
-                    print(f"  ✓ 部屋はドット絵（×{px['scale']}・{px['w']}×{px['h']} を実寸・pixelated・WebGL 無し）")
+                    print(f"  ✓ 部屋はドット絵（512×288 を ×{px['css']:.2f} に拡大・pixelated・WebGL 無し）")
 
                 # R99-P4-L1（本人「しっかりアバターが動くように」）: 「ロボの動き」の 3 択と OS の「視差効果を減らす」が
                 # 部屋の止め絵／動きを本当に切り替える（iPhone で視差効果を減らすが ON だと丸ごと止まり、外す口が無かった）。
@@ -6865,6 +7519,24 @@ def main(argv):
                     ng += 1
                 else:
                     print("  ✓ 「ロボの動き」: 端末の設定（視差効果を減らすで止まる）／動かす（それでも動く）／止める が効く・散歩（暮らし）は既定で入る")
+                # R147 V2-d: 設定の「季節と時刻の小物」（Mac の ⚙ と同じ鍵）＝切ると部屋がその場で従い、鍵は "0"／出すと "1"。既定は出す
+                sn = page.evaluate("""() => {
+                    const s3 = window.__scene3d, r = {}, K = 'aioffice.seasonalDecor';
+                    const on = document.getElementById('sg_sn_on'), off = document.getElementById('sg_sn_off');
+                    r.buttons = !!on && !!off;
+                    if (!r.buttons) return r;
+                    markSeg();   // 印は設定の画面を開いた時に付く（setView('settings')）＝ここでは同じ関数を直に呼ぶ
+                    r.default = [s3.stats().seasonal, on.classList.contains('on'), off.classList.contains('on'), localStorage.getItem(K)];
+                    off.click(); r.off = [s3.stats().seasonal, on.classList.contains('on'), off.classList.contains('on'), localStorage.getItem(K)];
+                    on.click(); r.on = [s3.stats().seasonal, on.classList.contains('on'), off.classList.contains('on'), localStorage.getItem(K)];
+                    localStorage.removeItem(K);
+                    return r; }""")
+                if not (sn.get("buttons") and sn["default"] == [True, True, False, None] and sn["off"] == [False, False, True, "0"]
+                        and sn["on"] == [True, True, False, "1"]):
+                    print(f"  ✗ 設定の「季節と時刻の小物」が部屋と保存に効かない: {sn}")
+                    ng += 1
+                else:
+                    print("  ✓ 設定の「季節と時刻の小物」: 既定は出す・切ると部屋がその場で従い鍵は 0・戻すと 1（Mac の ⚙ と同じ鍵）")
                 greet = page.evaluate("""async () => {
                     const s3 = window.__scene3d, ags = s3.agents() || [];
                     const a = ags.find(x => !x.attention) || ags[0];
@@ -6931,7 +7603,7 @@ def main(argv):
                         plates: [...document.querySelectorAll('#plates .plate')]
                             .map(n => Math.round(n.getBoundingClientRect().height)),
                         robots: window.__scene3d.stats().robots,
-                        want: Math.min(PLATE_MAX, officeAgents(LAST_OFFICE).filter(needsAttn).length
+                        want: Math.min(4, officeAgents(LAST_OFFICE).filter(needsAttn).length
                             + (SEL && !needsAttn(sessionAgent(SEL.session) || SEL) ? 1 : 0)),
                         words: [...document.querySelectorAll('#plates .plate .pkind')].map(n => n.textContent),
                         rosterH: (() => { const c = document.querySelector('#roster .rchip');
@@ -7002,7 +7674,7 @@ def main(argv):
                 page.evaluate("() => { closeRes(); closeSettings(); }")
                 page.wait_for_timeout(300)
 
-                # R122-P2: 骨格ピン＝部屋は独立した窓・officeタブはスクロールしない・会話・オフィス・設定の3タブ。
+                # R122-P2: 骨格ピン＝部屋は独立した窓・officeタブはスクロールしない・ホーム・一覧・設定の3タブ。
                 # ロスターは上部帯、次の一手はタブの上、あなた待ちは先頭1件＋専用の縦一覧。
                 skel = page.evaluate(
                     """() => {
@@ -7016,7 +7688,7 @@ def main(argv):
                             ch: r ? Math.round(r.height) : 0,
                             iw: innerWidth, ih: innerHeight,
                             scrollable: document.scrollingElement.scrollHeight > innerHeight + 1,
-                            tabs: document.querySelectorAll('#tabbar button').length,
+                            tabs: [...document.querySelectorAll('#tabbar button')].filter(n=>n.offsetHeight).length,
                             dockBottom: dr ? Math.round(dr.bottom) : -1,
                             nextTop: next ? Math.round(next.getBoundingClientRect().top) : -1,
                             nextBottom: next ? Math.round(next.getBoundingClientRect().bottom) : -1,
@@ -7037,7 +7709,7 @@ def main(argv):
                     ng += 1
                 else:
                     print("  ✓ officeタブは一切スクロールしない")
-                # R103-2a: 会話／オフィス／設定の3タブを固定する。
+                # R103-2a: ホーム／一覧／設定の3タブを固定する。
                 if skel["tabs"] != 3 or skel["statbar"] or skel["hstats"] < 2:
                     print(f"  ✗ ヘッダー統合/タブ3つの骨格が不正: {skel}")
                     ng += 1
@@ -7046,7 +7718,7 @@ def main(argv):
                 r82 = page.evaluate(
                     """() => ({
                         ttl: (document.querySelector('.hdr2 .ttl')||{}).textContent || '',
-                        tabIds: [...document.querySelectorAll('#tabbar > button')].map(n => n.id),
+                        tabIds: [...document.querySelectorAll('#tabbar > button')].filter(n=>n.offsetHeight).map(n => n.id),
                         runTab: !!document.getElementById('tb_run'),
                         runSetting: !!document.querySelector('#setwrap #st_run_btn'),
                         launchSetting: !!document.querySelector('#setwrap #st_ln_btn'),
@@ -7055,15 +7727,15 @@ def main(argv):
                 if "E2Eオフィス" not in r82["ttl"]:
                     print(f"  ✗ ヘッダーにオフィス名が出ない: {r82['ttl']}")
                     ng += 1
-                elif (r82["runTab"] or r82["tabIds"] != ["tb_wait", "tb_office", "tb_set"]
+                elif (r82["runTab"] or r82["tabIds"] != ["tb_wait", "tb_list", "tb_set"]
                       or not r82["runSetting"] or not r82["launchSetting"]):
-                    print(f"  ✗ 会話・オフィス・設定の3タブ／設定の実行・起動が不正: {r82}")
+                    print(f"  ✗ ホーム・一覧・設定の3タブ／設定の実行・起動が不正: {r82}")
                     ng += 1
                 elif "Claude" not in r82["provider"]:
                     print(f"  ✗ 状態の残り枠がピン留めプロバイダ(Claude)でない: {r82['provider'][:40]}")
                     ng += 1
                 else:
-                    print("  ✓ R103-2a/R104骨格（会話・オフィス・設定の3タブ・設定に実行／プロジェクト起動・状態の残り枠はClaude）")
+                    print("  ✓ R103-2a/R104骨格（ホーム・一覧・設定の3タブ・設定に実行／プロジェクト起動・状態の残り枠はClaude）")
                 # プロバイダ切替: リソースシートのチップでCodexへピン→状態の残り値が追随。
                 page.evaluate("openRes()")
                 page.wait_for_timeout(400)
@@ -7273,6 +7945,10 @@ def main(argv):
                     else:
                         print("  ✓ 定型文チップ（Mac保存→スマホ同期）")
                         ng += _r87_dialog_pins(page)
+                        # 同期切れの間は send() が確認の窓を出して /instruct が飛ばない＝「入力欄の送信が違う」の偽の赤（遅い回で 2 回）。先に刻み直す
+                        _refresh_relay(base_url, token)
+                        page.evaluate("() => { try { poll(); } catch (_) {} }")
+                        page.wait_for_timeout(600)
                         ng += _r100_term_pins(page, device_id, secret)
                         ng += _r103_term_action_pins(page, device_id, secret)
 

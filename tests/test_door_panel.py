@@ -501,24 +501,22 @@ class MuteNotifyTest(unittest.TestCase):
         self.assertEqual([t for t, _ in out], ["⏳ bot-quiet1 が 61分 待っています"], "解いた後の次の段で鳴らない")
 
     def test_morning_report_is_not_rung_by_a_muted_bot(self):
+        """R143-S1a-3: 朝の通知はボス（office_boss.morning_report）。消音の Bot の相談だけでは鳴らさない（名簿の写しの quiet＝
+        _quiet_sessions と同じ集合）・消音でない Bot の相談は数える（件数だけ＝名前は載らない）。"""
         o = self.office
-        home = Path(tempfile.mkdtemp(prefix="door_panel_morning_"))
-        self.addCleanup(shutil.rmtree, home, ignore_errors=True)
-        for p in (mock.patch.object(o, "_HOME", home), mock.patch.object(o, "DAILY_DIR", home / "daily"),
-                  mock.patch.dict(os.environ, {"OFFICE_TIMELINE": "1"}), mock.patch.object(o, "office_lang", return_value="ja")):
-            p.start()
-            self.addCleanup(p.stop)
-        now = datetime(2026, 9, 7, 8, 30).timestamp()
-        o.office_timeline.mark_seen(home, datetime(2026, 9, 6, 18).timestamp())
-        db = o.office_timeline._connect(home / o.office_timeline.DB_FILE)
-        self.addCleanup(db.close)
         row = {"projectId": "p-bot", "session": "bot-quiet1", "vendor": "bot", "disp": "郵便受け", "question": "送ってよい？",
-               "ask": {"tool": "office_ask", "kind": "question", "ts": now - 600}}
-        self.assertIsNone(o.build_morning_report({"roster": [row], "employees": [dict(row, muted=True)]}, now),
-                          "消音の Bot の相談だけで朝のまとめが鳴った")
-        report = o.build_morning_report({"roster": [row], "employees": [dict(row, muted=False)]}, now)
-        self.assertIsNotNone(report, "消音でない Bot の相談で朝のまとめが鳴らない")
-        self.assertIn("郵便受け", report[1])
+               "attention": True, "ask": {"tool": "office_ask", "kind": "question", "min": 10}}
+        for muted, rings in ((True, False), (False, True)):
+            with self.subTest(muted=muted), mock.patch.object(
+                    o, "office_json", return_value={"roster": [row], "employees": [dict(row, muted=muted)]}):
+                copy = o._boss_office()
+                self.assertEqual([r["quiet"] for r in copy["roster"] + copy["employees"]], [muted, muted])
+                report = o.office_boss.morning_report(
+                    {"office": copy, "lang": "ja", "finished": {"ok": True, "why": "", "items": []}}, time.time())
+                self.assertEqual(report is not None, rings, "消音の Bot の相談だけで朝の通知が鳴った／消音でない Bot で鳴らない")
+                if report:
+                    self.assertIn("あなたの番は 1 件", report[1])
+                    self.assertNotIn("郵便受け", report[1])
 
     def notes(self):
         return self.notify.read_text(encoding="utf-8").splitlines() if self.notify.exists() else []
@@ -577,7 +575,10 @@ class ScreenWiringTest(unittest.TestCase):
     def test_every_mac_style_attaches_the_muted_set_right_after_building_the_world(self):
         for style in ("app", "cockpit", "iso", "pixel"):
             src = (ROOT / "ui" / style / "index.js").read_text(encoding="utf-8")
-            self.assertRegex(src, r"built = buildWorld\((\w+)\);\s*\n\s*built\.muted = mutedSessions\(\1\);", style)
+            # app は共有する状態の入れ物（state.built）に置く＝R142-S1-A1-0 で本体を割った。作った直後に付ける決まりは同じ
+            # R147: 3D と帯は待機場所を描かない＝wait の人を机へ読み替える包み（deskViewWorld）を通す。包みの有無は様式ごとに名指し
+            wrap = r"deskViewWorld\(buildWorld\((\w+)\)\)" if style in ("iso", "pixel") else r"buildWorld\((\w+)\)"
+            self.assertRegex(src, r"built = " + wrap + r";\s*\n\s*(?:state\.)?built\.muted = mutedSessions\(\1\);", style)
 
     def test_the_phone_bundle_is_untouched(self):
         """消音は Mac の音と通知だけ: スマホの束（ui/core の world・kind と ui/pwa）は muted を読まない（Push は Worker が決める・R130 で）。"""

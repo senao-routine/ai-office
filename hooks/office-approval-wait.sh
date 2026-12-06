@@ -212,6 +212,9 @@ if rec["level"] in ("review", "mac"):
     rec["tags"] = tags                   # R102-2: 画面で目立たせる警告（cwd の外・書く・台本…）・R103-1: mac の段も
 
 HOOK_AUDIT = os.path.join(home, ".claude", "office_approvals_hook.jsonl")
+# R142-S1-0 ②: Mac の画面の入口の記号（回答ファイルの via → decide の監査の行）。表示と計数のためで認証ではない（決定には使わない）。
+# 正本は server/office_funnel.py の APPROVAL_VIA（この写しと同じことを tests/test_approval_hook.py が見る）。表に無い値・local 以外の答えは写さない
+VIA_OK = ("app-key", "app-click", "app-armed")
 
 def hook_audit(row):
     """hook 側の監査 1 行（daemon の監査と askId で突合）。本文は書かない。best effort。"""
@@ -505,6 +508,9 @@ try:
                 row = {"ev": "decide", "src": str(src)[:8], "decision": out["behavior"], "reason": why}
                 if src == "remote":
                     row["mode"] = mode_of(r)             # R114: Face ID（sig）かタップ（tap）か
+                via = r.get("via")
+                if src == "local" and isinstance(via, str) and via in VIA_OK:
+                    row["via"] = via                     # R142-S1-0 ②: 画面の入口（数字キー・クリック・2 回押しの 1 回目）
                 hook_audit(row)
                 log("decide %s" % out.get("behavior"))
                 print(json.dumps({"hookSpecificOutput": {

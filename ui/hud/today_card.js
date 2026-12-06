@@ -41,10 +41,10 @@ export function dayLabel(day, lang) {
 /**
  * canvas に今日の 1 枚を描く（大きさも整える）。
  * @param {HTMLCanvasElement} canvas
- * @param {{ summary: ReturnType<import("../core/today.js").todaySummary>, room: HTMLCanvasElement|null, T: Function, lang: string,
+ * @param {{ summary: ReturnType<import("../core/today.js").todaySummary>, room: HTMLCanvasElement|null, portrait?: HTMLCanvasElement|null, T: Function, lang: string,
  *   tokensFrom?: Element }} ctx  tokensFrom＝色と字のトークンを読む要素（様式の根・既定は文書の根）
  */
-export function drawTodayCard(canvas, { summary, room, T, lang, tokensFrom = null }) {
+export function drawTodayCard(canvas, { summary, room, portrait = null, T, lang, tokensFrom = null }) {
   const { w: W, h: H } = TODAY_CARD;
   canvas.width = W;
   canvas.height = H;
@@ -72,7 +72,7 @@ export function drawTodayCard(canvas, { summary, room, T, lang, tokensFrom = nul
     roundRect(ctx, box.x + 1, box.y + 1, box.w - 2, box.h - 2, 15);
     ctx.clip();
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(room, Math.round(box.x + (box.w - dw) / 2), Math.round(box.y + (box.h - dh) / 2), dw, dh);
+    ctx.drawImage(room, Math.round(box.x + (box.w - dw) / 2), Math.round(box.y + (box.h - (summary.lead ? 84 : 0) - dh) / 2), dw, dh);
     ctx.restore();
   } else {
     ctx.fillStyle = c.faint;
@@ -100,17 +100,32 @@ export function drawTodayCard(canvas, { summary, room, T, lang, tokensFrom = nul
   ctx.fillStyle = c.line;
   ctx.fillRect(x, 192, right - x, 1);
 
+  if (summary.lead && portrait) {
+    const y = box.y + box.h - 75;
+    ctx.fillStyle = c.surface;
+    ctx.fillRect(box.x + 1, y - 8, box.w - 2, 78);
+    ctx.fillStyle = c.line;
+    ctx.fillRect(box.x + 20, y - 8, box.w - 40, 1);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(portrait, box.x + 24, y + 3, portrait.width * 3, portrait.height * 3);
+    ctx.fillStyle = c.soft; ctx.font = font(500, 17);
+    ctx.fillText(T("today_lead"), box.x + 112, y + 19);
+    ctx.fillStyle = c.ink; ctx.font = font(700, 24);
+    ctx.fillText(T("today_hours_value", num(summary.lead.hours)), box.x + 112, y + 50);
+  }
+
   const cells = [
     [num(summary.sessions), T("today_sessions")],
     [num(summary.answered), T("today_answered")],
     [num(summary.commits), T("today_commits")],
+    ...(Number.isInteger(summary.tested) ? [[num(summary.tested), T("today_tested")]] : []),
     [T("today_hours_value", num(summary.activeHours)), T("today_hours")],
     [num(summary.tools), T("today_tools")],
     ...(summary.bots > 0 ? [[num(summary.bots), T("today_bots")]] : []),   // Bot が居ない日は枠ごと出さない（0 を見せない）
   ];
   const colW = (right - x) / 2;
   cells.forEach(([value, label], i) => {
-    const cx = x + (i % 2) * colW, cy = 252 + Math.floor(i / 2) * 104;
+    const cx = x + (i % 2) * colW, cy = 252 + Math.floor(i / 2) * (cells.length > 6 ? 84 : 104);
     ctx.fillStyle = c.ink;
     ctx.font = font(700, 44);
     ctx.fillText(String(value), cx, cy);

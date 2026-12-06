@@ -135,7 +135,7 @@ class RelayAgentTest(unittest.TestCase):
         60 秒に 1 回まで・署名の通らない封筒（別の秘密）では進めない・ファイルは 0600。"""
         self._seed_device()
         before = ra.office.DEVICES_FILE.read_text(encoding="utf-8")
-        ra.office.post_instruction = lambda s, t, *, src: (True, "ok")
+        ra.office.post_instruction = lambda s, t, *, src, req_id=None: (True, "ok")
         self._mock([self._sign(text="一通目")])
         ra._process_items(ra._req("GET", "x/pull", "t")["items"])
         seen = json.loads(ra.office.DEVICES_SEEN_FILE.read_text(encoding="utf-8"))
@@ -281,9 +281,32 @@ class RelayAgentTest(unittest.TestCase):
         self.assertEqual(ra.pull_and_deliver("http://x", "t"), 1)   # tick1: 先頭1件だけ配達
         self.assertEqual(calls["ack"]["ids"], [1])                  # 配達したchunk分だけ ack
         self.assertIn(big + "1", self._inbox("relaytest-0001").read_text(encoding="utf-8"))
-        self.assertEqual(ra.pull_and_deliver("http://x", "t"), 1)   # tick2: 残り1件を配達（ロストなし）
+        # R142-S2a: 受信箱は追記＝1 件目が届く前でも、次の tick で 2 件目が足される（合わせて 4000 字を超えても断らない＝
+        # 先の指示が長く届かない間に、後の指示が鮮度の窓を過ぎて捨てられることが無い。1 回に渡す量は hook が分ける）。
+        # 以前は単一スロットの上書きで 1 件目を消して「配達」していた
+        self.assertEqual(ra.pull_and_deliver("http://x", "t"), 1)   # 次の tick: 残り1件も受信箱へ（ロストなし）
         self.assertEqual(calls["ack"]["ids"], [2])
-        self.assertIn(big + "2", self._inbox("relaytest-0001").read_text(encoding="utf-8"))
+        doc = json.loads(self._inbox("relaytest-0001").read_text(encoding="utf-8"))
+        self.assertEqual([it["text"] for it in doc["items"]], [big + "1", big + "2"])   # 2 件とも・送った順
+
+    def test_r142_a_full_queue_leaves_the_envelope_for_the_next_tick(self):
+        """あふれの守り（未配達が多すぎる）に当たった封筒は、ack せず・nonce を焼かずに残し、受信箱が空いた次の tick で届く。"""
+        self._seed_device()
+        e1 = self._sign(session="relaytest-0001", text="一" * 60, nonce="1111" * 8)
+        e2 = self._sign(session="relaytest-0001", text="二" * 60, nonce="2222" * 8)
+        calls, _ = self._mock([e1], remove_on_ack=True)
+        with mock.patch.object(ra.office, "INBOX_QUEUE_MAX", 100):
+            self.assertEqual(ra.pull_and_deliver("http://x", "t"), 1)
+            self.assertEqual(calls["ack"]["ids"], [1])
+            calls, _ = self._mock([e2], remove_on_ack=True)
+            self.assertEqual(ra.pull_and_deliver("http://x", "t"), 0)    # 満杯＝残す
+            self.assertIsNone(calls["ack"], "満杯で断られた封筒を ack した＝指示が消える")
+            self.assertNotIn(f"{DID}:{'2222' * 8}", ra._NONCES)
+            self._inbox("relaytest-0001").unlink()                        # hook が配った
+            self.assertEqual(ra.pull_and_deliver("http://x", "t"), 1)
+        self.assertEqual(calls["ack"]["ids"], [1])
+        doc = json.loads(self._inbox("relaytest-0001").read_text(encoding="utf-8"))
+        self.assertEqual([it["text"] for it in doc["items"]], ["二" * 60])
 
     def test_replay_same_nonce_rejected(self):
         self._seed_device()
@@ -302,7 +325,7 @@ class RelayAgentTest(unittest.TestCase):
         env = self._sign(nonce="dead" * 8, text="重要指示")
         calls, _ = self._mock([env], remove_on_ack=False)                 # ack取りこぼしを模擬
 
-        def boom(session, text, *, src):
+        def boom(session, text, *, src, req_id=None):
             raise OSError("disk full")
         ra.office.post_instruction = boom
         self.assertEqual(ra.pull_and_deliver("http://x", "t"), 0)          # tick1: 障害→n=0
@@ -316,6 +339,46 @@ class RelayAgentTest(unittest.TestCase):
 
         self.assertEqual(ra.pull_and_deliver("http://x", "t"), 0)          # tick3: 同一item=リプレイ→drop
         self.assertEqual(calls["ack"]["ids"], [1])                        # 破棄のため ack はする（二重配達しない）
+
+    def test_r142_redelivery_after_a_crash_between_post_and_nonce_adds_nothing(self):
+        """R142-S2a: 受信箱は追記＝post の後・nonce を控える前に配達員が落ちると、再起動後の再配達で同じ指示が
+        受信箱に 2 回並んでいた。投函に封筒の鍵から作った req_id を渡す＝同じ封筒の組の再配達は足さない
+        （chunk の投函と R102-11 の「答えた要求はもう終わっている＝指示として配達」の 2 か所）。"""
+        class Crash(BaseException):
+            """post は済んだが nonce を控える前に落ちた（プロセスの死を模す＝どの except にも掛からない）。"""
+
+        real = ra.office.post_instruction
+
+        def crash_after_post(*a, **k):
+            real(*a, **k)
+            raise Crash()
+
+        answer = json.dumps({"aioffice": 1, "kind": "answer", "ask": "deadbeef", "text": "いったん止めて"},
+                            ensure_ascii=False, separators=(",", ":"))
+        for path, texts in (("chunk", ["一通目", "二通目"]), ("answer", [answer])):
+            with self.subTest(path=path):
+                self._inbox("relaytest-0001").unlink(missing_ok=True)
+                ra.office.HISTORY_FILE.unlink(missing_ok=True)
+                ra._NONCES.clear()
+                self._seed_device()
+                calls, _ = self._mock([self._sign(text=t) for t in texts])
+                ra.office.post_instruction = crash_after_post
+                try:
+                    with self.assertRaises(Crash):
+                        ra.pull_and_deliver("http://x", "t")
+                finally:
+                    ra.office.post_instruction = real
+                self.assertIsNone(calls["ack"])                                    # 落ちた＝ack も nonce も無い
+                self.assertEqual(ra._NONCES, {})
+                first = json.loads(self._inbox("relaytest-0001").read_text(encoding="utf-8"))["items"]
+                self.assertEqual(len(first), 1)
+                ra._NONCES.clear()                                                # 再起動（控えは書かれていない）
+                self.assertEqual(ra.pull_and_deliver("http://x", "t"), 1)          # 同じ封筒の再配達
+                again = json.loads(self._inbox("relaytest-0001").read_text(encoding="utf-8"))["items"]
+                self.assertEqual(again, first, "再配達で同じ指示が受信箱に二重に並んだ")
+                self.assertEqual(sorted(calls["ack"]["ids"]), list(range(1, len(texts) + 1)))
+                history = json.loads(ra.office.HISTORY_FILE.read_text(encoding="utf-8"))
+                self.assertEqual(len(history), 1, "同じ封筒の再配達で送信履歴を二度書いた")
 
     def test_nonce_persist_survives_restart(self):
         self._seed_device()
@@ -831,6 +894,30 @@ class RelayAgentTest(unittest.TestCase):
         self.assertEqual(d["err"], {"k": "api", "ago": 0})
         self.assertEqual((out["roster"][0]["err"], out["roster"][0]["permMode"]), ({"k": "ctx", "ago": 5}, "acceptEdits"))
 
+    def test_redact_wait_is_kind_number_and_time_only(self):
+        """R147 V2-a: 待ちの理由（wait）は、種類の enum と順番だけ。列の名前（lane＝外の道具が付けた名前）と
+        知らない鍵・知らない種類は落ちる。Bot の行（別の狭い表）には載らない。"""
+        snap = {"employees": [
+            {"session": "a", "state": "working", "wait": {"k": "turn", "n": 2, "lane": "verify-heavy", "pid": 500}},
+            {"session": "b", "state": "waiting", "wait": {"k": "quota", "at": 1800003600, "text": "limit"}},
+            {"session": "c", "state": "waiting", "wait": {"k": "idle", "n": 9}},
+            {"session": "d", "state": "waiting", "wait": {"k": "time"}},
+            {"session": "e", "state": "waiting", "wait": "idle"},
+            {"session": "f", "state": "waiting", "wait": {"k": "turn", "n": "2"}}],
+            "roster": [{"projectId": "p", "session": "a", "wait": {"k": "turn", "n": 2, "lane": "git"}}]}
+        out = ra._redact_office_for_relay(snap)
+        a_, b_, c_, d_, e_, f_ = out["employees"]
+        self.assertEqual(a_["wait"], {"k": "turn", "n": 2})
+        self.assertEqual(b_["wait"], {"k": "quota"})
+        self.assertEqual(c_["wait"], {"k": "idle"})
+        self.assertNotIn("wait", d_)
+        self.assertNotIn("wait", e_)
+        self.assertEqual(f_["wait"], {"k": "turn"})
+        self.assertEqual(out["roster"][0]["wait"], {"k": "turn", "n": 2})
+        self.assertNotIn("verify-heavy", json.dumps(out, ensure_ascii=False))
+        self.assertIn("wait", ra._ALLOW_ENTRY)
+        self.assertNotIn("wait", ra._ALLOW_DOOR_ENTRY)                # Bot の行（別の狭い表）には載せない
+
     def test_redact_title_default_pass_and_optout_strip(self):
         """R85-1: title（/renameのセッション名）は既定で中継へ通す（ユーザー裁定2026-08-26・
         Push本文にも同じ名前を出す）。OFFICE_RELAY_TITLES=0 なら根元遮断（lastSaidと同流儀）。"""
@@ -952,7 +1039,7 @@ class RelayAgentTest(unittest.TestCase):
         ra._post_action = lambda payload: (calls.append(payload) or {"ok": True, "state": "running"})
         posted = []
         real_post = ra.office.post_instruction
-        ra.office.post_instruction = lambda s, t, *, src: (posted.append((s, t)) or (True, "ok"))
+        ra.office.post_instruction = lambda s, t, *, src, req_id=None:(posted.append((s, t)) or (True, "ok"))
         try:
             act = {"aioffice": 1, "kind": "run", "recipe": "r_verify", "args": [],
                    "reqId": "req-unit0001"}
@@ -1008,7 +1095,7 @@ class RelayAgentTest(unittest.TestCase):
         ra._post_envelope = lambda url, env: (calls.append((url, env)) or {"ok": True, "state": "granted"})
         posted = []
         real_post = ra.office.post_instruction
-        ra.office.post_instruction = lambda s, t, *, src: (posted.append((s, t)) or (True, "ok"))
+        ra.office.post_instruction = lambda s, t, *, src, req_id=None:(posted.append((s, t)) or (True, "ok"))
         try:
             env1, it1 = self._apv_items("apv", "1" * 32, 41)
             env2, it2 = self._apv_items("enr", "2" * 32, 42)
@@ -1028,7 +1115,7 @@ class RelayAgentTest(unittest.TestCase):
         ra._post_envelope = lambda url, env: (calls.append((url, env)) or {"ok": True, "state": "granted"})
         posted = []
         real_post = ra.office.post_instruction
-        ra.office.post_instruction = lambda s, t, *, src: (posted.append((s, t)) or (True, "ok"))
+        ra.office.post_instruction = lambda s, t, *, src, req_id=None:(posted.append((s, t)) or (True, "ok"))
         try:
             body = {"aioffice": 1, "kind": "remote_set", "reqId": "5" * 32, "on": False}
             env = self._sign(session="rst-" + "5" * 32, text=json.dumps(body))
@@ -1054,7 +1141,7 @@ class RelayAgentTest(unittest.TestCase):
         ra._post_envelope = lambda url, env: (calls.append((url, env)) or {"ok": True, "state": "sealed"})
         posted = []
         real_post = ra.office.post_instruction
-        ra.office.post_instruction = lambda s, t, *, src: (posted.append((s, t)) or (True, "ok"))
+        ra.office.post_instruction = lambda s, t, *, src, req_id=None:(posted.append((s, t)) or (True, "ok"))
         try:
             body = {"aioffice": 1, "kind": "rekey", "step": "req", "reqId": "7" * 32}
             env = self._sign(session="rky-" + "7" * 32, text=json.dumps(body))
@@ -1713,7 +1800,7 @@ print(json.dumps(out, ensure_ascii=False))
     def test_r126_phone_instructions_name_the_relay_as_the_caller(self):
         self._seed_device()
         seen = []
-        ra.office.post_instruction = lambda s, t, *, src: (seen.append(src) or (True, "ok"))
+        ra.office.post_instruction = lambda s, t, *, src, req_id=None:(seen.append(src) or (True, "ok"))
         self._mock([self._sign(text="進めて")])
         ra._process_items(ra._req("GET", "x/pull", "t")["items"])
         self.assertEqual(seen, ["relay"])
@@ -1758,7 +1845,7 @@ print(json.dumps(out, ensure_ascii=False))
         ra._post_dialog = lambda payload: (calls.append(payload) or {"ok": True, "msg": "sealed"})
         posted = []
         real_post = ra.office.post_instruction
-        ra.office.post_instruction = lambda s, t, *, src: (posted.append((s, t)) or (True, "ok"))
+        ra.office.post_instruction = lambda s, t, *, src, req_id=None:(posted.append((s, t)) or (True, "ok"))
         try:
             env = self._dlg_env()
             items = [{"id": 21, "session": env["session"], "ts": int(time.time()),
@@ -2291,6 +2378,14 @@ class AllowlistRedactionTest(unittest.TestCase):
         self.assertNotIn("app", out)
         self.assertNotIn("app", ra._ALLOW_TOP)
 
+    def test_session_model_and_effort_stay_on_mac(self):
+        entry = {"session": "cx-00001", "model": "model-1", "effort": "xhigh"}
+        snap = {"employees": [entry], "roster": [dict(entry, sessions=[entry])]}
+        out = ra._redact_office_for_relay(snap)
+        for row in (out["employees"][0], out["roster"][0], out["roster"][0]["sessions"][0]):
+            self.assertNotIn("model", row)
+            self.assertNotIn("effort", row)
+
     def test_ai_title_stays_on_mac(self):
         """R123-A: 自動タイトル（会話から作られた文）は Mac の画面だけ＝中継には載らない。"""
         out = ra._redact_office_for_relay({"employees": [{"session": "s", "title": "決済", "aiTitle": "請求書の住所の直し"}],
@@ -2298,6 +2393,115 @@ class AllowlistRedactionTest(unittest.TestCase):
         self.assertNotIn("aiTitle", out["employees"][0])
         self.assertNotIn("aiTitle", out["roster"][0])
         self.assertIn("aiTitle", ra._LOCAL_ONLY_ENTRY)
+
+    def test_r144_s1b_agents_names_never_reach_the_relay(self):
+        """R144-M3-S1b（計画 3.6・N8）: agents の行にだけある名前（目印の文字列）は、本物の office_json を中継の伏字に通した
+        出力に出ない（RELAY_TITLES=0 でも）。employees の name は許可リストにある＝test_allowlist_covers_ui_and_pwa_field_reads
+        では漏れを検出できない＝この専用の試験。同じ別プロセス（中継の配達員と同じく relay_agent から office_json を組む）で、
+        overlay が働いていること（agents の待ちで state が waiting・agentsCli が真・pid はローカルだけ）と、office_config.json の
+        agentsOverlay:false が次の走査で効き、消せば戻ることも確かめる（本物の走査・CLI は起こさない＝一覧はフィクスチャ）。"""
+        mark = "s1b-agents-only-name-0042"
+        got = self._s1b_relay_run(mark, r'''
+scan("on")
+scan("no_titles", titles=False)
+put(json.dumps({"agentsOverlay": False}).encode("utf-8"))
+scan("off")
+put(None)
+scan("back")
+''')
+        for label in ("on", "no_titles", "off", "back"):
+            with self.subTest(scan=label):
+                self.assertNotIn(mark, got[label]["relay"])                  # 中継の出力に agents の名前が出ない
+                self.assertNotIn(mark, got[label]["raw"])                    # そもそも employees へ写さない
+                self.assertFalse(got[label]["relayPid"])                     # pid はローカルだけ
+        for label in ("on", "no_titles", "back"):
+            self.assertEqual((got[label]["state"], got[label]["agentsCli"], got[label]["pid"]),
+                             (["waiting"], True, [4242]), label)          # overlay は働いている（前提が崩れていない）
+        self.assertEqual((got["off"]["state"], got["off"]["agentsCli"], got["off"]["pid"]), (["working"], False, [None]))
+
+    def test_r144_s1b_unreadable_config_keeps_the_relay_scan_and_the_last_switch(self):
+        """R144-M3-S1b（差し戻し 1 の 1・中継の道）: 中継の配達員と同じく relay_agent から office_json を組む別プロセスで、
+        設定ファイルが読めない回（ディレクトリ）・不完全な UTF-8・JSON として壊れた回も走査は例外を出さずに続き、止め札は
+        このプロセスで直前に読めた値のまま（読めない回に勝手に有効へ戻さない）。"""
+        got = self._s1b_relay_run("s1b-agents-only-name-0043", r'''
+put(json.dumps({"agentsOverlay": False}).encode("utf-8"))
+scan("off")
+put(b'{"agentsOverlay": tr')
+scan("off_broken")
+put(b"\xff\xfe")
+scan("off_utf8")
+put("dir")
+scan("off_dir")
+put(json.dumps({"agentsOverlay": True}).encode("utf-8"))
+scan("on")
+put('{"agentsOverlay": true, "officeName": "x'.encode("utf-8") + b"\xe8\xa9")
+scan("on_utf8")
+put("dir")
+scan("on_dir")
+''')
+        for label in ("off", "off_broken", "off_utf8", "off_dir"):
+            self.assertEqual((got[label]["state"], got[label]["agentsCli"]), (["working"], False), label)
+        for label in ("on", "on_utf8", "on_dir"):
+            self.assertEqual((got[label]["state"], got[label]["agentsCli"]), (["waiting"], True), label)
+
+    def _s1b_relay_run(self, mark, body):
+        """R144-M3-S1b の別プロセスの走査（中継の配達員と同じく relay_agent から office_json を組む）。一時 HOME に transcript 1 本と
+        一覧のフィクスチャ（agents の待ち・名前は目印）を置き、body の scan(label)／put(設定の中身) を回して結果を返す。"""
+        import subprocess
+        import shutil
+        import sys
+        sid = "00000042-0000-4000-8000-000000000042"
+        script = r'''
+import json, os, sys
+root, home = sys.argv[1], sys.argv[2]
+sys.path.insert(0, os.path.join(root, "server"))
+import relay_agent as ra
+office = ra.office
+config = os.path.join(home, "office_config.json")
+out = {}
+def scan(label, titles=True):
+    office._invalidate_cache()
+    ra.RELAY_TITLES = titles
+    raw = office.office_json()
+    snap = ra._redact_office_for_relay(raw)
+    out[label] = {"relay": json.dumps(snap, ensure_ascii=False), "raw": json.dumps(raw, ensure_ascii=False),
+                  "state": [e["state"] for e in snap["employees"]], "pid": [e.get("pid") for e in raw["employees"]],
+                  "relayPid": any("pid" in e for e in snap["employees"] + snap["roster"]),
+                  "agentsCli": snap["sources"]["claude"]["agentsCli"]}
+def put(data):
+    if os.path.isdir(config):
+        os.rmdir(config)
+    elif os.path.exists(config):
+        os.remove(config)
+    if data == "dir":
+        os.mkdir(config)
+    elif data is not None:
+        with open(config, "wb") as f:
+            f.write(data)
+''' + body + r'''
+print(json.dumps(out, ensure_ascii=False))
+'''
+        with tempfile.TemporaryDirectory(prefix="r144_s1b_relay_") as tmp:
+            home = Path(tmp)
+            proj = home / ".claude" / "projects" / "-Users-test-s1b"
+            proj.mkdir(parents=True)
+            transcript = proj / (sid + ".jsonl")
+            shutil.copy(ROOT / "tests" / "fixtures" / "working_tool.jsonl", transcript)
+            now = time.time()
+            os.utime(transcript, (now - 10, now - 10))
+            agents = home / "agents.json"
+            agents.write_text(json.dumps([{"pid": 4242, "cwd": "/fixture/s1b", "kind": "interactive",
+                                           "startedAt": int(now * 1000) - 60000, "sessionId": sid, "name": mark,
+                                           "status": "waiting", "waitingFor": "permission prompt"}]), encoding="utf-8")
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("OFFICE_", "RELAY_"))}
+            env.update(HOME=str(home), OFFICE_HOME=str(home), OFFICE_DATA=str(home),
+                       OFFICE_CONFIG=str(home / "office_config.json"), OFFICE_FAKE_MAC_IDLE="0",
+                       OFFICE_AGENTS_CLI="1", OFFICE_AGENTS_FIXTURE=str(agents), OFFICE_SOURCES_CODEX="0",
+                       OFFICE_LANG="ja", OFFICE_OPENCLAW_FIXTURE=str(home / "missing-openclaw.json"))
+            r = subprocess.run([sys.executable, "-c", script, str(ROOT), str(home)], env=env,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        return json.loads(r.stdout.strip().splitlines()[-1])
 
     def test_detail_optout(self):
         orig = ra.RELAY_DETAIL

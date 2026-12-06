@@ -56,14 +56,14 @@ import px_sheet  # noqa: E402  （Pillow は main の中でだけ import する�
 NAMES = ["idle0", "idle1", "type0", "type1", "read0", "read1", "raise0", "raise1", "think0", "rest0",
          "rest1", "done0"] + [f"walk{d}{i}" for d in "SNE" for i in range(4)]
 VENDORS = ["claude", "codex", "openclaw"]
-W, H = 12, 16
+W, H = 24, 32
 HEXES = ["#101010", "#202020", "#303030", "#404040"]
 # 合成の木の印（名前と寸法の正本は pxtop の TOP_MARK_TILES と px_lint.MARK_SIZE_EXPORT の表＝ここはその合成の値）
 MARKS = {"call": "markCall", "warn": "markWarn", "done": "markDone", "wait": "markWait", "think": "markThink"}
 MARK_SIZES = {"markCall": [3, 7], "markWarn": [7, 7], "markDone": [7, 6], "markWait": [9, 7], "markThink": [9, 8]}
 DOOR = {"x": 150, "y": 156, "w": 18, "h": 4}
-GLASS_XY = (58, 16)
-OPENING = [108, 38, 12, 2]          # タイル内 x 50..61・行 22..23（足元＝框の行）
+GLASS_XY = (116, 32)
+OPENING = [216, 76, 24, 4]          # タイル内 x 100..123・行 44..47（足元＝框の行）
 # 描画のコードが直接描くタイル（load_cockpit が ui/cockpit の呼び出しの字面から読む形）
 DRAWN = {"floor": ["ui/cockpit/room.js:4"], "footstep": ["ui/cockpit/room.js:5"]}
 ROOM_JS = """import { PX_TILES } from "./tiles.js";
@@ -74,16 +74,16 @@ export function paintPrints() { return tileSprite("footstep"); }
 """
 
 
-def glass(open_x=50, open_w=12, from_row=22, fill="a"):
-    """64×26 のガラス（本物の glassWallDoor の形）。框は行 22..23 まで、行 24..25 は落ち影 'u'。
+def glass(open_x=100, open_w=24, from_row=44, fill="a"):
+    """64×26 のガラス（本物の glassWallDoor の形）。框は行 44..47 まで、行 24..25 は落ち影 'u'。
     行 from_row から下端まで、x open_x..open_x+open_w-1 が開口（透明）。"""
     rows = []
-    for r in range(26):
-        wall = fill if r < 24 else "u"
+    for r in range(52):
+        wall = fill if r < 48 else "u"
         if r >= from_row:
-            rows.append(wall * open_x + "." * open_w + wall * (64 - open_x - open_w))
+            rows.append(wall * open_x + "." * open_w + wall * (128 - open_x - open_w))
         else:
-            rows.append(wall * 64)
+            rows.append(wall * 128)
     return rows
 
 
@@ -124,11 +124,12 @@ def block(w, h, ch="a"):
 def base_values():
     """load_cockpit が返す形の、緑の基準（node を通さない純関数の検査に使う）。"""
     tiles = {name: block(w, h) for name, (w, h) in MARK_SIZES.items()}
-    tiles.update({"footstep": block(2, 2), "door": block(DOOR["w"], DOOR["h"]),
-                  "glassWallDoor": glass(), "glassWall": block(64, 26),
+    tiles.update({"footstep": block(4, 4), "door": block(DOOR["w"], DOOR["h"]),
+                  "glassWallDoor": glass(), "glassWall": block(128, 52),
                   "desk": block(4, 3, "b"), "monitorOff": block(2, 2), "monitorOn": block(2, 2, "b"),
-                  "floor": block(3, 3)})
+                  "sampleMonth": block(4, 5), "floor": block(3, 3)})
     return {
+        "details": {"MONTH_TILES": ["sampleMonth"], "BADGE_TILES": [], "DETAIL_SIZES": {"sampleMonth": [4, 5]}},
         "root": "(合成)", "node_error": None,
         "cells": {"PX_CELL_W": W, "PX_CELL_H": H, "PX_VENDORS": list(VENDORS),
                   "PX_CELLS": {v: {n: frame(vi, fi) for fi, n in enumerate(NAMES)} for vi, v in enumerate(VENDORS)}},
@@ -295,6 +296,7 @@ def write_tree(root, v, room_js=ROOM_JS):
     js("ui/core/pxroom.js", "".join(f"export const {k} = Object.freeze({json.dumps(v['pxroom'][k])});\n"
                                     for k in ("ROOM", "FURNITURE", "DOOR", "GLASS_OPENING"))
        + f"const ROOM_VENDORS = new Set({json.dumps(c['PX_VENDORS'] + ['other'])});\n")
+    js("ui/core/room_details.js", "".join(f"export const {k} = {json.dumps(val)};\n" for k, val in v["details"].items()))
     js("ui/core/pxtop.js", "".join(f"export const {k} = Object.freeze({json.dumps(v['pxtop'][k])});\n"
                                    for k in ("TOP_CELLS", "TOP_VENDORS", "TOP_MARK_TILES", px_lint.MARK_SIZE_EXPORT,
                                              *px_lint.PROP_TABLE_EXPORTS) if k in v["pxtop"]))
@@ -361,10 +363,10 @@ class PureChecks(unittest.TestCase):
 
     # ① 寸法
     def test_cell_width_mismatch(self):
-        self.assertRed(lambda v: v["cells"].update(PX_CELL_W=16), "①", "一致しない", "16×16")
+        self.assertRed(lambda v: v["cells"].update(PX_CELL_W=16), "①", "一致しない", "16×32")
 
     def test_robot_mismatch(self):
-        self.assertRed(lambda v: v["pxroom"]["ROOM"]["robot"].update(h=24), "①", "ROOM.robot=12×24")
+        self.assertRed(lambda v: v["pxroom"]["ROOM"]["robot"].update(h=24), "①", "ROOM.robot=24×24")
 
     def test_gen_mismatch_and_unreadable(self):
         self.assertRed(lambda v: v.update(gen={"W": 16, "H": 16}), "①", "gen_cells.py の W, H=16×16")
@@ -374,7 +376,7 @@ class PureChecks(unittest.TestCase):
     def test_one_frame_wrong_size(self):
         def short(v):
             v["cells"]["PX_CELLS"]["openclaw"]["rest1"][5] = "." * (W - 1)
-        self.assertRed(short, "②", "openclaw.rest1", "12×16 でない")
+        self.assertRed(short, "②", "openclaw.rest1", "24×32 でない")
 
     # ③ 動き・見分け
     def test_walk_standing_still(self):
@@ -624,30 +626,30 @@ class PureChecks(unittest.TestCase):
         return lambda v: v["tiles"]["PX_TILES"].update(glassWallDoor=rows)
 
     def test_glass_opening_shifted(self):
-        self.assertRed(self.set_glass(glass(open_x=40)), "⑥", "glassWallDoor", "一致しない", "x 50..61")
+        self.assertRed(self.set_glass(glass(open_x=80)), "⑥", "glassWallDoor", "一致しない", "x 100..123")
 
     def test_glass_opening_blocked(self):
-        self.assertRed(self.set_glass(block(64, 26)), "⑥", "glassWallDoor", "一致しない", "塞がっている")
+        self.assertRed(self.set_glass(block(128, 52)), "⑥", "glassWallDoor", "一致しない", "塞がっている")
 
     def test_glass_opening_widened(self):
-        self.assertRed(self.set_glass(glass(open_x=49, open_w=13)), "⑥", "左右 1 列", "x 49・62", "広い")
+        self.assertRed(self.set_glass(glass(open_x=99, open_w=25)), "⑥", "左右 1 列", "x 99・124", "広い")
 
     def test_glass_opening_shut_below_the_foot(self):
         # 足元の行（22..23）は開いていても、その下（24..25）に框が残っていれば赤（開口は下端まで）
         rows = glass()
-        rows[25] = "a" * 64
-        self.assertRed(self.set_glass(rows), "⑥", "行 25", "開口の列が通れない")
+        rows[51] = "a" * 128
+        self.assertRed(self.set_glass(rows), "⑥", "行 51", "開口の列が通れない")
 
     def test_glass_opening_open_above_the_foot_is_fine(self):
         # 開口が上（立面の扉口）へ続くのは正しい。その行でも左右 1 列は不透明なら緑
-        self.assertEqual(self.problems(self.set_glass(glass(from_row=8))), [])
+        self.assertEqual(self.problems(self.set_glass(glass(from_row=16))), [])
 
     def test_glass_opening_moved_in_pxroom(self):
         # 経路の開口だけ動かした（ドットは据え置き）＝人が框の絵を突き抜ける
-        self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=[100, 38, 12, 2]), "⑥", "一致しない", "x 42..53")
+        self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=[200, 76, 24, 4]), "⑥", "一致しない", "x 84..107")
 
     def test_glass_opening_out_of_tile(self):
-        self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=[110, 38, 12, 2]), "⑥", "収まらない")
+        self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=[220, 76, 24, 4]), "⑥", "収まらない")
 
     def test_glass_opening_not_exported(self):
         self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=px_lint.UNDEF), "⑥", "GLASS_OPENING",
@@ -664,40 +666,40 @@ class PureChecks(unittest.TestCase):
             {"id": "glassWall2", "tile": "glassWallDoor", "x": 0, "y": 60, "paint": "glass"}), "⑥", "glassWallDoor が 2 枚")
 
     def test_glass_opening_widened_right(self):
-        self.assertRed(self.set_glass(glass(open_x=50, open_w=13)), "⑥", "左右 1 列", "x 49・62", "行 22..23", "広い")
+        self.assertRed(self.set_glass(glass(open_x=100, open_w=25)), "⑥", "左右 1 列", "x 99・124", "行 44..47", "広い")
 
     def test_glass_opening_widened_above_only(self):
         # 開口が上（立面の扉口）へ続く行でだけ左の列が抜けた＝足元の行は合っていても絵の開口は広い
-        rows = punch(glass(from_row=8), [49], range(8, 22), ".")
-        self.assertRed(self.set_glass(rows), "⑥", "左右 1 列", "行 8..21", "広い")
+        rows = punch(glass(from_row=16), [99], range(16, 44), ".")
+        self.assertRed(self.set_glass(rows), "⑥", "左右 1 列", "行 16..43", "広い")
 
     def test_glass_shadow_in_opening_is_floor(self):
         # 統括の裁定: 'u'（落ち影）は開口の中に在ってよい＝通れる床（足元の行・その下の行のどちらでも緑）
-        self.assertEqual(self.problems(self.set_glass(punch(glass(), range(50, 62), range(24, 26), "u"))), [])
-        self.assertEqual(self.problems(self.set_glass(punch(glass(), range(50, 62), range(22, 26), "u"))), [])
+        self.assertEqual(self.problems(self.set_glass(punch(glass(), range(100, 124), range(48, 52), "u"))), [])
+        self.assertEqual(self.problems(self.set_glass(punch(glass(), range(100, 124), range(44, 52), "u"))), [])
 
     def test_glass_shadow_in_side_column_is_open(self):
         # 左右の列の 'u' は框ではない＝ドットの開口が広い（'.' と同じく赤）
-        self.assertRed(self.set_glass(punch(glass(from_row=8), [49], range(8, 24), "u")), "⑥", "左右 1 列",
-                       "行 8..23", "広い")
-        self.assertRed(self.set_glass(punch(glass(), [62], range(22, 24), "u")), "⑥", "左右 1 列", "行 22..23", "広い")
+        self.assertRed(self.set_glass(punch(glass(from_row=16), [99], range(16, 48), "u")), "⑥", "左右 1 列",
+                       "行 16..47", "広い")
+        self.assertRed(self.set_glass(punch(glass(), [124], range(44, 48), "u")), "⑥", "左右 1 列", "行 44..47", "広い")
 
     def test_glass_side_columns_below_the_frame_are_floor(self):
-        # 框より下（落ち影の行 24..25）は床＝左右の列が通れても緑（本物のタイルは x 49・62 の行 24..25 が 'u'）
-        self.assertEqual(self.problems(self.set_glass(punch(glass(), [49, 62], range(24, 26), "."))), [])
+        # 框より下（落ち影の行 24..25）は床＝左右の列が通れても緑（本物のタイルは x 99・124 の行 24..25 が 'u'）
+        self.assertEqual(self.problems(self.set_glass(punch(glass(), [99, 124], range(48, 52), "."))), [])
 
     def test_glass_opening_row_off_the_frame(self):
         # 経路の開口の行が框の行とずれた（開口は上へ続くので列は通れる＝行の突き合わせでだけ見つかる）
-        for y, last in ((37, 22), (39, 24)):
+        for y, last in ((74, 45), (78, 49)):
             def move(v, y=y):
-                v["tiles"]["PX_TILES"]["glassWallDoor"] = glass(from_row=8)
-                v["pxroom"]["GLASS_OPENING"] = [108, y, 12, 2]
-            self.assertRed(move, "⑥", f"最下行 {last}", "框の最下行", "23", "ずれている")
+                v["tiles"]["PX_TILES"]["glassWallDoor"] = glass(from_row=16)
+                v["pxroom"]["GLASS_OPENING"] = [216, y, 24, 4]
+            self.assertRed(move, "⑥", f"最下行 {last}", "框の最下行", "47", "ずれている")
 
     def test_glass_opening_touches_tile_edge(self):
         # 開口の左の框の列がタイルの外（c0=0）＝右端（c0+w=64）と同じく収まらない
-        self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=[58, 38, 12, 2]), "⑥", "x 0..11", "収まらない")
-        self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=[110, 38, 12, 2]), "⑥", "x 52..63", "収まらない")
+        self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=[116, 76, 24, 4]), "⑥", "x 0..23", "収まらない")
+        self.assertRed(lambda v: v["pxroom"].update(GLASS_OPENING=[220, 76, 24, 4]), "⑥", "x 104..127", "収まらない")
 
     # ③ 閾値の境界（px_lint が差の数字の正本＝tests/cockpit_cells.test.mjs はここを読む）
     def test_walk_diff_threshold(self):
@@ -708,7 +710,7 @@ class PureChecks(unittest.TestCase):
             return mut
         self.assertRed(diff(px_lint.MIN_WALK_DIFF - 1), "③", "walkS0→walkS1", f"{px_lint.MIN_WALK_DIFF - 1} ドット")
         self.assertEqual(self.problems(diff(px_lint.MIN_WALK_DIFF)), [])
-        self.assertEqual(px_lint.MIN_WALK_DIFF, 6)
+        self.assertEqual(px_lint.MIN_WALK_DIFF, 24)
 
     def test_vendor_diff_threshold(self):
         def diff(n):
@@ -718,7 +720,7 @@ class PureChecks(unittest.TestCase):
             return mut
         self.assertRed(diff(px_lint.MIN_VENDOR_DIFF - 1), "③", "claude と codex", f"{px_lint.MIN_VENDOR_DIFF - 1} ドット")
         self.assertEqual(self.problems(diff(px_lint.MIN_VENDOR_DIFF)), [])
-        self.assertEqual(px_lint.MIN_VENDOR_DIFF, 10)
+        self.assertEqual(px_lint.MIN_VENDOR_DIFF, 40)
 
     # 最後の砦: 契約のタイルを 1 枚も突き合わせなかった（契約の表が黙って空になった）
     def test_last_guard_contract_tiles_compared(self):
@@ -1013,9 +1015,9 @@ class SheetDrawsMissing(unittest.TestCase):
         red = self.probe(out, "print(sum(1 for p in im.getdata() if p == (0xe5, 0x48, 0x4d)))")
         self.assertGreater(red, 100, "無いコマ・無い契約のタイルが赤い × で描かれていない")
 
-    def test_header_band_draws_vendor_idle0_x8(self):
-        # 合成の idle0 は 1 行（12 ドット）が個体色 a＝×8 なら 96 画素の横の連なりが 8 行ずつ・3 ベンダーで 24 本。
-        # 節の ×4 は 48 画素なので数えない（90 以上だけ数える）
+    def test_header_band_draws_vendor_idle0_x4(self):
+        # 合成の idle0 は 1 行（24 ドット）が個体色 a＝×4 なら 96 画素の横の連なりが 4 行ずつ・3 ベンダーで 12 本。
+        # 節の ×2 は 48 画素なので数えない（90 以上だけ数える）
         write_tree(self.root, base_values())
         r, out = self.sheet()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
@@ -1031,7 +1033,7 @@ for y in range(h):
         if run == 90:
             n += 1
 print(n)""")
-        self.assertEqual(runs, 24, "見出しの帯にベンダー 3 種の idle0 が ×8 で描かれていない")
+        self.assertEqual(runs, 12, "見出しの帯にベンダー 3 種の idle0 が ×4 で描かれていない")
 
     def test_eval_error_is_not_drawn_as_missing(self):
         # cells.js が評価できない（構文エラー）ときに「未 72」＋ rc=0 で ✓ にしない＝名指しの注記と rc=1

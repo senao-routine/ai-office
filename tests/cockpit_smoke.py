@@ -9,7 +9,7 @@
 検査:
   1. 4 面が在る（部屋の canvas・名簿の行・端末のタブ・受付の窓）・console.error = 0。R110 骨格 A で一覧のカードは名簿へ統合した
      ＝4 面目は受付（#win-reception の中の ❗トレイ #attn か INBOX ZERO）
-  2. 部屋は論理 184×160 の**整数倍**・pixelated・割合で縮んでいない
+  2. 部屋は論理 512×288 の**整数倍**・pixelated・割合で縮んでいない
   3. canvas に文字を描かない（fillText / strokeText を throw に差し替えても mount が通る）
   4. ロボをクリック → 中央の端末がそのセッションに切り替わる（本人の要望の芯）
   5. 台帳の行にホバー → 部屋のその人の足元に線（表と部屋が同じ個体を指している・本体は live の 12）
@@ -49,8 +49,8 @@
      （--cp-line・--cp-line-soft）でない・inset の box-shadow の x が 0 でない・横向きのグラデーション・::before/::after の
      幅 6px 以下の色つきの棒。ui/cockpit/*.js が左右の罫・影を style で差す口も無い（CSS に書いてこの門を通す）
  30. 配線（固定時刻・cockpit.json・タッチ可の 1 枚。どれも route で配った変異で赤になることを確かめた）:
-     ① 1440→390→1440 で stats().scale 3→2→3・canvas 552→368→552・#stage[data-room-scale]・論理 px の絵が同じ・1440 へ戻すと
-        inject し直さずに原寸の画素が元と一致。続けて 1 列・3 カラムの形を一巡して期待の倍率（390=×2・834 以上=×3・統括の裁定）
+     ① 1440→390→1440 で stats().scale 1→0.5→1・canvas 512→256→512・#stage[data-room-scale]・論理 px の絵が同じ・1440 へ戻すと
+        inject し直さずに原寸の画素が元と一致。続けて 1 列・3 カラムの形を一巡して期待の倍率（390=×0.5・834 以上=×1.5・統括の裁定）
      ② 承認まちの ❗（question が無く ask がある sess-cp-07）を選ぶと中央に .cpq[data-ask=permission] と許可待ちのツール名
      ⑤ 部屋のロボを選ぶと（tray.show）次のデータを待たずにトレイがその人になる
      ④ 合わせた人（固定）は approvalMin の昇格で並びが入れ替わってもトレイに出続け、J で固定が外れる
@@ -65,7 +65,7 @@
  12. ホバー（#5 の本体）: 行に乗ると stats().hovered（実際に線を描いた人数）が行の人数になり、
      変わった画素が**全部、行の人の足元の窓**に入り、行の人それぞれに 1 画素以上ある。頭上（選択の角かっこの場所）は変わらない。
      離れると 0・元の画素。セッション行（展開した子の行）に乗ると hovered === 1 で、その人の足元だけが変わる
- 13. フッターの「席 n/9・受付 m・外 k」: 席 n と受付 m は部屋に描いた人（roomActors の区分を数えた desk・queue＋standby。
+ 13. フッターの「机 n/12・待機 w・受付 m・外 k」: 席 n と受付 m は部屋に描いた人（roomActors の区分を数えた desk・wait＋standby・queue。
      退場中の人は数えない。数えた人は貼った画素でも居ることを確かめ、stats().placed の申告と食い違っても赤）、
      外 k は roomLayout を自分で呼んだ overflow（1 人以上のときだけ出る）。basic・xl22・cockpit_peak（外 ≥ 1）
  14. 席が安定: 机 0 の人が ❗ になっても、他の人の部屋の位置が動かない。在席の集合が変わるので
@@ -76,27 +76,26 @@
      再生の席の分離は tests/cockpit_room.test.mjs が draw の呼び出し口ごと見る
  16. 個体色が前回を引き継ぐ: 表示中の人の色を奪う新しいプロジェクトが来ても、タブの色が変わらない。
      部屋のロボ（**貼った画素から当て直した色**）・タブ・名簿の行（--session）が同じ色（割り当ては index.js の 1 本）
- 17. 受付の standby（あふれて立っている人）は挙手（raise）も打鍵（type）もしない（xl22・**貼った画素から当て直したコマ**）
+ 17. 待機場所の立ち枠（あふれて立っている人）は挙手（raise）も打鍵（type）もしない（xl22・**貼った画素から当て直したコマ**）
  20. 開いた瞬間の全員は扉から入らない（どの live ページも、最初に描いた人数 > 0 で entering・walking が一度も立たない）
- 21. 描画の刻み: 誰も歩いていないと 6fps・歩いている人（入退場）が居る間だけ 12fps。stats().fps と、rAF の中で部屋に
+ 21. 描画の刻み: 誰も歩いていないと 6fps・歩いている人（入退場）が居る間だけ 24fps。stats().fps と、rAF の中で部屋に
      描いた回数を外から数えた実測の両方で見る（1 秒あたりの rAF の数も出す＝マシンが遅いときはそれと分かる）。
      歩いている窓（入場・退場・入退場の山）でも手前の段を焼き直さない（C3 の裁定: 在席の集合が変わったときだけ）:
      fgBakes の増分が窓の中の inject の回数以下、rAF の中で部屋以外へ塗った数がスプライトの焼き（1 枚＝ドットの数まで）で
-     説明できる分を超えない（11 は誰も歩いていない窓しか見ない＝12fps の間に毎フレーム焼き直す退行は 11 に写らない）。
+     説明できる分を超えない（11 は誰も歩いていない窓しか見ない＝24fps の間に毎フレーム焼き直す退行は 11 に写らない）。
      ②は焼いた枚数が増えると上限も上がる（自分基準）＝スプライトの焼き置きは 21b で見る
  22. 選択: 端末のタブでセッションを選ぶと、部屋のその人の頭上に角かっこ（左右 2 つの鉤・その人の個体色）。
      変わった画素は前の選択と今の選択の頭上だけ・足元（ホバーの線の場所）は変わらない。戻すと元の画素
-  --- live ページで時計を手で進める（debug.step・1/12 秒ずつ）---
- 23. 歩行: 机の人を ❗ にすると、席で立ち上がって（R110-S4・最初の 2 刻み＝RISE_SEC・歩行コマなし）から受付まで歩く。
-     瞬間移動しない（1 刻み 4px 以下）・全部の位置が経路（planPath）の上・
+  --- live ページで時計を手で進める（debug.step・1/24 秒ずつ）---
+ 23. 歩行: 机の人を ❗ にすると、席で立ち上がって（R110-S4・最初の 4 刻み＝RISE_SEC・歩行コマなし）から受付まで歩く。
+     瞬間移動しない（1 刻み1px以下）・全部の位置が経路（planPath）の上・
      全部の位置で足（ROBOT_FOOT）が家具の足元（FURNITURE の foot/solid・自分の枠と行き先の枠の家具を除く）と壁に重ならない・
-     向きは今いる区間の主軸（W は E の鏡）・12fps の 1 刻みで歩行コマがちょうど 1 つ進む・着いたら止まる（fps 6 に戻る）・
+     向きは今いる区間の主軸（W は E の鏡）・道のり2pxごとに歩行コマが1つ進む・着いたら止まる（fps 6 に戻る）・
      他の人は動かない
  24. 入退場: 新しいセッションは扉（DOOR の上）に現れて席まで歩く（entering）。消したセッションは扉まで歩いて消える
      （leaving・印も挙手もしない・消えたら帳簿からも居なくなる）。どちらも 23 と同じ経路の門を通す。退場の最後に描かれる
-     位置は、入場で現れた扉の点へ入る最後の区間の上で、1 刻みの上限（MAX_STEP）以内（経路の長さを歩幅で割った余りで
-     扉の 1〜2px 手前に決まる＝座る机が変わっても通る許容）・次の刻みで消えている。席から消えた人は席で立ち上がってから
-     （最初の 2 刻みだけ rise・挙手ではない）歩く。扉から入る人は立ち上がらない
+     位置は、入場で現れた扉の点へ入る最後の区間の上で、1 刻みの上限（MAX_STEP）以内・次の刻みで消えている。席から消えた人は席で立ち上がってから
+     （最初の 4 刻みだけ rise・挙手ではない）歩く。扉から入る人は立ち上がらない
  25. 重なり順: 歩いている人が手前の什器の天板の前を通るとき、天板の画素が人の上に来ない（画素で・家具の足元の下端と
      人の足元の y だけで前後を決める）。席に着くと机が腰から下を隠す（門が空振りしていない）
  26. ✓: working → 報告して待機（waiting・kind said）に変えると、同じ刻みで ✓（タイルの画素まで）と万歳のコマ・8 秒で 💬 に替わる
@@ -126,17 +125,17 @@ from ui_shot import DRAW_CALL_LIMIT, SWIFTSHADER, VIEWPORT, free_port, start_ser
 
 WORLD = ROOT / "tests" / "fixtures" / "world" / "basic.json"
 FIXTURES = ROOT / "tests" / "fixtures" / "world"
-ROOM_W, ROOM_H = 184, 160
+ROOM_W, ROOM_H = 512, 288
 # 形状 6 つ。890×626 は折りたたみを開いた形、1280×640 は「横に広くて縦が低い」＝事故が起きた形。
 SHAPES = [(1440, 900), (1280, 640), (1024, 768), (834, 1112), (890, 626), (390, 844)]
 LEDGER_MIN = 110          # 名簿の箱（#cp-roster）の丈の下限: 見出し 32 ＋ 2 段の行（R110・約 77）が 1 行まるごと見える高さ
 TERM_MIN = 80
 # R105-A: 3 カラムは 1400px 超。2 カラムの一覧タブは形状の門で別に見る。
 TRAY_SHAPES = [(1401, 834), (1440, 640), (1440, 900), (1920, 1080)]
-# 描画の刻み（統括の裁定: 誰も歩いていない間 6fps・歩いている人が居る間 12fps）と、1 刻み（1/12 秒）に動いてよい距離。
-# 歩く速さは 24px/秒（R110-S4）＝1 刻み 2px。4px を超えたら「歩いた」ではなく「跳んだ」
-IDLE_FPS, WALK_FPS = 6, 12
-MAX_STEP = 4
+# 描画の刻み（統括の裁定: 誰も歩いていない間 6fps・歩いている人が居る間 24fps）と、1 刻み（1/24 秒）に動いてよい距離。
+# 歩く速さは 24px/秒（R110-S4）＝巡航で1刻み1px。1px を超えたら「歩いた」ではなく「跳んだ」
+IDLE_FPS, WALK_FPS = 6, 24
+MAX_STEP = 2
 # ✓ を出す長さ（秒）と、💬 を出す報告からの秒数の上限（どちらも統括の既定・本人が覆せる）
 DONE_SEC, WAIT_MAX_AGE = 8, 600
 # 「止めている間の報告を遅れて祝わない」（gap.md D-1「停止ボタンの間は判定も止め、再開したときに遅れて祝わない」）を
@@ -259,9 +258,9 @@ MOTION_BTN = """async () => { const { T: rawT } = await import('/ui/hud/strings.
 # 印は room.js の鍵（タイル＋❗の色かどうか）より細かく分ける＝上限が緩む側にしか外れない。
 # [鍵, 貼った人の session（足跡は ""）] の列で返す（誰の分の鍵かを門が分けられる）
 SPRITE_KEYS = """() => { const d = window.__office.debug, actors = d.roomActors();
-  const out = actors.map((a) => [`robot|${a.vendor}|${a.cell}|${a.tint}|${a.flip ? 1 : 0}`, a.session || a.key]);
+  const out = actors.map((a) => [`robot|${a.vendor}|${a.cell}|${a.tint}|${a.flip ? 1 : 0}|${a.blink ? "blink" : "open"}`, a.session || a.key]);
   const pasted = new Map(actors.map((a) => [a.key, a.session || a.key]));
-  for (const m of d.roomMarks()) if (m.markAt && pasted.has(m.key)) out.push([`mark|${m.markAt.tile}|${m.mark}`, pasted.get(m.key)]);
+  for (const m of d.roomMarks()) if (m.markAt && pasted.has(m.key)) out.push([`mark|${m.markTile}|${m.mark}|${m.markAt.copies || 1}|${Boolean(m.markAt.urgent)}`, pasted.get(m.key)]);
   if (d.roomLayers().some((l) => l.startsWith('print:'))) out.push(['tile|footstep', '']);
   for (const l of d.roomLayers()) if (l.startsWith('screen:')) out.push([`tile|${l.split(':').pop()}`, l.split(':')[1]]);
   return out; }"""
@@ -340,26 +339,28 @@ ROBOT_PIXELS = """async (sessions) => {
     for (const [cell, rows] of Object.entries(book)) {
       const dots = [];
       rows.forEach((row, y) => [...row].forEach((ch, x) => { if (ch !== '.') dots.push([x, y, ch, row.length]); }));
-      sheets.push({ vendor, cell, dots });
+      const eyes = vendor === 'codex' ? [6, 16] : [8, 14];
+      const lid = rows.findIndex((row, y) => y < 16 && eyes.every((x) => row[x] === 'a'));
+      sheets.push({ vendor, cell, dots, eyes, lid });
     }
   }
   const out = {};
   for (const a of window.__office.debug.roomActors()) {
     if (a.leaving || !sessions.includes(a.session)) continue;
     // 挨拶の跳ね・立ち上がり（a.lift）は描く y だけを上げる（R110-S4）
-    const d = ctx.getImageData(a.x * S, (a.y - (a.lift || 0)) * S, PX_CELL_W * S, PX_CELL_H * S).data;
+    const d = ctx.getImageData((a.x + a.sway) * S, (a.y - (a.lift || 0)) * S, PX_CELL_W * S, PX_CELL_H * S).data;
     const cands = [];
     for (const tint of SESSION_COLORS) {
       const ink = { ...PALETTE, a: tint, c: dimTint(tint) };
       const want = Object.fromEntries(Object.entries(ink).map(([k, v]) => [k, rgb(v)]));
-      for (const { vendor, cell, dots } of sheets) {
+      for (const { vendor, cell, dots, eyes, lid } of sheets) {
         for (const flip of [false, true]) {
           let miss = 0, n = 0;
           for (const [x, y, ch, w] of dots) {
-            const c = want[ch];
+            const c = want[a.blink && lid >= 0 && y >= lid && y < lid + 2 && eyes.includes(2 * Math.floor(x / 2)) ? "o" : ch];
             if (!c) continue;
             n += 1;
-            const i = (y * S * PX_CELL_W * S + (flip ? w - 1 - x : x) * S) * 4;
+            const i = (Math.round(y * S) * PX_CELL_W * S + Math.round((flip ? w - 1 - x : x) * S)) * 4;
             if (d[i] !== c[0] || d[i + 1] !== c[1] || d[i + 2] !== c[2]) miss += 1;
           }
           cands.push({ vendor, cell, flip, tint, miss, dots: n });
@@ -382,8 +383,9 @@ MARK_PIXELS = """async () => {
   const lo = (h) => String(h).toLowerCase();
   const signal = RAMP.signal.map(lo);
   return window.__office.debug.roomMarks().filter((m) => m.markAt).map((m) => {
-    const { tile, x, y } = m.markAt;
-    const rows = PX_TILES[tile];
+    const { x, y, urgent, copies = 1 } = m.markAt;
+    const tile = m.markTile;
+    const rows = PX_TILES[tile]?.map((row) => Array(copies).fill(row).join('..'));
     if (!rows) return { key: m.key, session: m.session, mark: m.mark, tile, miss: -1, dots: 0 };
     const w = Math.max(...rows.map((r) => r.length));
     const d = ctx.getImageData(x * S, y * S, w * S, rows.length * S).data;
@@ -392,9 +394,9 @@ MARK_PIXELS = """async () => {
       const base = TILE_PALETTE[ch];
       if (!base) return;
       dots += 1;
-      const i = (ry * S * w * S + rx * S) * 4;
+      const i = (Math.round(ry * S) * w * S + Math.round(rx * S)) * 4;
       const got = '#' + [d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join('');
-      const ok = m.mark === 'call' ? (ch === 's' ? got === lo(UI_COLORS.alert) : got === lo(base) || signal.includes(got))
+      const ok = m.mark === 'call' && !urgent ? (ch === 's' ? got === lo(UI_COLORS.alert) : got === lo(base) || signal.includes(got))
         : got === lo(base);
       if (!ok) miss += 1;
     }));
@@ -419,7 +421,7 @@ WAIT_PIXELS = """async (sessions) => {
     rows.forEach((row, ry) => [...row].forEach((ch, rx) => {
       if (!TILE_PALETTE[ch]) return;
       out.dots += 1;
-      const i = (ry * S * w * S + rx * S) * 4;
+      const i = (Math.round(ry * S) * w * S + Math.round(rx * S)) * 4;
       const got = '#' + [d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join('');
       if (got === lo(TILE_PALETTE[ch])) out.hit += 1;
     }));
@@ -462,21 +464,23 @@ FRONT_CHECK = """async ([key, tint]) => {
   const ink = { ...PALETTE, a: tint, c: dimTint(tint) };
   const c = document.querySelector('.cproom');
   const img = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, W = c.width;
-  const hex = (x, y) => { const i = (y * S * W + x * S) * 4;
+  const hex = (x, y) => { const i = (Math.round(y * S) * W + Math.round(x * S)) * 4;
     return '#' + [img[i], img[i + 1], img[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join(''); };
   const sel = d.roomMotion().selected;
   const block = [];
   for (const m of all) {
     if (m.markAt) block.push([m.markAt.x, m.markAt.y, m.markAt.w, m.markAt.h]);
-    if (m.key !== key && !m.missing) block.push([m.x, m.y, 12, 17]);
-    if (sel && m.session === sel && !m.leaving) block.push([m.x - 2, m.y - 3, 16, 3]);
+    if (m.key !== key && !m.missing) block.push([m.x, m.y, 24, 34]);
+    if (sel && m.session === sel && !m.leaving) block.push([m.x - 4, m.y - 6, 32, 6]);
   }
   const blocked = (x, y) => block.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh);
+  const eyes = me.vendor === 'codex' ? [6, 16] : [8, 14];
+  const lid = me.blink ? rows.findIndex((row, y) => y < 16 && eyes.every((x) => row[x] === 'a')) : -1;
   const dots = [];
   rows.forEach((row, y) => [...row].forEach((ch, x) => {
     if (!ink[ch]) return;
-    const X = me.x + (me.mirror ? row.length - 1 - x : x), Y = me.y + y;
-    if (!blocked(X, Y)) dots.push([X, Y, String(ink[ch]).toLowerCase()]);
+    const X = me.x + me.sway + (me.mirror ? row.length - 1 - x : x), Y = me.y - me.lift + y;
+    if (!blocked(X, Y)) dots.push([X, Y, String(ink[lid >= 0 && y >= lid && y < lid + 2 && eyes.includes(2 * Math.floor(x / 2)) ? 'o' : ch]).toLowerCase()]);
   }));
   const footY = me.y + ROBOT_FOOT[1] + ROBOT_FOOT[3] / 2;
   const tops = [];
@@ -492,8 +496,8 @@ FRONT_CHECK = """async ([key, tint]) => {
   }
   return { footY, x: me.x, y: me.y, cell: me.cell, dots: dots.length, tops };
 }"""
-# 「席 n/9 · 受付 m · 外 k」（受付・外は 0 のとき出ない）
-SEATS_TEXT = re.compile(r"(\d+)\s*/\s*(\d+)(?:\D+(\d+))?(?:\D+(\d+))?")
+# 「机 n/12・待機 m・受付 k」。部屋の外に人がいれば「外 k」が続く。
+SEATS_TEXT = re.compile(r"(\d+)\s*/\s*(\d+)\D+(\d+)\D+(\d+)(?:\D+(\d+))?")
 
 
 # 29b の材料: 色付きの左右の帯（デザイン方針）。コメントを除いた CSS の宣言を読む（コメントの中の綴りは数えない）
@@ -602,10 +606,10 @@ MEDIA_OK = (ONE_COL, "(width >= 900px) and (width <= 1400px)", "(width > 1400px)
             "(max-width: 899px)", "(min-width: 900px) and (max-width: 1400px)",
             "(min-width: 900px)", "not all and (max-width: 1400px)")
 # R110-D1: 2 カラムの問い合わせ 2 つ（幅の段は増やさない＝@media の width は 3 つのまま）。cproster＝名簿の窓が低い間は
-# 列見出しを畳み・いまを 1 行に詰め・「▾ あと N 件」を見出しへ上げる（丈）／cpsec＝部屋と名簿の見出しが 400px 以下なら数の要約
+# 列見出しを畳み・いまを 1 行に詰め・「▾ あと N 件」を見出しへ上げる（丈）／cpsec＝部屋と名簿の見出しが 440px 以下（R147・2 カラムの左の列の上限）なら数の要約
 # （足元・ヘッダーと同じ数）を畳んで見出しを 1 段に保つ（幅）
 CONTAINER_OK = ("cphead (max-width: 600px)", "cpledger (max-width: 600px)",
-                "cproster (max-height: 18.2em)", "cpsec (max-width: 400px)")
+                "cproster (max-height: 18.2em)", "cpsec (max-width: 440px)")
 
 
 def width_stages(css):
@@ -621,12 +625,12 @@ def width_stages(css):
 
 def head_window(a, x, y):
     """選択の印（頭上の角かっこ）が乗ってよい窓: 人の左上 (x, y) から x-2..x+13・y-3..y-1（論理 px）"""
-    return a["x"] - 2 <= x <= a["x"] + 13 and a["y"] - 3 <= y <= a["y"] - 1
+    return a["x"] - 4 <= x < a["x"] + 28 and a["y"] - 6 <= y < a["y"]
 
 
 def foot_window(a, x, y):
     """ホバーの印（足元の線）が乗ってよい窓: 人の左上 (x, y) から x-1..x+12・y+15..y+17（論理 px）"""
-    return a["x"] - 1 <= x <= a["x"] + 12 and a["y"] + 15 <= y <= a["y"] + 17
+    return a["x"] - 2 <= x < a["x"] + 26 and a["y"] + 30 <= y < a["y"] + 36
 
 
 def marks_on(diff, people, window):
@@ -701,6 +705,9 @@ def expected_marks(world):
         state, kind = r.get("state"), r.get("kind")
         if r.get("attention"):
             n["call"] += 1
+        elif r.get("wait", {}).get("k") in ("turn", "quota", "idle"):
+            key = r["wait"]["k"]
+            n[key] = n.get(key, 0) + 1
         elif str(r.get("stuckTool") or "").strip() or (state == "waiting" and kind == "tool"):
             n["warn"] += 1
         elif state == "waiting" and kind == "said" and 0 <= float(r.get("age", -1)) < WAIT_MAX_AGE:
@@ -715,7 +722,7 @@ def wait_over(world):
     ❗・⚠ が勝つ人（attention・stuckTool）は除く（その人に 💬 が無いのは 600 秒の境のせいではない）。expected_marks と同じく
     fixture の roster から数える（実装の定数は読まない）"""
     return sorted(r["session"] for r in world["roster"]
-                  if r.get("state") == "waiting" and r.get("kind") == "said" and not r.get("attention")
+                  if r.get("state") == "waiting" and r.get("kind") == "said" and not r.get("attention") and not r.get("wait")
                   and not str(r.get("stuckTool") or "").strip() and float(r.get("age", -1)) >= WAIT_MAX_AGE)
 
 
@@ -765,9 +772,7 @@ def segments_at(path, x, y):
 def door_reached(path, p, door):
     """退場の最後に描かれた位置 p（左上）が、扉の点 door（入場で人が現れた左上）へ入る最後の区間の上で、door から
     1 刻みの上限 MAX_STEP 以内か。問題の文言（空＝緑）。
-    許容の出どころ: 歩く人は 1 刻み（1/12 秒）に 2px 進み、扉に着いた刻みで消える＝最後に描かれる位置は経路の長さを
-    2 で割った余りで決まり、扉の 1〜2px 手前（余り 0 なら 2px 手前）。座る机・通路・fixture が変わっても余りが変わる
-    だけなので、この許容なら不具合が無い限り赤にならない（扉の上の 1 行だけを許すと、余り 1 の机でしか通らない）。"""
+    到着前の2刻みは半速。最後に描かれた整数位置は扉から1px以内。"""
     if not path or len(path) < 2 or p is None or door is None:
         return f"経路・最後の位置・扉の点のどれかが無い（経路 {path}・最後 {p}・扉 {door}）"
     if tuple(path[-1]) != tuple(door):
@@ -789,7 +794,7 @@ def seg_dir(a, b):
 
 
 def walk_problems(traj, path, geo, exempt):
-    """1/12 秒ごとの位置の列 traj が、経路 path に沿って歩いているか。問題の文言の列（空＝緑）"""
+    """1/24 秒ごとの位置の列 traj が、経路 path に沿って歩いているか。問題の文言の列（空＝緑）"""
     bad = []
     if not path or len(path) < 2:
         return [f"経路が引けない（planPath={path}）"]
@@ -808,19 +813,29 @@ def walk_problems(traj, path, geo, exempt):
         hits += [(k, f"壁#{i}") for i, r in enumerate(geo["walls"]) if overlaps(fr, r)]
     if hits:
         bad.append(f"足が家具の足元か壁に重なった {sorted(set(hits))[:6]}（除外 {sorted(exempt)}）")
-    wrong, prev = [], None
+    wrong = []
+    length = sum(abs(b[0] - a[0]) + abs(b[1] - a[1]) for a, b in zip(path, path[1:]))
+    walk_tick = 0
     for k, p in enumerate(traj):
         if not p["walk"]:
-            prev = None
+            walk_tick = 0
             continue
         want = {seg_dir(path[i], path[i + 1]) for i in segments_at(path, p["x"], p["y"])}
         side = "E" if p["dir"] in ("E", "W") else p["dir"]
         if p["dir"] not in want or p["mirror"] != (p["dir"] == "W") or not p["cell"].startswith("walk" + side):
             wrong.append((k, p["x"], p["y"], p["dir"], sorted(want), p["cell"], p["mirror"]))
         n = int(p["cell"][-1]) if p["cell"][-1:].isdigit() else -1
-        if prev is not None and n != (prev + 1) % 4:
-            wrong.append((k, f"歩行コマ {prev}→{n}"))
-        prev = n
+        # 独立の時計で歩行コマを照合する。巡航は1px/刻み、出発・到着の1pxずつは半速。
+        if walk_tick < 2:
+            distance = walk_tick
+        elif 2 * walk_tick <= length:
+            distance = 2 * walk_tick - 2
+        else:
+            distance = length - 2 + walk_tick - length / 2
+        expected = int(distance // 4) % 4
+        if n != expected:
+            wrong.append((k, f"道のり {distance}px の歩行コマ {n}（期待 {expected}）"))
+        walk_tick += 1
     if wrong:
         bad.append(f"向き・鏡・歩行コマが区間と合わない {wrong[:4]}")
     return bad
@@ -840,6 +855,9 @@ def open_live(browser, port, world, errors, label, reduced=False, life=False):
     page.on("console", lambda m: errors.append(f"console.error({label}): {m.text}") if m.type == "error" else None)
     page.route("**/api/office*", lambda route: route.fulfill(
         status=200, content_type="application/json; charset=utf-8", body=body[0]))
+    if label in ("live", "step"):
+        # タブと同じ色の画素を照合する節では、従来のプロジェクト色を選ぶ。
+        page.add_init_script("localStorage.setItem('aioffice.robotColor', 'project')")
     page.add_init_script(ROOM_CALL_COUNTER)
     # networkidle は使わない（live は /api/events を張りっぱなし＝idle にならない）
     page.goto(f"http://127.0.0.1:{port}/?ui=cockpit" + ("" if life else "&life=0"), wait_until="domcontentloaded")
@@ -881,7 +899,7 @@ def check_opened(page, label, check):
 
 def check_live_room(browser, port, world, check, errors):
     """10〜14・16・17・20〜22: live ページ（刻みで描く）でしか確かめられない部屋の門。"""
-    xl22 = json.loads((FIXTURES / "xl22.json").read_text(encoding="utf-8"))
+    xl22 = json.loads((FIXTURES / "cockpit_xl22.json").read_text(encoding="utf-8"))
     peak_path = FIXTURES / "cockpit_peak.json"
     live, inject = open_live(browser, port, world, errors, "live")
 
@@ -894,7 +912,7 @@ def check_live_room(browser, port, world, check, errors):
           zones: window.__office.debug.roomActors().filter(a => !a.leaving).map(a => [a.session, a.zone]) })""")
         outside = live.evaluate(LAYOUT_OVERFLOW)
         p = m["placed"] or {}
-        drawn = {z: sum(1 for _, x in m["zones"] if x == z) for z in ("desk", "queue", "standby")}
+        drawn = {z: sum(1 for _, x in m["zones"] if x == z) for z in ("desk", "wait", "queue", "standby")}
         # 数えた人は本当に貼られている: 画素から当て直すと色が 1 色に決まり、インクの半分以上が合う
         #（roomActors に行があるのに put していない＝数だけ合う嘘を捕まえる）
         counted = [sid for sid, z in m["zones"] if z in drawn]
@@ -905,11 +923,15 @@ def check_live_room(browser, port, world, check, errors):
         got = tuple(None if x is None else int(x) for x in g.groups()) if g else None
         # 席 n と受付 m は部屋に**描いた**人（roomActors＝1 体貼るごとに 1 行・退場中は除く）を区分で数えた数、外 k は
         # roomLayout を自分で呼んだ overflow。フッターが読む placed（実装の申告）は期待値に使わず、描いた人数と突き合わせるだけ。
-        # 0 のときは書かない（None）＝「外 0」「受付 0」を出したら赤
-        want = (drawn["desk"], 9, (drawn["queue"] + drawn["standby"]) or None, outside or None)
+        # 「外」は 0 なら省略する。机・待機・受付は常に数を出す。
+        want = (drawn["desk"], 12, drawn["wait"] + drawn["standby"], drawn["queue"], outside or None)
         told = {z: p.get(z, 0) for z in drawn}
         # b4-mac: 席の数は足元と 01 の見出しの 2 か所（03 端末の見出しは端末の本数＝席を書かない）
-        check(got == want and told == drawn and not unseen and m["foot"] == m["office"] and m["term"] != m["foot"]
+        # R147: 01 の見出しは机と待機だけ＝足元の文の先頭と同じ字で、すぐ後ろに受付が続く（数字の途中で切れた先頭一致を通さない）
+        head = m["office"] or ""
+        same_head = bool(head) and (m["foot"] or "").startswith(head) \
+            and (m["foot"] or "")[len(head):].startswith(("・受付 ", " · reception "))
+        check(got == want and told == drawn and not unseen and same_head and m["term"] != m["foot"]
               and (outside >= 1 or not need_outside),
               f"フッターの席・受付・外が部屋に描いた人数と一致（{label}: {m['foot']}・数えた {len(counted)} 人を画素で確かめる）",
               f"フッター {got} / 期待 {want}（描いた {drawn}・placed の申告 {told}・roomLayout の overflow={outside}）/ "
@@ -931,7 +953,7 @@ def check_live_room(browser, port, world, check, errors):
     dots = live.evaluate(SPRITE_DOTS)
 
     def bake_window(b0, b1, label, injects=1):
-        """21（C3 の裁定）: 歩いている窓（12fps）でも手前の段を焼き直さない。b0・b1 は窓の前後の BAKES。
+        """21（C3 の裁定）: 歩いている窓（24fps）でも手前の段を焼き直さない。b0・b1 は窓の前後の BAKES。
         ① fgBakes の増分 ≤ 窓の中で在席の集合が変わりうる回数（inject の回数。歩いている間に集合は変わらない＝
            目的地は roomLayout が決める）・背景は焼き直さない
         ② rAF の中で部屋以外（オフスクリーン）へ塗った数 ≤ スプライトの焼きの増分 × 1 枚の最大ドット数
@@ -1006,7 +1028,7 @@ def check_live_room(browser, port, world, check, errors):
         # 13. フッター（basic・外は 0 ＝出ない）
         seats_match("basic")
 
-        # 21. 描画の刻み: 誰も歩いていない 6fps → 扉から 1 人入ると 12fps → 着くと 6fps（実測と stats().fps の両方）
+        # 21. 描画の刻み: 誰も歩いていない 6fps → 扉から 1 人入ると 24fps → 着くと 6fps（実測と stats().fps の両方）
         idle = rate(2.0)
         walker = "sess-smoke-fps"
         bk0 = live.evaluate(BAKES, True)
@@ -1099,9 +1121,9 @@ def check_live_room(browser, port, world, check, errors):
             mine = [(x, y) for x, y in diff if head_window(a1, x, y)]
             cols = live.evaluate(COLORS_AT, [list(p) for p in mine])
             painted = [p for p, c in zip(mine, cols) if c == (tint or "").lower()]
-            left = [(x, y) for x, y in painted if x <= a1["x"]]
-            right = [(x, y) for x, y in painted if x >= a1["x"] + 11]
-            middle = [(x, y) for x, y in painted if a1["x"] < x < a1["x"] + 11]
+            left = [(x, y) for x, y in painted if x < a1["x"] + 2]
+            right = [(x, y) for x, y in painted if x >= a1["x"] + 22]
+            middle = [(x, y) for x, y in painted if a1["x"] + 2 <= x < a1["x"] + 22]
 
             def hook(part):
                 """鉤（横に 2 ドット以上の行と、縦に 2 ドット以上の列を持つ）"""
@@ -1111,7 +1133,7 @@ def check_live_room(browser, port, world, check, errors):
                 cols_ = {}
                 for x, y in part:
                     cols_.setdefault(x, set()).add(y)
-                return sum(1 for _, y in part if y == top) >= 2 and max(len(v) for v in cols_.values()) >= 2
+                return sum(1 for _, y in part if y == top) >= 4 and max(len(v) for v in cols_.values()) >= 4
 
             prev = here.get(sel0)
             stray = [(x, y) for x, y in diff if not (head_window(a1, x, y) or (prev and head_window(prev, x, y)))]
@@ -1137,7 +1159,7 @@ def check_live_room(browser, port, world, check, errors):
           const { DESKS, ROOM } = await import('/ui/core/pxroom.js');
           const r = document.querySelector('.cproom').getBoundingClientRect();
           const S = window.__office.stats().scale;
-          return [r.left + (DESKS[0].robot.x + ROOM.robot.w / 2) * S, r.top + (DESKS[0].robot.y + 4) * S];
+          return [r.left + (DESKS[0].robot.x + ROOM.robot.w / 2) * S, r.top + (DESKS[0].robot.y + 8) * S];
         }""")
         target = next((s for s, p in pts.items()
                        if p and abs(p["left"] - desk0[0]) < 1 and abs(p["top"] - desk0[1]) < 1), None)
@@ -1237,20 +1259,33 @@ def check_live_room(browser, port, world, check, errors):
         live.click("#cp-motion")                          # 動きを戻す
         live.evaluate(ROOM_FRAMES, 2)
 
-        # 10・13 を人数の多い世界でも（受付の standby・席の満杯を含む）。入れ替えは入退場の山（歩き終わるまで待つ）
+        # 10・13 を人数の多い世界でも（待機場所の立ち枠・席の満杯を含む）。入れ替えは入退場の山（歩き終わるまで待つ）
         transition(xl22, "basic→xl22")
         calls_match("xl22")
         seats_match("xl22")
+        labels = live.locator(".room-wait-label:visible").all_text_contents()
+        check(any("順番" in label for label in labels) and "枠待ち" in labels
+              and all(label.startswith("順番") or label == "枠待ち" for label in labels),
+              "待機場所の頭上に順番と枠待ちの札が出る", str(labels))
+        overlaps = live.evaluate("""() => {
+          const visible = (el) => el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+          const boxes = (selector) => [...document.querySelectorAll(selector)].filter(visible)
+            .map(el => el.getBoundingClientRect());
+          const hits = (a,b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+          const reasons = boxes('.room-wait-label'), names = boxes('.cpname');
+          return reasons.some((r,i) => [...reasons.slice(i+1), ...names].some(b => hits(r,b)));
+        }""")
+        check(not overlaps, "混雑時も理由札が別の理由札や名前札に掛からない", str(labels))
         # 17. standby は挙手も打鍵もしない（本人が working でも、机が無いので立って待つ絵）。
         #     コマは貼った画素から当て直す（控えの cell は読まない）。本人の状態は world から引く。
-        #     動かしたまま打鍵の 1 周期（2fps×2 コマ）より長く見続け、どの瞬間も「挙手・打鍵のコマでしか説明できない」
+        #     動かしたまま一番遅い打鍵の1周期（1fpsで4コマ）より長く見続け、どの瞬間も「挙手・打鍵のコマでしか説明できない」
         #     絵になっていないことを見る
         standby = [a["session"] for a in live.evaluate(ACTORS) if a["zone"] == "standby" and not a.get("leaving")]
         busy = live.evaluate("ss => (window.__office.debug.world().agents || [])"
                              ".filter(a => ss.includes(a.session) && a.state === 'working').map(a => a.session)", standby)
         t0 = live.evaluate("() => window.__office.stats().t")
         samples, span = [], 0.0
-        while span < 1.5 and len(samples) < 60:
+        while span < 4 and len(samples) < 60:
             samples.append(live.evaluate(ROBOT_PIXELS, standby))
             live.evaluate(ROOM_FRAMES, 1)
             span = live.evaluate("() => window.__office.stats().t") - t0
@@ -1258,8 +1293,8 @@ def check_live_room(browser, port, world, check, errors):
                       if len(r["tints"]) != 1 or all(c.startswith(("raise", "type")) for c in r["cells"])})
         seen = sorted({c for px in samples for r in px.values() for c in r["cells"]})
         whole = all(sorted(px) == sorted(standby) for px in samples)
-        check(standby and busy and whole and span >= 1.5 and not bad,
-              f"受付の standby {len(standby)} 人は挙手も打鍵もしない（うち working {len(busy)} 人・"
+        check(standby and busy and whole and span >= 4 and not bad,
+              f"待機場所の立ち枠 {len(standby)} 人は挙手も打鍵もしない（うち working {len(busy)} 人・"
               f"{len(samples)} 枚 {span:.1f} 秒ぶん貼った画素のコマ {seen}）",
               f"standby {len(standby)} / working {busy} / 全員を画素で当て直せた {whole} / 見た {span:.1f} 秒 / "
               f"挙手・打鍵にしか見えない（または色が決まらない） {bad[:4]}")
@@ -1276,10 +1311,10 @@ def check_live_room(browser, port, world, check, errors):
 
 
 def check_motion(browser, port, world, check, errors):
-    """20・23〜26: live ページで時計を手で進める（debug.step・1/12 秒ずつ＝歩いている間の刻みちょうど）。
+    """20・23〜26: live ページで時計を手で進める（debug.step・1/24 秒ずつ＝歩いている間の刻みちょうど）。
 
     clock[0]＝最後に描いた時刻。inject は「その時刻に届いた world」として同じ時刻で描き直される（部屋は冪等）＝
-    入れた直後の絵（歩き出す前の位置）は時計を進めずに読み、そこから 1/12 秒ずつ進める。
+    入れた直後の絵（歩き出す前の位置）は時計を進めずに読み、そこから 1/24 秒ずつ進める。
     """
     page, inject = open_live(browser, port, world, errors, "step")
     try:
@@ -1297,16 +1332,16 @@ def check_motion(browser, port, world, check, errors):
         def plan(a, b):
             return page.evaluate(PLAN, [list(a), list(b)])
 
-        def record(key, done, most=12 * 20, each=None):
-            """入れた直後（進めない）から 1/12 秒ずつ進めて控える。done(frame, me) が真になってから 12 刻み（1 秒）見て止める"""
+        def record(key, done, most=WALK_FPS * 20, each=None):
+            """入れた直後（進めない）から 1/24 秒ずつ進めて控える。done(frame, me) が真になってから1秒見て止める"""
             t0, frames, end = clock[0], [], None
             for k in range(most):
-                fr = step(t0 + k / 12 if k else None)
+                fr = step(t0 + k / WALK_FPS if k else None)
                 frames.append(fr)
                 if each:
                     each(k, fr)
                 if end is None and k and done(fr, person(fr, key)):
-                    end = k + 12
+                    end = k + WALK_FPS
                 if end is not None and k >= end:
                     break
             return frames
@@ -1324,7 +1359,7 @@ def check_motion(browser, port, world, check, errors):
         seat = person(f, target)
         w2 = with_attention(world, target)
         inject(w2, 0)
-        # 席に立っていた人は最初の 2 刻み（RISE_SEC）立ち上がる（歩行コマなし・kind rise）＝着いたの判定に数えない
+        # 席に立っていた人は最初の 4 刻み（RISE_SEC）立ち上がる（歩行コマなし・kind rise）＝着いたの判定に数えない
         frames = record(target, lambda fr, me: me and not me["walk"] and me["kind"] != "rise")
         traj = [person(fr, target) for fr in frames]
         walked = [p for p in traj if p and p["walk"]]
@@ -1337,19 +1372,19 @@ def check_motion(browser, port, world, check, errors):
         others = {p["key"]: (p["x"], p["y"]) for p in f["people"] if p["key"] != target}
         moved = sorted({p["key"] for fr in frames for p in fr["people"]
                         if p["key"] in others and (p["x"], p["y"]) != others[p["key"]]})
-        still = frames[-12:]
+        still = frames[-WALK_FPS:]
         fps_walk = {fr["fps"] for fr in frames if fr["walking"]}
         check(not probs and len(walked) >= 10 and len(path or []) >= 3
-              and (traj[0]["x"], traj[0]["y"]) == (seat["x"], seat["y"]) and rises == [0, 1]
+              and (traj[0]["x"], traj[0]["y"]) == (seat["x"], seat["y"]) and rises == [0, 1, 2, 3]
               and all((traj[k]["x"], traj[k]["y"]) == (seat["x"], seat["y"]) for k in rises)
-              and len(traj) > 2 and traj[2] and traj[2]["walk"]
+              and len(traj) > 4 and traj[4] and traj[4]["walk"]
               and end["zone"] == "queue" and not moved and fps_walk == {WALK_FPS}
               and all(fr["fps"] == IDLE_FPS and fr["walking"] == 0 for fr in still)
               and all((person(fr, target)["x"], person(fr, target)["y"]) == dest for fr in still)
               and frames[-1]["unreachable"] == 0,
-              f"歩行: {target} が机 ({seat['x']},{seat['y']}) で 2 刻み立ち上がり、受付 {dest} まで {len(walked)} 刻み・"
+              f"歩行: {target} が机 ({seat['x']},{seat['y']}) で 4 刻み立ち上がり、受付 {dest} まで {len(walked)} 刻み・"
               f"{len(path or []) - 1} 区間を"
-              "経路の上だけ歩く（瞬間移動なし・家具と壁に足が掛からない・向き＝区間の主軸・歩行コマは 1 刻みに 1 つ）・"
+              "経路の上だけ歩く（瞬間移動なし・家具と壁に足が掛からない・向き＝区間の主軸・歩行コマは2pxごとに1つ）・"
               "着いたら止まって 6fps・他の人は動かない",
               f"{' / '.join(probs)} / 歩いた刻み {len(walked)} / 立ち上がりの刻み {rises} / 経路 {path} / 最初 {traj[0]} / "
               f"着いた区分 {end['zone']} / 動いた他の人 {moved[:4]} / 歩行中の fps {fps_walk} / "
@@ -1395,7 +1430,7 @@ def check_motion(browser, port, world, check, errors):
               f"タブの色 {tint} / 前 {tally['front']}・奥 {tally['behind']} / 逆 {tally['bad'][:4]}")
 
         # 26. ✓: 着いた人（working）が報告して待機に変わる → 同じ刻みで ✓（タイルの画素まで）・万歳のコマ → 8 秒で 💬
-        t_done = clock[0] + 1 / 12
+        t_done = clock[0] + 1 / WALK_FPS
         step(t_done)
         inject(with_fields(w3, sid, state="waiting", kind="said", age=30, verb="指示待ち"), 0)
         fr0 = step(None)
@@ -1431,9 +1466,9 @@ def check_motion(browser, port, world, check, errors):
         reached = door_reached(path, last, door)
         gone = page.evaluate("s => ({ actors: window.__office.debug.roomActors().some(a => a.session === s),"
                              " walkers: window.__office.debug.roomWalkers().some(w => w.key === s) })", sid)
-        # 席から消えた人は最初の 2 刻みだけ立ち上がる（rise）・その後は歩く（どちらも挙手・印なし）
+        # 席から消えた人は最初の 4 刻みだけ立ち上がる（rise）・その後は歩く（どちらも挙手・印なし）
         lead = next((k for k, p in enumerate(seen) if p["kind"] != "rise"), len(seen))
-        check(seen and len(seen) >= 10 and lead <= 2
+        check(seen and len(seen) >= 10 and lead <= 4
               and all(p["leaving"] and p["mark"] is None and p["kind"] == ("rise" if k < lead else "walk")
                       for k, p in enumerate(seen))
               and not reached and not probs and solid
@@ -1449,7 +1484,7 @@ def check_motion(browser, port, world, check, errors):
               f"unreachable {fin['unreachable']} / missingCells {fin['missingCells']} / missingTiles {fin['missingTiles']}")
 
         # 21b. 焼き置きの上限は「初めて貼った鍵の数」（焼いた回数を上限にしない＝自分を基準にしない）: 同じ入場
-        #      （同じセッション＝同じ個体色・同じ world＝同じ机と経路・1/12 秒ずつ＝同じ歩行の位相）をもう一度歩かせる。
+        #      （同じセッション＝同じ個体色・同じ world＝同じ机と経路・1/24 秒ずつ＝同じ歩行の位相）をもう一度歩かせる。
         #      1 回目に貼った鍵を貼り直すだけ＝spriteBakes の増分は、2 回目の窓で初めて貼った鍵の数まで（歩いている本人の分は
         #      0＝前提として見る）。21 の窓の②（部屋以外への塗り ≤ 焼いた枚数 × ドット数）は焼いた回数が増えると上限も
         #      上がる＝歩いている間だけ焼き置きが効かない退行はここで捕まえる。時計を手で進めるページで見る（rAF の live
@@ -1465,7 +1500,10 @@ def check_motion(browser, port, world, check, errors):
         # 机の画面の模様（tile|screen*・R110-S5 で道具ごとに 2 コマ）は本人の机に貼るが、コマは歩きの位相ではなく時計
         # （pxtop.screenFrame(t + 位相)）で決まる＝着いた刻みの t が 1 回目と違えば、1 回目に出なかったコマが初めて出うる
         # （正しい焼きでも赤になった）。本人の分の前提（「同じ歩きは同じ鍵」）からは外し、焼いた回数の上限（new）には数える
-        mine_new = sorted({k for k, who in win if who == sid and not k.startswith("tile|screen")} - known)
+        # 通常の歩行コマは同じ道をもう一度歩けばすべて焼き置き済み。
+        # まばたき・着席後の打鍵・画面は時刻で替わるので、初出なら上の new で1回だけ許す。
+        mine_new = sorted({k for k, who in win if who == sid and k.startswith("robot|")
+                           and k.split("|")[2].startswith("walk") and k.endswith("|open")} - known)
         baked = frames[-1]["spriteBakes"] - bakes0
         same = (traj[0] is not None and (traj[0]["x"], traj[0]["y"]) == entry["first"] and traj[-1] is not None
                 and (traj[-1]["x"], traj[-1]["y"]) == entry["dest"] and len(walked2) == entry["walked"])
@@ -2110,40 +2148,48 @@ def check_tray_with_sheet(browser, port, check):
 
 
 # ── 30. 配線の門（P4-2a: 部屋の倍率の選び直し・承認まちの中央表示・シートの質問文・トレイの固定と即時の描き直し）──
-# 部屋の倍率の期待値（統括の裁定・p4gap §3 の表から書く＝実装の式を写さない）: コックピットは丈の上限 480 なので
-# R105: 900〜1400 の左の列＝clamp(280px, 100vw − 636px, 440px)＝1024 以上は ×2（1024 で 388px）・1024 未満は ×1。
-# 丈では ×1 に落とさない（足りない丈は部屋の中のスクロール）
-# R110 骨格 A: 3 カラムの左の列は倍率から幅を決める（184k＋18）＝1920×1080 は ×4（端末 560px と名簿を引いても入る）・
-# 1440×900 は ×3 のまま（golden の形・端末 80 桁）。×4 は幅 ≥ 約 1650 から（計画 scalable-cooking-bentley の決めたこと 1）
-ROOM_SCALE_WANT = {390: (2,), 834: (3,), 890: (3,), 1024: (2,), 1112: (2,), 1194: (2,),
-                   1280: (2,), 1440: (3,), 1920: (4,)}
-# 同じページで形を替える順: 1440→390→1440 が芯（×3→×2→×3）。そのあと 1 列・3 カラムの形を一巡して 1440 へ戻る
+# 部屋の倍率の期待値（統括の裁定・p4gap §3 の表から書く＝実装の式を写さない）: 1 列の丈の上限は 432px。
+# 2 カラムは左の列が最大440px、3 カラムは部屋の幅に18pxを足す。
+ROOM_SCALE_WANT = {390: (0.5,), 834: (1.5,), 890: (1.5,), 1024: (0.5,), 1112: (0.5,), 1194: (0.5,),
+                   1280: (0.5,), 1440: (1,), 1920: (1.5,)}
+# 同じページで形を替える順: 1440→390→1440 が芯（×1→×0.5→×1）。そのあと 1 列・3 カラムの形を一巡して 1440 へ戻る
 WIRING_WALK = [(1440, 900), (390, 844), (1440, 900), (834, 1112), (1112, 834), (890, 626), (1024, 768),
                (1194, 834), (1280, 640), (1920, 1080), (390, 844), (1440, 900)]
-# 部屋の倍率と寸法・#stage の data-room-scale・画素の要約。logical＝論理 px ごとに 1 画素（S×S のマスの左上）を読んだ絵の
-# ハッシュ（倍率に依らない＝×2 と ×3 で同じ絵なら一致）。full＝原寸の全画素のハッシュ。ragged＝S×S のマスの中で色が
-# 揃わないマスの数（整数倍で描き直せていれば 0）。ink＝不透明な論理 px の数（描き直さずに空になった canvas を捕まえる）
+# 部屋の倍率と寸法・#stage の data-room-scale・画素の要約（R148: 裏の倍率 B＝画面の上の倍率 S × 端末の画素の比）。
+# full＝原寸の全画素のハッシュ。ink＝不透明な論理 px の数（描き直さずに空になった canvas を捕まえる・偶数のドットの左上＝
+# どの 0.5 刻みの倍率でも裏の画素の境に乗る所を読んで 4 倍する）。
+# logical と ragged は **B が整数の時だけ**測る（測れない時は null）: logical＝論理ドットごとに 1 画素（B×B のマスの左上）を
+# 読んだ絵のハッシュ（倍率に依らない＝×1・×2・比 2 の ×1.5 で同じ絵なら一致）。ragged＝B×B のマスの中で色が揃わないマスの数
+#（1 ドットが 1 つの四角に塗れていれば 0）。B が 1.5（比 1 の画面の ×1.5）は 1 ドットが 2 画素と 1 画素の交互になる＝マスで測れない
+#（そこは「同じ倍率なら原寸の画素が同じ」＝ full と、比 2 の画面での ragged 0〔30①b〕で見る）。
 ROOM_SCALE_NOW = """([LW, LH]) => {
-  const c = document.querySelector('.cproom'), S = window.__office.stats().scale, r = c.getBoundingClientRect();
-  const out = { scale: S, attrW: c.width, attrH: c.height, cssW: Math.round(r.width), cssH: Math.round(r.height),
-    data: document.querySelector('#stage').dataset.roomScale || null, logical: 0, full: 0, ink: 0, ragged: 0 };
-  if (c.width !== LW * S || c.height !== LH * S) return out;
+  const c = document.querySelector('.cproom'), st = window.__office.stats(), S = st.scale, R = st.pixelRatio || 1, B = S * R,
+    r = c.getBoundingClientRect(), whole = Number.isInteger(B);
+  const out = { scale: S, ratio: R, attrW: c.width, attrH: c.height, cssW: Math.round(r.width), cssH: Math.round(r.height),
+    data: document.querySelector('#stage').dataset.roomScale || null, logical: null, full: 0, ink: 0, ragged: null };
+  if (c.width !== Math.round(LW * B) || c.height !== Math.round(LH * B)) return out;
   const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
   const px = (o) => ((d[o] << 24) | (d[o + 1] << 16) | (d[o + 2] << 8) | d[o + 3]) >>> 0;
   const mix = (h, v) => Math.imul(h ^ v, 16777619) >>> 0;
   let hl = 2166136261, hf = 2166136261;
   for (let o = 0; o < d.length; o += 4) hf = mix(hf, px(o));
-  for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
-    const o = ((y * S) * c.width + x * S) * 4, v = px(o);
-    hl = mix(hl, v);
-    if (d[o + 3]) out.ink += 1;
-    let odd = false;
-    for (let dy = 0; dy < S && !odd; dy++) for (let dx = 0; dx < S; dx++) {
-      if (px(((y * S + dy) * c.width + x * S + dx) * 4) !== v) { odd = true; break; }
-    }
-    if (odd) out.ragged += 1;
+  for (let y = 0; y < LH; y += 2) for (let x = 0; x < LW; x += 2) {
+    if (d[((y * B) * c.width + x * B) * 4 + 3]) out.ink += 4;
   }
-  out.logical = hl; out.full = hf;
+  if (whole) {
+    out.ragged = 0;
+    for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) {
+      const v = px(((y * B) * c.width + x * B) * 4);
+      hl = mix(hl, v);
+      let odd = false;
+      for (let dy = 0; dy < B && !odd; dy++) for (let dx = 0; dx < B; dx++) {
+        if (px(((y * B + dy) * c.width + x * B + dx) * 4) !== v) { odd = true; break; }
+      }
+      if (odd) out.ragged += 1;
+    }
+    out.logical = hl;
+  }
+  out.full = hf;
   return out;
 }"""
 # トレイの見出しと、s の人がキューの何番目か（今の言語の見出しの文言）・キューの並び・中央が映している人
@@ -2543,8 +2589,8 @@ def check_wiring(browser, port, check, errors):
     """30: P4-2a の配線を 1 枚のページ（固定時刻・cockpit.json・タッチ可）で確かめる。どれも「壊すと verify が緑のまま」
     だった配線（別モデルの検収で route の変異を配って実測）で、固定時刻のページ＝データの更新が来ない形で見る
     （live だと次のデータで描き直されて、描き直しを忘れた変異が緑になる）。
-    ① 形が変わると部屋の倍率を選び直して描き直す: 1440→390→1440 で stats().scale 3→2→3・canvas 552→368→552・
-       #stage[data-room-scale]・論理 px の絵が同じ（×2 の画素も同じ絵）・1440 へ戻すと inject し直さずに原寸の画素が
+    ① 形が変わると部屋の倍率を選び直して描き直す: 1440→390→1440 で stats().scale 1→0.5→1・canvas 512→256→512・
+       #stage[data-room-scale]・論理 px の絵が同じ（×1 の画素も同じ絵）・1440 へ戻すと inject し直さずに原寸の画素が
        元と一致。続けて 1 列・3 カラムの形を一巡し、どの形も ROOM_SCALE_WANT の倍率
     ② 承認まちの ❗（question が無く ask がある人＝sess-cp-07）を選ぶと、中央に .cpq[data-ask=permission] と
        許可待ちのツール名。対照: 質問の ❗（sess-cp-09）は .cpq[data-ask=question] と質問文
@@ -2576,6 +2622,7 @@ def check_wiring(browser, port, check, errors):
 
         # ① 形 → 倍率 → 描き直し
         base, rows, bad = None, [], []
+        full_of, logical0 = {}, None      # R148: 同じ倍率なら原寸の画素が同じ／裏の倍率が整数の形どうしは論理の絵が同じ
         for i, (vw, vh) in enumerate(WIRING_WALK):
             allowed = ROOM_SCALE_WANT[vw]
             want = max(allowed)
@@ -2588,21 +2635,46 @@ def check_wiring(browser, port, check, errors):
             m = page.evaluate(ROOM_SCALE_NOW, [ROOM_W, ROOM_H])
             if base is None:
                 base = m
-            same_back = vw != 1440 or m["full"] == base["full"]
             scale = m["scale"]
-            ok = (scale in allowed and m["attrW"] == ROOM_W * scale and m["cssW"] == ROOM_W * scale
-                  and m["attrH"] == ROOM_H * scale and m["data"] == str(scale) and m["ragged"] == 0
-                  and m["ink"] > ROOM_W * ROOM_H // 2 and m["logical"] == base["logical"] and same_back)
+            whole = float(scale * m["ratio"]).is_integer()
+            same_back = m["full"] == full_of.setdefault(scale, m["full"])      # 1440 へ戻った時も、同じ倍率の別の形も
+            if whole and logical0 is None:
+                logical0 = m["logical"]
+            same_logical = m["logical"] == logical0 if whole else m["logical"] is None
+            crisp = m["ragged"] == 0 if whole else m["ragged"] is None
+            ok = (scale in allowed and m["ratio"] == 1 and m["attrW"] == ROOM_W * scale and m["cssW"] == ROOM_W * scale
+                  and m["attrH"] == ROOM_H * scale and m["data"] == str(scale) and crisp
+                  and m["ink"] > ROOM_W * ROOM_H // 2 and same_logical and same_back)
             rows.append(f"{vw}:×{m['scale']}/{m['cssW']}px")
             if not ok:
                 bad.append({"step": i, "shape": f"{vw}×{vh}", "want": allowed, **{k: m[k] for k in (
-                    "scale", "attrW", "cssW", "data", "ragged", "ink")},
-                    "sameLogical": m["logical"] == base["logical"], "sameFull": m["full"] == base["full"]})
+                    "scale", "ratio", "attrW", "cssW", "data", "ragged", "ink")},
+                    "sameLogical": same_logical, "sameFull": same_back})
         core = rows[:3]
-        check(not bad and base["scale"] == 3,
-              f"30① 形が変わると部屋の倍率を選び直して描き直す（{' → '.join(core)}・論理の絵は同じ・1440 へ戻すと"
-              f"原寸の画素が元と一致）。続けて {len(WIRING_WALK) - 3} 形も期待の整数倍率（2 カラムは×1/×2）",
+        check(not bad and base["scale"] == 1 and logical0 is not None,
+              f"30① 形が変わると部屋の倍率を選び直して描き直す（{' → '.join(core)}・同じ倍率なら原寸の画素が同じ・"
+              f"整数倍の形どうしは論理の絵が同じでドットがそろう）。続けて {len(WIRING_WALK) - 3} 形も期待の0.5 刻みの倍率（2 カラムは×0.5/×1）",
               f"食い違い {bad[:4]} / 歩いた形 {rows}")
+        # ①b R148: 画素の比 2 の画面（Retina）の ×1.5 は、裏が 1536×864＝ 1 ドットちょうど 3 画素。CSS の大きさは同じ 768×432・
+        # 論理の絵は整数倍の形と同じ・ドットがそろう（比 1 の ×1.5 では測れない守りを、多くの人が見る形で測る）
+        ctx2 = browser.new_context(viewport={"width": 1920, "height": 1080}, device_scale_factor=2)
+        try:
+            p2 = ctx2.new_page()
+            p2.goto(f"http://127.0.0.1:{port}/?ui=cockpit&t=3.2", wait_until="networkidle")
+            p2.wait_for_function("() => window.__office && window.__office.inject", timeout=30000)
+            p2.evaluate("w => window.__office.inject(w)", fx)
+            p2.wait_for_selector(".cproom", timeout=20000)
+            p2.wait_for_timeout(400)
+            r2 = p2.evaluate(ROOM_SCALE_NOW, [ROOM_W, ROOM_H])
+        finally:
+            ctx2.close()
+        check(r2["scale"] == 1.5 and r2["ratio"] == 2 and r2["attrW"] == ROOM_W * 3 and r2["attrH"] == ROOM_H * 3
+              and r2["cssW"] == ROOM_W * 1.5 and r2["cssH"] == ROOM_H * 1.5 and r2["ragged"] == 0
+              and logical0 is not None and r2["logical"] == logical0,
+              f"30①b 画素の比 2 の画面の ×1.5 は裏 {r2['attrW']}×{r2['attrH']}（1 ドット 3 画素）・CSS {r2['cssW']}×{r2['cssH']}・"
+              "ドットがそろい（ragged 0）・論理の絵は整数倍の形と同じ",
+              f"{ {k: r2[k] for k in ('scale', 'ratio', 'attrW', 'attrH', 'cssW', 'cssH', 'ragged')} }・"
+              f"論理の絵が同じ {r2['logical'] == logical0}")
         page.set_viewport_size({"width": 1440, "height": 900})
         page.wait_for_timeout(200)
 
@@ -2819,7 +2891,7 @@ def main():
                 cssH: Math.round(r.height),
                 rendering: getComputedStyle(c).imageRendering };
             }""")
-            integral = (geo["attrW"] % ROOM_W == 0 and geo["attrH"] % ROOM_H == 0
+            integral = ((2 * geo["attrW"]) % ROOM_W == 0 and (2 * geo["attrH"]) % ROOM_H == 0
                         and geo["cssW"] == geo["attrW"] and geo["cssH"] == geo["attrH"])
             check(integral and geo["rendering"] == "pixelated",
                   "部屋は整数倍・原寸・pixelated（割合で縮めない）", json.dumps(geo))

@@ -6,11 +6,12 @@
 Android のインストールにも 192・512 の PNG が要る。色もマニフェスト・meta・アイコンの地で 3 通りに割れていた。
 
 正本（ここに色や絵を書き写さない）:
-  - 絵      : ui/cockpit/cells.js の claude.idle0（12×16 の文字グリッド・コックピットのロボと同じ 1 コマ）
+  - 絵      : ui/cockpit/cells.js の claude.idle0（24×32 の文字グリッド・コックピットのロボと同じ 1 コマ）
   - 体の色  : ui/cockpit/palette.js の PALETTE の凡例（→ RAMP.bot）と dimTint の係数
-  - 地の色  : ui/cockpit/palette.js の TERM.dark.bg（R101・端末の地＝マニフェストの theme_color・background_color・暗の meta）
+  - 地の色  : ui/app/style.css の --a-bg（R134・2026-11-15: スマホはいつも Mac と同じ明るい色＝マニフェストの theme_color・background_color・
+              明暗どちらの meta も同じ地。それまでは TERM.dark.bg の暗い地で、ホーム画面から起動した一瞬だけ暗く見えた）
   - 個体色  : ui/cockpit/palette.js の TERM.dark.accent（燐光グリーン 1 色。目と耳あて＝a、胸と足＝c は dimTint）
-  - 明の meta: TERM.light.bg（ライトの地・media 付き）
+  - meta     : 明暗どちらの media も上の地（R134）
 出力: relay/src/pwa_icons.js（ESM・git 追跡）。Worker が /app/icon-*.png を image/png と ETag で配り、
       マニフェストの色（PWA_THEME）とアイコンの一覧もここから読む（worker.js に色を書かない）。
 
@@ -60,7 +61,7 @@ def _die(msg):
 
 
 def read_sprite():
-    """cells.js から claude.idle0 の行を取る（12×16・凡例の文字だけ）。"""
+    """cells.js から claude.idle0 の行を取る（24×32・凡例の文字だけ）。"""
     src = CELLS.read_text(encoding="utf-8")
     w = int(re.search(r"export const PX_CELL_W = (\d+);", src).group(1))
     h = int(re.search(r"export const PX_CELL_H = (\d+);", src).group(1))
@@ -90,7 +91,7 @@ def read_term():
 
 
 def read_colors():
-    """palette.js と hud-tokens.css から、凡例 → #rrggbb と 地の色を作る。"""
+    """palette.js と ui/app/style.css（地）から、凡例 → #rrggbb と 地の色を作る。"""
     pal = PALETTE.read_text(encoding="utf-8")
     ramp_m = re.search(r"export const RAMP = \{(.*?)\n\};", pal, re.S)
     legend_m = re.search(r"export const PALETTE = \{(.*?)\n\};", pal, re.S)
@@ -100,7 +101,9 @@ def read_colors():
     ramp = {name: re.findall(r'"(#[0-9a-fA-F]{6})"', body)
             for name, body in re.findall(r"^\s*(\w+):\s*\[([^\]]*)\]", ramp_m.group(1), re.M)}
     term = read_term()
-    paper, accent = term["dark"]["bg"].lower(), term["dark"]["accent"].lower()
+    # R134: 地は明るい画面の --a-bg（読めなければ TERM の明の地）。目と耳あての個体色は燐光の緑のまま（Mac の濃い緑 --a-accent では
+    # 暗い顔の上で目が沈んで表情が読めない＝見比べて決めた・2026-11-15）
+    paper, accent = (read_app_bg() or term["light"]["bg"]).lower(), term["dark"]["accent"].lower()
     legend = {}
     for ch, rhs in re.findall(r"^\s*(\w):\s*([^,\n]+),", legend_m.group(1), re.M):
         r = re.match(r"RAMP\.(\w+)\[(\d)\]", rhs.strip())
@@ -118,15 +121,15 @@ def read_colors():
 
 def scale_for(size, purpose, w, h):
     if purpose == "maskable":
-        return math.floor(MASKABLE_SAFE * size / math.hypot(w / 2, h / 2))
-    return math.floor(FILL * size / h)
+        return math.floor(2 * MASKABLE_SAFE * size / math.hypot(w / 2, h / 2)) / 2
+    return math.floor(2 * FILL * size / h) / 2
 
 
 def render(size, purpose, rows, paper, legend):
     """(IHDR, PLTE, 展開した IDAT) を作る。パレット PNG（8 bit・不透明＝iOS は透明を黒にする）。"""
     h, w = len(rows), len(rows[0])
     s = scale_for(size, purpose, w, h)
-    ox, oy = (size - w * s) // 2, (size - h * s) // 2
+    ox, oy = int((size - w * s) // 2), int((size - h * s) // 2)
     used = sorted({legend[ch] for row in rows for ch in row if ch != "."})
     colors = [paper] + [c for c in used if c != paper]
     index = {c: i for i, c in enumerate(colors)}
@@ -136,9 +139,9 @@ def render(size, purpose, rows, paper, legend):
             if ch == ".":
                 continue
             v = index[legend[ch]]
-            for yy in range(oy + y * s, oy + (y + 1) * s):
+            for yy in range(round(oy + y * s), round(oy + (y + 1) * s)):
                 line = grid[yy]
-                for xx in range(ox + x * s, ox + (x + 1) * s):
+                for xx in range(round(ox + x * s), round(ox + (x + 1) * s)):
                     line[xx] = v
             if purpose == "maskable":        # ドットの四隅が全部、安全域の円の中
                 c = size / 2
@@ -198,7 +201,7 @@ def module_text(paper, icons, pngs):
                 "b64": base64.b64encode(pngs[p]).decode("ascii")} for p, v in icons.items()}
     return ("// 自動生成: tools/gen_pwa_icons.py（手で編集しない・直すときは正本を直して再生成）\n"
             f"// 絵= ui/cockpit/cells.js の {VENDOR}.{FRAME} ／ 体の色= ui/cockpit/palette.js ／ "
-            "地と個体色= ui/hud-tokens.css の --paper と --accent\n"
+            "地= ui/app/style.css の --a-bg（R134 いつも明るい）・個体色= ui/cockpit/palette.js の TERM.dark.accent\n"
             "// PWA_THEME はマニフェストの theme_color・background_color。ui/pwa/app.html の meta theme-color と"
             "同じ値であることを --check が見る。\n"
             f"export const PWA_THEME = {json.dumps(paper)};\n"
@@ -228,7 +231,7 @@ def read_app_bg():
 
 
 def check_html(paper):
-    """app.html の meta theme-color（R101: 明の media＝ライトの地・暗の media＝ダークの地＝paper・両方必須）と link の向き先。
+    """app.html の meta theme-color（R101: 明と暗の media の両方必須・R134: 暗の media も paper＝明るい地）と link の向き先。
     R122: 明の地は明るい画面の --a-bg（ヘッダーの地と同じ＝pwa3d_smoke の R99-P4-7 と同じ物差し）。無ければ従来の TERM のライトの地。"""
     html = APP_HTML.read_text(encoding="utf-8")
     bad = []
@@ -276,7 +279,7 @@ def main(argv):
                 drift.append(f"{path} が PNG として読めない（{e}）")
                 continue
             if not same:
-                drift.append(f"{path} の画素が正本（cells.js・palette.js・hud-tokens.css）と違う")
+                drift.append(f"{path} の画素が正本（cells.js・palette.js・ui/app/style.css）と違う")
             if g.get("etag") != etag_of(g["png"]):
                 drift.append(f"{path} の ETag が中身の SHA-256 と違う")
     html_bad = check_html(paper)

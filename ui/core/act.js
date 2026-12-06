@@ -18,3 +18,12 @@ export function actFor(agent, t = 0, seed = 0) {
     || (expr === "think" ? ACTIONS.think : ["typing", null]);
   return { pose, prop, expr };
 }
+
+/** 自席の手元。移動速度・持ち物に使う act の分類とは独立に、実行結果は画面で待つ。 */
+export function deskAction(agent, act) {
+  const kind = activityKind(agent);
+  if (["code", "docs", "write"].includes(kind)) return "edit";
+  if (["run", "ship", "test", "build"].includes(kind)) return "screen";
+  if (act.pose === "typing" && agent.state === "working") return "work";
+  return act.pose;
+}

@@ -34,6 +34,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ARTIFACTS = ROOT / "tests" / "artifacts"
 GOLDEN = ROOT / "tests" / "visual" / "golden"
 WORLD_FIXTURES = ROOT / "tests" / "fixtures" / "world"
+BOSS_FIXTURES = ROOT / "tests" / "fixtures" / "boss"     # R143-S2a: 固定ワールドと組のボスの材料（<world>.json があるときだけ）
 
 # R90-S1: 方向Cの見た目を iso 1本に統合。
 STYLES = ("iso", "pixel", "cockpit", "app")   # R122: 明るい 3 列の画面
@@ -91,11 +92,41 @@ def free_port():
         return s.getsockname()[1]
 
 
+def boss_fixture(world_name, world):
+    """R143-S2a: 固定ワールドと組のボスの材料（tests/fixtures/boss/<world>.json）があれば、GET /api/boss/brief・report の答えを
+    サーバーの関数（office_boss.build_brief・finished_heads・extract_proposals・with_proposals）で組む → {"brief", "report", "drafts"}。
+    R143-S2b: drafts＝GET /api/boss/drafts の答え（サーバーと同じ office_boss.draft_rows・reply_marks・頁が引くのは ?boss=drafts の見本と
+    live の頁だけ＝app_boss の ?boss=open は引かない）。
+    材料が無い世界（basic・xl22・cockpit）は None＝ボスの口は 404（固定時刻の頁はもともと引かない＝app.png は変わらない）。"""
+    path = BOSS_FIXTURES / f"{world_name}.json"
+    if not path.is_file():
+        return None
+    sys.path.insert(0, str(ROOT / "server"))
+    try:
+        import office_boss                                   # import では何も作らない（G2）
+    finally:
+        sys.path.remove(str(ROOT / "server"))
+    fx = json.loads(path.read_text(encoding="utf-8"))
+    office = {"roster": world.get("roster") or [], "employees": world.get("employees") or [], "res": fx.get("res") or {}}
+    materials = {"office": office, "lang": fx.get("lang", "ja"), "config": fx.get("config") or {},
+                 "finished": fx.get("finished"), "gauge": fx.get("gauge"), "state": fx.get("state") or {}}
+    brief = office_boss.build_brief(materials, float(fx["now"]))
+    replies = fx.get("replies") or {}
+    found = {head: office_boss.extract_proposals(replies.get(sid)) for head, sid in office_boss.finished_heads(materials).items()}
+    index = office_boss.finished_index(materials)
+    rows = [(item["sidHead"], index[item["sidHead"]][0], index[item["sidHead"]][2], item)
+            for cls in office_boss.EVIDENCE_CLASSES for item in brief["finished"][cls] if item.get("sidHead") in index]
+    shown, _made = office_boss.draft_rows(rows, lambda sid, _turn: office_boss.reply_marks(replies.get(sid)),
+                                          float(fx["now"]), lang=brief["lang"])
+    return {"brief": brief, "report": office_boss.with_proposals(brief, found),
+            "drafts": {"v": brief["v"], "ok": True, "at": brief["at"], "drafts": shown}}
+
+
 def start_server(port, extra_env=None):
     """静的ファイル配信のためだけにサーバーを立てる。API は fixture で差し替えるので
     実データには一切依存しない。extra_env はスモーク側の FAKE 注入口（R53）。"""
     env = {**os.environ, "OFFICE_HOME": str(ROOT / ".ui_shot_home"), **(extra_env or {})}
-    (ROOT / ".ui_shot_home").mkdir(exist_ok=True)
+    pathlib.Path(env["OFFICE_HOME"]).mkdir(parents=True, exist_ok=True)
     proc = subprocess.Popen(
         [sys.executable, str(ROOT / "server" / "office_server.py"), "--port", str(port)],
         cwd=str(ROOT), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -109,8 +140,16 @@ def start_server(port, extra_env=None):
     raise SystemExit("サーバーが起動しませんでした")
 
 
+def goto_fixed_frame(page, port, style, t, seed, entry="/", query=""):
+    url = f"http://127.0.0.1:{port}{entry}?ui={style}&t={t}&seed={seed}"
+    if query:
+        url += "&" + query.lstrip("&?")
+    page.goto(url)
+    page.wait_for_function("window.__office && window.__office.ready", timeout=30000)
+
+
 def shoot(style, t, seed, world, out, gpu=False, attempts=3, entry="/", query="",
-          viewport=None, name=None):
+          viewport=None, name=None, boss=None):
     """SwiftShader は 3D シーンを描くと稀にブラウザごと落ちる（TargetClosedError）。
     フレークするゲートは「落ちても無視する」文化を生んで嘘greenより有害なので、
     ここで吸収する。描画結果自体は決定論なのでリトライしても絵は変わらない（実測）。"""
@@ -118,7 +157,7 @@ def shoot(style, t, seed, world, out, gpu=False, attempts=3, entry="/", query=""
     for i in range(attempts):
         try:
             return _shoot_once(style, t, seed, world, out, gpu, entry=entry, query=query,
-                               viewport=viewport, name=name or style)
+                               viewport=viewport, name=name or style, boss=boss)
         except Exception as exc:                      # noqa: BLE001 - 落ち方を問わず再試行
             last = exc
             if i + 1 < attempts:
@@ -128,7 +167,7 @@ def shoot(style, t, seed, world, out, gpu=False, attempts=3, entry="/", query=""
 
 
 def _shoot_once(style, t, seed, world, out, gpu=False, entry="/", query="", viewport=None,
-                name=None):
+                name=None, boss=None):
     from playwright.sync_api import sync_playwright
 
     name = name or style
@@ -146,13 +185,15 @@ def _shoot_once(style, t, seed, world, out, gpu=False, entry="/", query="", view
             # /api/office を fixture で差し替える＝実セッションの状態に左右されない
             page.route("**/api/office*", lambda route: route.fulfill(
                 status=200, content_type="application/json; charset=utf-8", body=payload))
+            if boss:
+                # R143-S2a: ボスの口も固定の答え（boss_fixture）。頁が引くのは ?boss=1／open の見本のときだけ
+                answers = {key: json.dumps(value, ensure_ascii=False) for key, value in boss.items()}
+                page.route("**/api/boss/*", lambda route: route.fulfill(
+                    status=200, content_type="application/json; charset=utf-8",
+                    body=answers.get(route.request.url.split("?")[0].rsplit("/", 1)[-1], '{"ok":false,"why":"none"}')))
             # R90-H: entry（/ui/pwa/app.html 等）と追加 query（stream=1&hour=18 等）で
             # 同じスタイルの別 golden を撮れる。?ui= は PWA 入口では無視されるだけ。
-            url = f"http://127.0.0.1:{port}{entry}?ui={style}&t={t}&seed={seed}"
-            if query:
-                url += "&" + query.lstrip("&?")
-            page.goto(url)
-            page.wait_for_function("window.__office && window.__office.ready", timeout=30000)
+            goto_fixed_frame(page, port, style, t, seed, entry, query)
             page.wait_for_timeout(300)          # フォントとCSSの適用待ち
             dump = page.evaluate("window.__office.dumpWorld()")
             stats = page.evaluate("window.__office.stats && window.__office.stats()")
@@ -263,6 +304,7 @@ def main():
 
     world_path = WORLD_FIXTURES / f"{args.world}.json"
     world = json.loads(world_path.read_text(encoding="utf-8"))
+    boss = boss_fixture(args.world, world)
     styles = STYLES if args.style == "all" else (args.style,)
     viewport = parse_viewport(args.viewport) if args.viewport else None
     if args.exact and not args.check:
@@ -287,7 +329,7 @@ def main():
             golden if args.update else ARTIFACTS / f"ui_{name}.png")
         dump, errors, stats, region = shoot(style, args.t, args.seed, world, out, gpu=args.gpu,
                                             entry=args.entry, query=args.query,
-                                            viewport=viewport, name=name)
+                                            viewport=viewport, name=name, boss=boss)
 
         if errors:
             print(f"  ✗ {name}: JSエラー {errors[:3]}")

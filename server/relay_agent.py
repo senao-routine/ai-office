@@ -31,6 +31,7 @@ if str(HERE) not in sys.path:          # exec_module 反復でも sys.path に�
     sys.path.insert(0, str(HERE))
 import office_server as office
 import office_actions  # 同じ server/・標準ライブラリのみ
+import office_waits    # R147 V2-a: 待ちの理由の形の正本（clean＝中継へ載せてよい形）
 import dialog_seal     # R87: 封書の**形**だけ（live_bundles/FRAME_LEN/MAX_FRAMES/REQID_RE/ERRORS/unb64u）。復号や transcript 読みは持ち込まない（post_instruction / office_json）
 import ws_client as wsc         # R79-8: RFC6455クライアント（同じ server/・stdlibのみ・KATはtest_ws_client）
 
@@ -156,7 +157,8 @@ def _req(method, url, token, body=None):
 def _first_chunk(texts, limit=4000):
     """先頭から \\n\\n 連結で limit(コードポイント)を超えない最大件数を返す (chunk_text, count)。
     各 text は verify_envelope で ≤limit 保証なので最低1件は必ず入る（無限ストールなし）。
-    超過分は呼び出し側が次tickへ繰り越す（office_inbox は1tick1通しか置けないため）。"""
+    超過分は呼び出し側が次tickへ繰り越す（1 回の投函は 4000 字まで。R142-S2a: 受信箱は追記＝未配達があっても
+    次の tick で足される。断られるのは、あふれの守り〔未配達が多すぎる〕に当たったときだけ＝InboxFull で残置）。"""
     picked, total = [], 0
     for t in texts:
         add = len(t) + (2 if picked else 0)
@@ -470,6 +472,17 @@ def _door_req_id(key):
     return "relay:" + hashlib.sha256(str(key[0]).encode("utf-8")).hexdigest()[:40]
 
 
+def _inbox_req_id(keys):
+    """R142-S2a: 普通の Claude 宛の投函 1 回分の冪等の id（受信箱は追記＝post の後・nonce を控える前に落ちた
+    再配達で、同じ指示を二重に並べない）。_door_req_id と同じ考え方で、chunk は複数の封筒を連結するので、入った封筒の
+    鍵（端末:nonce）を並べた hash（鍵が 1 つなら _door_req_id と同じ値）。鍵が 1 つでも無い封筒（無署名＝移行用）が
+    混じるときは None＝渡さない（受信箱は 1 通ごとに乱数の id）。"""
+    if not keys or any(k is None for k in keys):
+        return None
+    raw = "\n".join(str(k[0]) for k in keys)
+    return "relay:" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:40]
+
+
 def _deliver_door(session, g):
     """R127: 出勤の口の Bot 宛（session "bot-<id>"）の封筒を 1 通ずつ順に口へ渡す（口の受信箱は何件でも持てる＝連結しない）。
     - id8 つきの答え（R102-11 の本文 {"aioffice":1,"kind":"answer","ask":id8,"text"}）→ office_door.answer（src="relay"）。
@@ -546,9 +559,13 @@ def _process_items(items):
     - 恒久不正（署名NG/期限切れ/revoke/リプレイ）は即 ack して捨てる（毎周リトライで詰まらせない）。
       配達済みだが ack 未送達の再取得も「既視nonce＝replay」でここに落ちて ack される＝二重配達しない
       （sync経路の ack 持ち越しはこの性質に守られている）。
-    - 同一セッションへの複数指示は \\n\\n で連結し1通に（単一スロットのoffice_inboxの上書き対策）。
-      連結が4000字を超えるときは、同tickで複数回postすると単一スロットで上書きロストするため、
+    - 同一セッションへの複数指示は \\n\\n で連結し1通（chunk）にして投函する。連結が4000字を超えるときは
       先頭から収まるchunkだけ配達し残りは ack せず次tickへ繰り越す（分割してもロストしない）。
+      R142-S2a: office_inbox は追記（届く前の指示を消さない・未配達と合わせた長さでは断らない＝1 回に渡す量は hook が分ける）。
+      あふれの守り（未配達が多すぎる）に当たった分は InboxFull、
+      受信箱のロックが約 3 秒で取れなければ InboxBusy（どちらも OSError）＝ack せず残置して次周で再配達。
+      投函には chunk に入った封筒の鍵から作った req_id（_inbox_req_id）を渡す＝post の後・nonce を控える前に
+      落ちた再配達でも、受信箱に同じ指示を二重に並べない。
     """
     now = int(time.time())
     devices = office.load_devices()
@@ -673,7 +690,8 @@ def _process_items(items):
                                                 src="relay", ask_id=target.get("askId"))
                     print(f"✓ 承認まちへ回答を配達 {session} ({target['kind']}・表示していた要求)", flush=True)
                 else:
-                    ok, _msg = office.post_instruction(session, body, src="relay")
+                    # R142-S2a: この封筒 1 通の鍵から req_id（落ちた後の再配達で受信箱に二重に並べない）
+                    ok, _msg = office.post_instruction(session, body, src="relay", req_id=_inbox_req_id(g["keys"][:1]))
                     print(f"↪ 答えた要求はもう終わっている＝指示として配達 {session} ok={ok}", flush=True)
             except (OSError, ValueError) as e:
                 print(f"⚠ 回答の受け渡し失敗・残置して再試行 ({session}): {e}", flush=True)
@@ -711,9 +729,10 @@ def _process_items(items):
             print(f"✓ 承認まちへ回答を配達 {session} ({ask['kind']})", flush=True)
             continue
         try:
-            ok, _msg = office.post_instruction(session, chunk, src="relay")
+            # R142-S2a: chunk に入った封筒の鍵から req_id（post の後・nonce を控える前に落ちた再配達で二重に並べない）
+            ok, _msg = office.post_instruction(session, chunk, src="relay", req_id=_inbox_req_id(g["keys"][:n]))
         except OSError as e:
-            # 一時障害 → このsessionは丸ごと ack せず・nonce 焼かず残置（次周で再配達）。他sessionは続行
+            # 一時障害（InboxFull・InboxBusy を含む）→ このsessionは丸ごと ack せず・nonce 焼かず残置（次周で再配達）。他sessionは続行
             print(f"⚠ 配達失敗・残置して再試行 ({session}): {e}", flush=True)
             continue
         if ok:
@@ -723,7 +742,7 @@ def _process_items(items):
                 if k is not None:
                     _NONCES[k[0]] = k[1]    # ★配達したchunk分だけ nonce をコミット
             if n < len(g["texts"]):
-                # 単一スロットの上書き回避のため残りは次tickで（un-ackで残置＝ロストしない）
+                # 4000 字に収まらない残りは次tickで（un-ackで残置＝ロストしない。受信箱は追記＝次の tick で足される）
                 print(f"⏸ {session}: 残り{len(g['texts']) - n}件は次tickで配達（4000字上限で分割）", flush=True)
         # ok=True は配達済み、ok=False は恒久不正 → 配達したchunk分だけ ack（残りは繰り越し）
         ack_ids.extend(x for x in g["ids"][:n] if x is not None)
@@ -746,6 +765,7 @@ _ALLOW_ENTRY = frozenset({
     "dept", "role", "disp", "title", "name", "external", "site", "crew", "projectId", "sessions",
     "vendor", "detail", "arch", "color",
     "err", "permMode",                                      # R102-4: 止まった理由・権限モード（enum だけ・下で形を固める）
+    "wait",                                                 # R147 V2-a: 待ちの理由（種類・順番・回復の時刻だけ・下で形を固める）
     "lastSaid", "target", "lastOrder", "cwd", "branch",      # 互換（空文字化）
 })
 _ERR_KINDS = frozenset({"api", "limit", "ctx"})
@@ -954,6 +974,12 @@ def _redact_entry_for_relay(e):
             del e["err"]
     if "permMode" in e and e["permMode"] not in _PERM_MODES:
         del e["permMode"]
+    if "wait" in e:                                   # R147 V2-a: 種類の enum・順番・回復の時刻だけ（列の名前 lane は載せない）
+        wait = office_waits.clean(e["wait"])
+        if wait:
+            e["wait"] = wait
+        else:
+            del e["wait"]
     if "minionsLive" in e and not _small_int(e["minionsLive"], 10 ** 4):
         del e["minionsLive"]                                  # 直近 60 秒に書いた子の数（整数だけ）
     if isinstance(e.get("ask"), dict):

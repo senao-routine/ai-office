@@ -30,7 +30,10 @@
 ## 2026-10-08（R113-B）: 会話の行（スマホのセッション画面）に使う形
 
 本人裁定（2026-10-08）で、スマホの「セッション画面」（E2EE 封書 `kind:"term"`・dialogRelay が ON のときだけ）に Codex のやり取りも載せる。
-読むのは `server/source_codex_rollout.py` だけ（一覧とゲージは従来どおり `source_codex` が SQLite のメタデータだけを読む）。
+会話の行は `server/source_codex_rollout.py` が読む。ローカルの一覧では `server/source_codex.py` が次の設定行を使う。
+表示するスレッドの `rollout_path` は既存の一覧クエリで引き、下記のパス検査を通ったファイルの末尾 64 KiB を読む。
+ファイルに変更がなければキャッシュした設定を使う。一覧の取得に成功した走査で表示対象から外れたパスを取り除き、対象が0件ならキャッシュを空にする。
+SQLite のロックなどで一覧を取得できなかった場合はキャッシュを保持し、復旧後に未変更の rollout を再利用する。
 この節の数字は、この Mac の rollout 全部（`~/.codex/sessions` 5,601 本＋`archived_sessions` 6 本）を**型の名前・キーの名前・件数だけ**数えたもの
 （本文・パス・id は記録していない。件数は正規表現で数えた概数）。
 
@@ -39,19 +42,19 @@
 - `~/.codex/state_5.sqlite` の `threads` 表: `id`（UUID・office の session は `cx-<id>`）・`rollout_path`（絶対パス）・`archived`・`cli_version`・
   `history_mode`（観測は全部 `paginated`）ほか。`title`・`first_user_message`・`preview` は本文の列＝読まない。
 - `rollout_path` は 5,600 本が `~/.codex/sessions/YYYY/MM/DD/rollout-<時刻>-<id>.jsonl`（archived=0）、6 本が `~/.codex/archived_sessions/`（archived=1）。
-- 読み手は `mode=ro`＋`PRAGMA query_only=1` で `SELECT rollout_path FROM threads WHERE id = ?` だけを投げ、`resolve()` した実パスが
+- 会話の読み手は `mode=ro`＋`PRAGMA query_only=1` で `SELECT rollout_path FROM threads WHERE id = ?` だけを投げる。一覧も会話も、`resolve()` した実パスが
   この 2 か所の配下の `rollout-*.jsonl`（通常ファイル）でなければ読まない（DB の書き換え・`..`・外へのリンクを拒否）。
 
 ### 1 行の形と型の一覧
 
 1 行＝`{timestamp, type, payload}`（新しい版は `ordinal`・`metadata` も持つ）。上の階層の `type`:
 
-| type | 件数 | 会話の行に使うか |
+| type | 件数 | 用途 |
 |---|---|---|
 | `response_item` | 196,099 | 使う（下の変換表） |
 | `event_msg` | 157,663 | 一部（下の変換表） |
 | `token_usage_record` | 26,272 | 使わない（0.153 以降） |
-| `turn_context` | 6,122 | 使わない |
+| `turn_context` | 6,122 | ローカルの一覧に `payload.model` と `payload.effort` を使う |
 | `session_meta` | 5,808 | 使わない（`cli_version`・`source` の記録） |
 | `world_state` | 5,608 | 使わない（0.144 以降） |
 | `inter_agent_communication_metadata` | 2,928 | 使わない（サブエージェント同士） |
@@ -64,6 +67,10 @@ image_generation_call 12（`result` に画像の base64＝使わない）。
 
 `event_msg` の `payload.type`: item_completed 85,920 / token_count 58,531 / task_started 6,605 / task_complete 6,085 /
 thread_settings_applied 504 / turn_aborted 17 / thread_goal_updated 1。
+`thread_settings_applied` の場合は `payload.thread_settings.model` と `payload.thread_settings.reasoning_effort` を使う。
+一覧の `model` と `effort` には、2 種類の行を通じて項目ごとに最後に現れた空白以外の文字列が入る。末尾に値がない項目は省く。
+設定変更の合成例は `tests/fixtures/codex_model_switch.jsonl` にある。
+
 `item_completed` の `item.type`: Reasoning 29,746 / CommandExecution 22,377 / AgentMessage 13,839 / UserMessage 5,790 / Extension 3,840 /
 FileChange 3,552 / SubAgentActivity 3,128 / McpToolCall 1,413 / ImageView 706 / EnteredReviewMode 574 / ExitedReviewMode 563 /
 WebSearch 216 / CollabAgentToolCall 147 / ContextCompaction 28 / FunctionCallOutput 1。

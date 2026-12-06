@@ -1,3 +1,4 @@
+import { deskViewZone } from "./world.js";
 // R98-W2: フロア帯（側面視・論理 480×72）の間取りと配置を決める純関数。
 //
 // 3D の間取り（ui/core/nav.js の LAYOUT）は**使わない**。あれは俯瞰の床座標で、側面視の帯とは
@@ -98,7 +99,7 @@ export function stripLayout(world, board = [], width = STRIP.width) {
   };
   for (const project of projects) {
     for (const a of project.sessions) {
-      const zone = a.attention ? "queue" : (a.zone || "desk");
+      const zone = a.attention ? "queue" : deskViewZone(a.zone || "desk");
       let x, y, facing = 1;
       if (zone === "queue") {
         const slot = queue++ % QUEUE_SLOTS;
@@ -122,6 +123,7 @@ export function stripLayout(world, board = [], width = STRIP.width) {
       const row = clampInt(y, 0, STRIP.height - STRIP.robot.h);
       actors.push({
         id: a.id, session: a.session, projectKey: project.key,
+        roomVendor: a.roomVendor || a.vendor, model: a.model,
         x: place(x, row),
         y: row,
         zone, facing, vendor: a.vendor || "claude", attention: Boolean(a.attention),

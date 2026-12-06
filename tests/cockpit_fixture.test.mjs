@@ -63,7 +63,11 @@ try:
     for name, emps in json.load(sys.stdin).items():
         for e in emps:
             e.pop("evidence", None)   # scan_office は roster を作った後に employees へだけ付ける
+        waits = {e["session"]: e.pop("wait") for e in emps if "wait" in e}
         out["rosters"][name] = srv.group_by_project(emps, "ja", mode="session")
+        for row in out["rosters"][name]:
+            if row["session"] in waits:
+                row["wait"] = waits[row["session"]]
     print(json.dumps(out, ensure_ascii=False))
 finally:
     shutil.rmtree(home, ignore_errors=True)
@@ -95,7 +99,7 @@ test("state: working / waiting / resting が全部居る", () => {
 });
 
 test("zone: 机・会議・受付・ラウンジ・外部の 5 区画が全部埋まる（world の zoneOf）", () => {
-  for (const z of ["desk", "meeting", "queue", "lounge", "external"]) some(`zone=${z}`, agents, (a) => a.zone === z);
+  for (const z of ["desk", "meeting", "queue", "lounge", "external", "wait"]) some(`zone=${z}`, agents, (a) => a.zone === z);
 });
 
 test("kind: サーバーの 5 分類 said / tool / order / think / idle が全部居る", () => {
@@ -160,7 +164,7 @@ test("💬 の 600 秒の境: 報告して 600 秒以上待っている人は部
   const room = roomLayout(CP.world, board, null);
   // ❗・⚠ が勝つ人（attention・stuckTool）は除く＝その人に 💬 が無いのは 600 秒の境のせいではない
   const reported = room.actors.filter((a) => a.state === "waiting" && a.kind === "said" && !a.attention
-    && !String(a.stuckTool ?? "").trim() && Number.isFinite(a.age));
+    && !a.wait && !String(a.stuckTool ?? "").trim() && Number.isFinite(a.age));
   const over = reported.filter((a) => a.age >= WAIT_MAX_AGE);
   const under = reported.filter((a) => a.age >= 0 && a.age < WAIT_MAX_AGE);
   assert.ok(over.length > 0,
@@ -186,15 +190,16 @@ test("evidence: tested / committed / failed が台帳の行（部屋へ渡る 2 
     "roster に evidence が載っている＝サーバーが出さない形（scan_office は employees にだけ付ける）");
 });
 
-test("規模: 机のあふれは起きるが、部屋の外（overflow）は出ない＝golden は全員を描く", () => {
+test("規模: 机と待機席を分け、部屋の外（overflow）は出ない＝golden は全員を描く", () => {
   assert.ok(board.length >= 8 && board.length <= 10, `プロジェクト数 ${board.length}`);
   assert.equal(sessions.length, agents.length, "台帳のセッション数と world の人数が一致しない");
-  // 裁定（思考は机）のもとで、机に居たい人（思考中を含む）は 10 人 > 9 席
   const wantDesk = sessions.filter((s) => roomZoneOf(s) === "desk").length;
-  assert.ok(wantDesk > SEATS, `机に居たい人 ${wantDesk} 人 ≤ ${SEATS} 席＝机のあふれを証明できない`);
   const room = roomLayout(CP.world, board, null);
-  assert.equal(room.counts.desk, SEATS, `机 ${room.counts.desk}/${SEATS}（机に居たい人が余っているのに空席がある）`);
-  assert.ok(room.counts.standby > 0, `机からあふれた人が受付の standby に居ない（counts ${JSON.stringify(room.counts)}）`);
+  assert.equal(room.counts.desk, wantDesk);
+  const reasons = room.actors.filter((a) => a.zone === "wait").map((a) => a.wait?.k);
+  for (const [reason, count] of [["turn", 2], ["quota", 1], ["idle", 3]]) {
+    assert.equal(reasons.filter((r) => r === reason).length, count, reason);
+  }
   assert.equal(room.counts.lounge, SLOTS.lounge.length, "ソファが満席でない（golden でソファ 2 席を描く材料）");
   assert.equal(room.overflow, 0, `golden 用なのに部屋の外が ${room.overflow} 人（あふれの証明は cockpit_peak.json の役）`);
   // 同じフォルダを複数ベンダーで並走しているプロジェクトが在る（ベンダー差の描き分けの材料）
@@ -287,7 +292,7 @@ test("ピーク: 部屋の外（overflow）が出て、その人数は描けな�
 // 台帳の先頭のプロジェクトに寄せてあるので、机が埋まる前にあふれて机で仮住まいする（空振りさせない）。
 // 外部社員は台帳の最後（トリアージ順）＝机からあふれた人が先に standby を埋めるので、部屋の外へ出る。
 for (const [zone, label, allowed, sublet] of [
-  ["lounge", "ソファ（休憩）", ["desk", "standby"], true],
+  ["lounge", "ソファ（休憩）", ["wait", "standby"], true],
   ["meeting", "会議室（サブエージェント稼働中）", ["desk", "standby"], true],
   // サーバーは外部社員に❗を出さない（openclaw_source は approvalMin=0・question="" 固定）＝あふれは standby だけ
   ["external", "ラック前（外部社員）", ["standby"], false],
@@ -305,7 +310,7 @@ for (const [zone, label, allowed, sublet] of [
     }
     if (sublet) {
       // standby 行きは「受付で待つ」絵＝机での仮住まい（want≠zone の机）が 1 人は要る
-      assert.ok(moved.some((x) => x.zone === "desk"),
+      assert.ok(moved.some((x) => x.zone === allowed[0]),
         `${label}からあふれて机で仮住まいする人が居ない（あふれた人: ${moved.map((x) => `${x.session}→${x.zone}`).join(", ") || "なし"}・fixture の並びを見直す）`);
     }
     // 描けた人（自分の区分＋仮住まい）は居たい人以下＝残りは部屋の外（台帳とフッターが持つ）
@@ -317,14 +322,12 @@ for (const [zone, label, allowed, sublet] of [
 test("ピーク: 受付は確認待ちが全員並び、standby も居て、両端から埋まって満員になる", () => {
   const r = PEAK_ROOM;
   const callers = PK.sessions.filter((s) => roomZoneOf(s) === "queue");
-  assert.ok(callers.length >= 4 && callers.length < SLOTS.queue.length,
-    `確認待ち ${callers.length}（4 以上・受付 ${SLOTS.queue.length} 枠未満でないと standby と出会えない）`);
-  assert.equal(r.counts.queue, callers.length, `確認待ち ${callers.length} 人のうち受付に並んだのは ${r.counts.queue} 人`);
+  assert.ok(callers.length >= 4);
+  assert.equal(r.counts.queue, Math.min(callers.length, SLOTS.queue.length));
   assert.ok(r.counts.standby > 0, `standby が居ない（counts ${JSON.stringify(r.counts)}）`);
   for (const x of r.actors.filter((a) => a.zone === "queue")) assert.ok(x.attention, `${x.session}: 受付の列に確認待ちでない人`);
   for (const x of r.actors.filter((a) => a.zone === "standby")) assert.equal(x.attention, false, `${x.session}: standby が挙手する`);
-  assert.equal(r.counts.queue + r.counts.standby, SLOTS.queue.length,
-    "部屋の外に人が居るのに受付に空き枠が残っている（両端から埋めて出会うまで詰める）");
+  assert.equal(r.counts.standby, SLOTS.standby.length, "あふれた人は待機場所のそばから立つ");
 });
 
 // R123: 一覧の名前（新画面・コックピットの台帳で共有）。/rename → 自動タイトル → これまでの名前の順・
@@ -351,4 +354,39 @@ test("R123: 行の名前は title → aiTitle → プロジェクト名・組の
   assert.equal(names["s-b"], "LINE返事", "/rename の名前が自動タイトルに勝つ");
   assert.ok(names["s-c"] && names["s-c"] !== "", "どちらも無ければ従来の名前");
   assert.ok(works[0].sessions.every((m) => !("fromClaude" in m)) && !("fromClaude" in works[0]), "内部の印を外へ出さない");
+});
+
+test("固定世界の枠待ちは種別だけを持つ。休憩中も枠待ちの席に座る", () => {
+  for (const { fx } of [CP, load("cockpit_xl22")]) {
+    for (const rows of [fx.employees, fx.roster]) {
+      const held = rows.filter((row) => row.wait?.k === "quota");
+      assert.ok(held.length > 0);
+      for (const row of held) assert.deepEqual(row.wait, { k: "quota" });
+    }
+  }
+  const data = { employees: [
+    { session: "held", state: "resting", wait: { k: "quota" } },
+    { session: "rest", state: "resting" },
+  ] };
+  const world = buildWorld(data);
+  const { actors } = roomLayout(world, departmentBoard(data, world, T));
+  assert.equal(actors.find((a) => a.session === "held").zone, "wait");
+  assert.equal(actors.find((a) => a.session === "rest").zone, "lounge");
+});
+
+test("22人の混雑時はベンチ12、立ち枠3、受付2。机に戻る人の予約席を保つ", () => {
+  const fx = load("cockpit_xl22");
+  const full = roomLayout(fx.world, fx.board);
+  assert.equal(fx.sessions.length, 22);
+  assert.deepEqual([full.counts.wait, full.counts.standby, full.counts.queue, full.counts.desk], [12, 3, 2, 4]);
+  assert.ok(full.actors.filter((a) => a.zone === "standby").every((a) => a.want === "wait" && a.wait));
+  assert.ok(full.actors.some((a) => a.zone === "standby" && a.state === "working"));
+  const before = roomLayout(CP.world, board);
+  const worker = before.actors.find((a) => a.zone === "desk");
+  const moved = board.map((g) => ({ ...g, sessions: g.sessions.map((a) => a.session === worker.session
+    ? { ...a, zone: "wait", wait: { k: "turn", n: 2 } } : a) }));
+  const away = roomLayout(CP.world, moved, before.assign);
+  assert.equal(away.assign[worker.key].zone, "wait");
+  assert.equal(away.assign[worker.key].home, worker.seat);
+  assert.equal(roomLayout(CP.world, board, away.assign).assign[worker.key].slot, worker.seat);
 });

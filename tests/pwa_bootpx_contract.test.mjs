@@ -70,6 +70,10 @@ test("3D の束は別の版で閉じ、通常の束に three/iso を入れない
   assert.ok(Object.keys(three.MODULES).some((path) => path.startsWith("/ui/vendor/three/")));
   assert.ok(Object.keys(three.ASSETS).length > 0, "3D のテクスチャが空");
   assert.ok(!Object.keys(main.MODULES).some((path) => /^\/ui\/(?:iso|vendor\/three)/.test(path)));
+  for (const path of ["/ui/pwa/home_deck.js", "/ui/pwa/robot_face.js"]) {
+    assert.ok(main.MODULES[path]);
+    assert.ok(!three.MODULES[path]);
+  }
   assert.notEqual(main.BUILD, three.BUILD);
   for (const [path, source] of Object.entries(three.MODULES)) {
     assert.ok(!/from\s*["']\/ui\//.test(source), `${path} が版の外を import している`);
@@ -88,4 +92,44 @@ test("この番人は壊れた契約を赤にする（自己検査）", () => {
   const exp = exportsOf("export const ROOM = 1; export function roomScale() {}\nexport { a as b, c };\nexport const { d, e } = f;");
   assert.deepEqual([...exp].sort(), ["ROOM", "b", "c", "d", "e", "roomScale"]);
   assert.ok(!exp.has("nope"));
+});
+
+test("ドット絵の各入口が理由札を配置し、混雑時は順番、次に枠を残す。指示待ちは印だけ", async () => {
+  for (const file of ["pwa/bootpx.js", "cockpit/index.js", "app/office.js"]) {
+    const source = await readFile(new URL("../ui/" + file, here), "utf8");
+    assert.match(source, /waitLabels: true/);
+    assert.match(source, /\.syncWaitLabels\(/);
+  }
+  const { createWaitLabels } = await import("../ui/hud/wait_labels.js");
+  const nodes = new Set();
+  const bounds = { top: 0, left: 0, bottom: 144, right: 256, width: 256 };
+  const host = { append: (n) => nodes.add(n), getBoundingClientRect: () => bounds,
+    clientLeft: 0, clientTop: 0, scrollLeft: 0, scrollTop: 0, clientWidth: 256, clientHeight: 144 };
+  const previous = globalThis.document;
+  globalThis.document = { createElement: () => ({ style: {}, getBoundingClientRect: () => ({ width: 40, height: 12 }),
+    remove() { nodes.delete(this); } }) };
+  try {
+    const labels = createWaitLabels(host, host, 512);
+    const actors = ["idle", "quota", "turn"].map((k) => ({ key: k, x: 160, y: 80, wait: { k, n: 2 } }));
+    const visible = () => [...nodes].filter((n) => n.style.visibility === "visible").map((n) => n.textContent);
+    labels.update(actors, "ja");
+    assert.deepEqual(visible(), ["順番 2"]);
+    labels.update(actors.slice(0, 2), "ja");
+    assert.deepEqual(visible(), ["枠待ち"]);
+    labels.update(actors.slice(0, 2), "en");
+    assert.deepEqual(visible(), ["Quota"]);
+    const [quota] = labels.boxes();
+    labels.update(actors, "ja", [quota]);
+    assert.deepEqual(visible(), [], "名札やカードに掛かる札は丸ごと隠す");
+    labels.update([{ ...actors[2], markTop: 20 }], "ja");
+    assert.deepEqual(visible(), [], "頭上で窓から切れる札は隠す");
+    labels.update([actors[1], { ...actors[2], x: 20 }], "ja");
+    assert.deepEqual(visible().sort(), ["枠待ち", "順番 2"].sort());
+    labels.update(actors.slice(0, 1), "ja");
+    assert.equal(nodes.size, 0, "指示待ちには文字の要素を作らない");
+    labels.clear();
+    assert.equal(nodes.size, 0);
+  } finally {
+    if (previous === undefined) delete globalThis.document; else globalThis.document = previous;
+  }
 });

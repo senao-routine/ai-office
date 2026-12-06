@@ -816,6 +816,61 @@ class RemoteApprovalTest(unittest.TestCase):
         write_reply(self.home, "sess-aaaa1111", behavior="deny", src="relay", message="A")
         p.communicate(timeout=25)
 
+class ViaAuditTest(unittest.TestCase):
+    """R142-S1-0 ②: 回答ファイルの via（Mac の画面の入口の記号＝数字キー・クリック・2 回押しの 1 回目）は、許可表の記号だけが
+    hook の decide の監査の行に写る。表外・大文字・空白つき・長い値・型の違う値・local 以外の答えは写らない。via は表示と計数の
+    ためで、決定（allow／deny・remote の判定）は via で何も変わらない。表の正本は server/office_funnel.py の APPROVAL_VIA。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = self.tmp.name
+        self.audit = Path(self.home) / ".claude" / "office_approvals_hook.jsonl"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def decide(self, fields):
+        p = spawn_hook(BASH_PAYLOAD, self.home)
+        self.assertTrue(wait_posting(self.home), "掲示が出ない")
+        write_reply(self.home, "sess-aaaa1111", **fields)
+        out, _ = p.communicate(timeout=25)
+        rows = [json.loads(x) for x in self.audit.read_text(encoding="utf-8").splitlines()]
+        return decision(out), [r for r in rows if r.get("ev") == "decide"][-1]
+
+    def test_via_in_the_table_reaches_the_decide_row(self):
+        for via in ("app-key", "app-click", "app-armed"):
+            d, row = self.decide({"behavior": "allow", "src": "local", "via": via})
+            self.assertEqual(d, {"behavior": "allow"}, via)
+            self.assertEqual((row["src"], row["decision"], row.get("via")), ("local", "allow", via))
+
+    def test_other_values_never_reach_the_decide_row(self):
+        for via in ("app-evil", "APP-KEY", "app-key ", "x" * 200, 123, None, ["app-key"], {"v": "app-key"}, ""):
+            d, row = self.decide({"behavior": "allow", "src": "local", "via": via})
+            self.assertEqual(d, {"behavior": "allow"}, repr(via))
+            self.assertNotIn("via", row, repr(via))
+        self.assertNotIn("x" * 50, self.audit.read_text(encoding="utf-8"))
+
+    def test_only_mac_answers_carry_via(self):
+        """via は Mac の前の答え（src=local）の入口だけ。スマホの言葉（relay）に付いていても写さない・決定はいつもどおり。"""
+        d, row = self.decide({"behavior": "allow", "src": "relay", "message": "はい", "via": "app-key"})
+        self.assertEqual(d["behavior"], "deny")
+        self.assertNotIn("via", row)
+        d, row = self.decide({"behavior": "deny", "src": "local", "message": "B 案で", "via": "app-click"})
+        self.assertEqual(d, {"behavior": "deny", "message": "B 案で"})
+        self.assertEqual(row.get("via"), "app-click")
+
+    def test_hook_table_is_the_server_table(self):
+        """hook の写し（VIA_OK）と正本（server/office_funnel.py の APPROVAL_VIA）が同じ。"""
+        import ast
+        import importlib.util
+        m = re.search(r"^VIA_OK = (\(.*\))$", HOOK.read_text(encoding="utf-8"), re.M)
+        self.assertIsNotNone(m, "hook に VIA_OK の表が無い")
+        spec = importlib.util.spec_from_file_location("office_funnel_via_t", ROOT / "server" / "office_funnel.py")
+        funnel = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(funnel)
+        self.assertEqual(ast.literal_eval(m.group(1)), funnel.APPROVAL_VIA)
+
+
 class HeartbeatTest(unittest.TestCase):
     """R86-H2: 人間が TUI で答えると Claude Code は hook をその場で kill する（finally は走らない）。
     掲示の生死は**心拍（mtime）**で判定する＝hook は毎周 utime だけ打ち、中身は書き換えない。"""

@@ -4,9 +4,10 @@
 // 全ての数値は world（実データ）から。参考画像にある FUNDS 等の
 // 実データが無い数値は出さない（嘘のメトリクス禁止＝プラン確定事項）。
 import {
-  STARVE_MIN, activityGloss, agoStr, buildWorld, labelDensityMax, summarizeWorld,
+  STARVE_MIN, activityGloss, agoStr, buildWorld, deskViewWorld, labelDensityMax, summarizeWorld,
 } from "/ui/core/world.js";
 import { frozen, loop, now } from "/ui/platform/clock.js";
+import { motionCadence } from "/ui/platform/motion_cadence.js";
 import { createArrivals } from "/ui/platform/arrivals.js";
 import { installProbe } from "/ui/platform/probe.js";
 import { STYLES } from "/ui/platform/style.js";
@@ -50,6 +51,11 @@ const DEMO = new URLSearchParams(
 
 export async function mount(root) {
   root.replaceChildren();
+  const query = new URLSearchParams(location.search);
+  if (query.get("lab") === "motion") {
+    const { mountMotionLab } = await import("./motion_lab.js");
+    return mountMotionLab(root, query.get("scene"), query.get("name") ?? "agree");
+  }
   // R67: ?t=固定（回帰スクショ）では全 transition を無効化＝入場フェード込みでも
   // golden ビット一致（監査で実証済みの方式）。通常時だけ動きが付く
   // R98-W1: HUD の CSS は .hud 接頭（ui/hud/hud.css・両様式共用）。ui-iso は 3D 固有の印として残す
@@ -231,7 +237,7 @@ export async function mount(root) {
   };
   const apply = (office) => {
     world = office;
-    built = buildWorld(office);
+    built = deskViewWorld(buildWorld(office));
     built.muted = mutedSessions(office);   // R128 #4: 消音の Bot（音＝customize の sounds・画面の通知＝tray で鳴らさない）
     arrivals.update(office);
     // 言語は office_json の lang が正本（サーバー設定に追随）。変わったら静的文言も貼り直す
@@ -474,7 +480,10 @@ export async function mount(root) {
   if (DEMO) await session.loadDemo();
 
   // 描画ループ。frozen のときは1フレームだけ描いて止まる＝スクショが必ず同じ絵になる。
-  const stopLoop = loop(draw);
+  const cadence = motionCadence(shell.querySelector("#viewport"));
+  const stopLoop = loop((t, dt) => {
+    if (frozen || !scene3dOk || cadence.due("room", scene, t, dt)) draw(t);
+  });
 
   const uninstall = installProbe({
     style: STYLE,
@@ -496,7 +505,7 @@ export async function mount(root) {
     },
   });
   return () => {
-    session.dispose(); stopLoop(); uninstall();
+    session.dispose(); stopLoop(); cadence.dispose(); uninstall();
     window.removeEventListener("resize", onResize);
     window.removeEventListener("keydown", onHudKey, true);
     broadcast.dispose();

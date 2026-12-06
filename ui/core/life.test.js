@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { LIFE, canStroll, lifeTargets, strollWindow } from "./life.js";
-import { ERRAND_SPOTS, FURNITURE, LIFE_SPOTS, ROBOT_FOOT, SLOTS, footRects, roomLayout } from "./pxroom.js";
+import { ERRAND_SPOTS, FURNITURE, LIFE_SPOTS, ROBOT_FOOT, ROOM, SLOTS, footRects, roomLayout } from "./pxroom.js";
 import { DOOR_XY, planPath } from "./pxwalk.js";
 import { ERRAND_SPOT_OF, EVIDENCE_ERRAND } from "./errand.js";
 
@@ -15,7 +15,7 @@ test("life: 散歩してよいのは机で返事を 1 分以上待っている�
   assert.equal(canStroll(base), true);
   for (const over of [{ age: 59 }, { age: null }, { age: NaN }, { attention: true }, { state: "working" },
     { kind: "tool" }, { kind: "think" }, { stuckTool: "Bash" },
-    { state: "resting" }, { zone: "queue" }, { zone: "lounge" }, { zone: "meeting" }, { zone: "standby" },
+    { state: "resting" }, { zone: "queue" }, { zone: "lounge" }, { zone: "meeting" }, { zone: "standby" }, { zone: "wait", wait: { k: "turn", n: 2 } },
     { zone: "external" }, { leaving: true }]) {
     assert.equal(canStroll({ ...base, ...over }), false, JSON.stringify(over));
   }
@@ -79,7 +79,7 @@ test("life: 散歩中は目的地だけ散歩先へ（席・区分・key は同�
 });
 
 test("life: 散歩先は枠・家具の足元・散歩先同士と重ならない（外部社員の立ち位置とも）", () => {
-  const R = (x, y) => ({ x1: x, y1: y, x2: x + 12, y2: y + 16 });
+  const R = (x, y) => ({ x1: x, y1: y, x2: x + ROOM.robot.w, y2: y + ROOM.robot.h });
   const ov = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
   LIFE_SPOTS.forEach((s, i) => {
     for (const [zone, list] of Object.entries(SLOTS)) {
@@ -114,7 +114,7 @@ test("life: 割り当ては前のフレームから持ち越す＝窓の途中�
 });
 
 test("life: 散歩先は扉から全部の枠への通り道に掛からない（入退場の人が散歩中の人に重ならない）", () => {
-  const R = (x, y) => ({ x1: x, y1: y, x2: x + 12, y2: y + 16 });
+  const R = (x, y) => ({ x1: x, y1: y, x2: x + ROOM.robot.w, y2: y + ROOM.robot.h });
   const ov = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
   for (const [zone, list] of Object.entries(SLOTS)) {
     list.forEach((s, j) => {
@@ -133,7 +133,7 @@ test("life: 散歩先は扉から全部の枠への通り道に掛からない�
 });
 
 // ── R110-S5: 用事の行き先（ERRAND_SPOTS）も散歩先と同じ契約 ─────────────────────────────
-const R = (x, y) => ({ x1: x, y1: y, x2: x + 12, y2: y + 16 });
+const R = (x, y) => ({ x1: x, y1: y, x2: x + ROOM.robot.w, y2: y + ROOM.robot.h });
 const ov = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
 
 test("errand spots: 名前は用事の行き先の種類ちょうど（本棚・掲示板・ボード・カウンター）・座標は整数", () => {

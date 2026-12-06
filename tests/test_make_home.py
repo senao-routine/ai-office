@@ -77,6 +77,10 @@ class MakeHomeTest(unittest.TestCase):
         self.assertEqual(len(agents), 2)
         self.assertEqual([agent["kind"] for agent in agents], ["background", "interactive"])
         self.assertEqual(agents[0]["sessionId"], state["sessionId"])
+        # R144-M3-S1b: 実物の形（background の台帳は pid も status も無い・interactive は pid と status を持ち state が無い）
+        self.assertFalse({"pid", "status"} & agents[0].keys())
+        self.assertNotIn("state", agents[1])
+        self.assertTrue({"pid", "status", "startedAt", "sessionId"} <= agents[1].keys())
 
     def test_events(self):
         directory = self.home / ".claude/office_events"

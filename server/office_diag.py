@@ -83,6 +83,136 @@ def _kinds_text(kinds, limit=4):
     return ", ".join(f"{k} ×{n}" for k, n in top)
 
 
+# R144-M3-S1a: 識別（動いている会話を事実で見る読み手）の 1 行。env["identity"] は office_identity.summary() に
+# 常駐のメモリの「直近の観測の場所」（place）を足した物（数と閉じた鍵だけ）。ここは閉じた鍵の数しか書かない
+# ＝名前・パス・セッション id・引数は混ざりようがない（鍵の表に無い物は捨てる）。表は office_identity・session_identity と同じ
+_ID_FAILS = ("no_cli", "timeout", "exit", "too_big", "not_json", "not_list")
+_ID_WHERE = ("tmux", "gui", "room", "bg", "exec", "app_shell", "other")
+_ID_SHAPES = ("resume", "other", "config", "install", "migrate-installer", "setup-token")
+_ID_REG = ("missing", "sid", "start")
+_ID_P95_MAX_MS = 5000
+
+
+def _count(v):
+    return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+
+
+def _rate(v):
+    ok = isinstance(v, (int, float)) and not isinstance(v, bool) and 0 <= v <= 1
+    return f"{v * 100:.1f}%" if ok else "?"
+
+
+def _p95(v, ja):
+    if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
+        return "?"
+    if v > _ID_P95_MAX_MS:
+        return "5 秒超" if ja else "over 5 s"
+    s = ("%.2f" % (v / 1000)).rstrip("0").rstrip(".")
+    return f"≤ {s} 秒" if ja else f"≤ {s} s"
+
+
+def _closed(d, keys, ja_sep):
+    d = d if isinstance(d, dict) else {}
+    return ja_sep.join(f"{k} {_count(d.get(k))}" for k in keys if _count(d.get(k)))
+
+
+def identity_line(idn, lang="ja"):
+    """識別の 1 行（ja/en）。idn が辞書でなければ None（行を出さない）。"""
+    if not isinstance(idn, dict):
+        return None
+    ja = lang == "ja"
+    sep = "・" if ja else ", "
+    q = _count(idn.get("q"))
+    if not q:
+        return ("識別: まだ照会の記録がありません（常駐が動いている間に数えます）" if ja
+                else "Identity: no queries recorded yet (counted while the app runs)")
+    hours = _count(idn.get("windowH")) or 24
+    fails = _closed(idn.get("why"), _ID_FAILS, sep)
+    shapes = _closed(idn.get("cshape"), _ID_SHAPES, sep)
+    regm = sum(_count((idn.get("regm") if isinstance(idn.get("regm"), dict) else {}).get(k)) for k in _ID_REG)
+    place = _closed(idn.get("place"), _ID_WHERE, sep)
+    if ja:
+        parts = [
+            f"照会 {q}（成功 {_rate(idn.get('okRate'))}・p95 {_p95(idn.get('p95'), True)}"
+            + (f"・失敗 {fails}" if fails else "") + "）",
+            f"行の pid・sid・開始 {_rate(idn.get('rowsOkRate'))}（鍵の新種 {_count(idn.get('keys'))} 回・"
+            f"知らない種類 {_count(idn.get('uk'))} 行）",
+            f"ps の数え方との差 ±1 以内 {_rate(idn.get('diffRate'))}（観測 {_count(idn.get('obs'))}"
+            + (f"・ps を読めず {_count(idn.get('tfail'))}" if _count(idn.get("tfail")) else "") + "）",
+            f"登録簿の食い違い 続いた {_count(idn.get('regp'))}・見えた {regm}",
+            f"free を止めた 候補 {_count(idn.get('cand'))} 回" + (f"（{shapes}）" if shapes else "")
+            + f"・新種 {_count(idn.get('ukq'))} 回（全会話 {_count(idn.get('ukall'))}）",
+            f"孤児の受信待機 {_count(idn.get('orph'))}",
+        ]
+        if place:
+            parts.append(f"直近の場所 {place}")
+        return f"識別（直近 {hours} 時間）: " + "／".join(parts)
+    parts = [
+        f"queries {q} (ok {_rate(idn.get('okRate'))}, p95 {_p95(idn.get('p95'), False)}"
+        + (f", fails {fails}" if fails else "") + ")",
+        f"rows with pid/sid/start {_rate(idn.get('rowsOkRate'))} (new keys {_count(idn.get('keys'))}, "
+        f"unknown kinds {_count(idn.get('uk'))})",
+        f"within ±1 of ps {_rate(idn.get('diffRate'))} ({_count(idn.get('obs'))} checks"
+        + (f", ps unreadable {_count(idn.get('tfail'))}" if _count(idn.get("tfail")) else "") + ")",
+        f"registry mismatches lasting {_count(idn.get('regp'))}, seen {regm}",
+        f"free blocked by candidates {_count(idn.get('cand'))}" + (f" ({shapes})" if shapes else "")
+        + f", by new kinds {_count(idn.get('ukq'))} (all {_count(idn.get('ukall'))})",
+        f"orphan inbox waits {_count(idn.get('orph'))}",
+    ]
+    if place:
+        parts.append(f"last places {place}")
+    return f"Identity (last {hours} h): " + " / ".join(parts)
+
+
+# R144-M3-S1b: agents の待ちを state へ重ねた数の 1 行（門 G2 の e）。env["overlay"] は office_server.overlay_summary()
+# の結果（直近の走査の数と経過秒・on は止め札〔agentsOverlay〕）＝数しか無い＝名前・パス・セッション id は混ざらない
+def overlay_line(ov, lang="ja"):
+    """agents の待ちの重ねの 1 行（ja/en）。ov が辞書でなければ None（行を出さない）。"""
+    if not isinstance(ov, dict):
+        return None
+    ja = lang == "ja"
+    if ov.get("on") is False:
+        return ("agents の待ちの重ね: 止めてある（office_config.json の agentsOverlay が false）" if ja
+                else "Agents waiting overlay: off (agentsOverlay is false in office_config.json)")
+    cand, changed, kept, ago = (_count(ov.get(k)) for k in ("cand", "changed", "kept", "ago"))
+    if ja:
+        return (f"agents の待ちの重ね（直近の走査・{ago} 秒前）: waiting を agents が替えた {changed} 行"
+                f"（ask が無く agents が待ちと言った {cand} 行・最後まで waiting {kept} 行）")
+    return (f"Agents waiting overlay (last scan, {ago} s ago): changed to waiting by agents {changed} "
+            f"(no ask and agents said waiting {cand}, still waiting at the end {kept})")
+
+
+# R144-M3-S2a: 旗の門（モデル・effort の指定を、既定の設定が変わらない版でだけ付ける実行時の門）の 1 行。
+# env["flagGate"] は office_server.flag_gate_summary() の結果。版は形（x.y.z 風）を通った物だけ・状態は閉じた語の表だけ＝名前・パスは混ざらない
+_FG_STATE = {"verified": ("確かめた", "verified"), "blocked": ("旗を止めた", "paused"),
+             "unchecked": ("まだ確かめていない", "not checked yet"), "none": ("CLI なし", "no CLI")}
+_FG_VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,31}")
+
+
+def _fg_version(v):
+    return v if isinstance(v, str) and _FG_VERSION.fullmatch(v) else ""
+
+
+def flag_gate_line(fg, lang="ja"):
+    """旗の門の 1 行（ja/en）。fg が辞書でなければ None（行を出さない）。"""
+    if not isinstance(fg, dict):
+        return None
+    ja = lang == "ja"
+    parts = []
+    for kind, label in (("claude", "Claude Code"), ("codex", "Codex")):
+        row = fg.get(kind) if isinstance(fg.get(kind), dict) else {}
+        state = row.get("state") if isinstance(row.get("state"), str) and row.get("state") in _FG_STATE else "unchecked"
+        ver, dev = _fg_version(row.get("version")), _fg_version(row.get("dev"))
+        text = f"{label} {ver or '?'} {_FG_STATE[state][0 if ja else 1]}"
+        if ver and dev and ver != dev:
+            text += f"（開発で確かめた版 {dev} と違う）" if ja else f" (differs from the developer-checked {dev})"
+        parts.append(text)
+    strict = fg.get("strict") is True
+    if ja:
+        return "旗の門（モデルと effort の指定）: " + "／".join(parts) + f"・厳しい形 {'オン' if strict else 'オフ'}"
+    return "Flag gate (model and effort): " + " / ".join(parts) + f", strict {'on' if strict else 'off'}"
+
+
 def build(office, env, lang="ja"):
     """診断の文（複数行）。office は office_json() の結果、env は collect_env() の結果。"""
     ja = lang == "ja"
@@ -126,6 +256,16 @@ def build(office, env, lang="ja"):
     oc_s = ("あり" if ja else "yes") if oc.get("connected") is True else ("なし" if ja else "none")
     lines.append((f"読み取り元: Claude Code 前面 {num(cl.get('fg'))}・裏 {num(cl.get('bg'))} ／ Codex {cx_s} ／ OpenClaw {oc_s}")
                  if ja else f"Sources: Claude Code fg {num(cl.get('fg'))}, bg {num(cl.get('bg'))} / Codex {cx_s} / OpenClaw {oc_s}")
+    env = env if isinstance(env, dict) else {}
+    ident = identity_line(env.get("identity"), lang)
+    if ident:
+        lines.append(ident)
+    over = overlay_line(env.get("overlay"), lang)
+    if over:
+        lines.append(over)
+    gate = flag_gate_line(env.get("flagGate"), lang)
+    if gate:
+        lines.append(gate)
     logs = env.get("logs") if isinstance(env.get("logs"), dict) else {}
     if not logs:
         lines.append("ログ: 見つかりません（開発用の起動など）" if ja else "Logs: not found (e.g. a dev run)")
@@ -141,6 +281,10 @@ def build(office, env, lang="ja"):
         ws_tail = (f"・自動で戻った切断 {ws} 回" if ja else f", auto-recovered disconnects {ws}") if ws else ""
         lines.append((f"ログ（{label}）: 警告の行 {num(s.get('warn'))}{tail}{ws_tail}") if ja
                      else f"Log ({label}): warning lines {num(s.get('warn'))}{tail}{ws_tail}")
+    miss = num(env.get("funnelMiss"))
+    if miss:                                  # R142-S1-0 ②: 画面の計器の ask_seen を書けなかった回数（この起動の間・数だけ）
+        lines.append((f"画面の計器: 掲示の出現を書けなかった {miss} 件（この起動の間）") if ja
+                     else f"Screen meter: {miss} ask-shown records could not be written (since this start)")
     now = env.get("now")
     if isinstance(now, (int, float)):
         lines.append(("作成: " if ja else "Made: ") + time.strftime("%Y-%m-%d %H:%M %Z", time.localtime(now)))

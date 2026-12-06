@@ -33,19 +33,41 @@
       （嘘の赤も嘘の緑も出さない＝実測値は毎回表示する）。同じ窓の間、ブラウザの Network（CDP）で数えた長い接続の同時の
       最大が端末 1 本・/api/events と合わせて 2 本以下で、サーバーの viewers が端末ごとに 1 人（probe の streams()==1 だけでは
       「ペインごとに 1 本ずつ繋いで active を束ねた」形を見分けられない＝変異で確かめた）
+  R144-M3-S1c 端末の会話が替わっても葉の宛先は替えない（本人の裁定 2026-11-27「宛先は本人が替える」・自分の daemon・一時 HOME・
+  偽の claude＝tests/_fake_agents_cli.py の /clear と /resume <sid>）:
+  13. 一覧に居る会話の葉（sel＝会話の sid）が端末を出している → 端末で /clear → サーバーの /api/term/list の session が新しい会話へ
+      （linkState ok・pid は載らない）→ 葉の sel・選びは古い会話のまま・端末は出たまま・足元に「この端末は新しい会話に移りました［切り替える］」
+      → 押すと本人の選び（新しい会話は台帳に無い＝term:<id>）→ 台帳に現れたらその会話へ（端末は同じ）
+  14. 分けたペイン: 選んでいない葉の端末を /clear → その葉の sel はそのまま・見出しに 1 行と［切り替える］・選んでいる空の葉はそのまま
+      → 見出しの［切り替える］で その葉が term:<id> へ → もう一度 /clear → 選んでいる葉で新しい会話を選ぶと、鍵で同じ端末を出していた葉は
+      結びが外れる（1 端末 1 ペイン＝同じ xterm を 2 つのペインへ移さない）
+  15. 1 枚の葉: 端末がまだ見せている会話が台帳から先に消えた → 葉は term:<id>（台帳の先頭で埋めない）・その会話の指示シートは閉じて知らせる
+      → /clear の新しい会話が台帳に現れたらその会話へ
+  16. 指示シートを開いたまま端末の会話が台帳の会話へ替わる（/resume）→ シートの宛先も葉の sel も古い会話のまま →［切り替える］で
+      本人の select の道（書きかけがあれば閉じて知らせる・無ければシートを新しい会話へ向け直す）
+  17. 同じ会話を 2 本の端末が見せる（/resume）→ 葉は見ていた端末のまま（sid の先頭一致で先に開いた端末へ移らない）→ 見ていた端末が
+      離れても（/clear）葉は見ていた端末のまま →［切り替える］で同じ会話を見せる端末が 2 本でも見ていた端末に結ぶ
 
 使い方: python3 tests/cockpit_term_smoke.py   （verify.sh ▶7 から呼ぶ・Playwright 必要）
+        python3 tests/cockpit_term_smoke.py --only-session-follow   （13〜17 だけ＝守りの変異を当てて赤を確かめる検査用）
 """
+import base64
+import hashlib
 import json
 import math
 import os
 import pathlib
+import subprocess
 import sys
+import tempfile
 import time
+import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
 from ui_shot import SWIFTSHADER, free_port, start_server  # noqa: E402
+from _fake_agents_cli import make_fake_claude, roster_with  # noqa: E402
 
 WORLD = ROOT / "tests" / "fixtures" / "world" / "basic.json"
 VIEW = {"width": 1440, "height": 900}
@@ -354,6 +376,382 @@ def panes_section(page, check, terms, boot):
     page.wait_for_timeout(600)
 
 
+FOLLOW_WAIT_S = 20                            # 13: /clear から /api/term/list の session が替わるまでの上限（本番の目安は 8 秒・負荷の余裕）
+TERMINAL_PREF = "try { localStorage.setItem('aioffice.cockpit.center', 'terminal'); } catch (e) {}"
+STILL_MS = 4500                               # 端末の一覧の取り直し（3 秒）と描き直しを 1 回は跨いで、宛先が勝手に替わらないかを見る
+
+
+def _own_server(port, env):
+    """13・14 用の自分の daemon（一時 HOME・偽の claude）。立たなければ None。"""
+    proc = subprocess.Popen([sys.executable, str(ROOT / "server" / "office_server.py"), "--port", str(port)],
+                            cwd=str(ROOT), env={**os.environ, **env}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    import socket
+    for _ in range(100):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=.2):
+                return proc
+        except OSError:
+            time.sleep(.1)
+    proc.terminate()
+    proc.wait(timeout=5)
+    return None
+
+
+def _api(port, method, path, body=None):
+    data = None if body is None else json.dumps(body).encode("utf-8")
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, method=method,
+                                 headers={"X-Office-Local": "1", "Content-Type": "application/json",
+                                          "Origin": f"http://127.0.0.1:{port}"})
+    with urllib.request.urlopen(req, timeout=10) as res:
+        return json.loads(res.read().decode("utf-8") or "null")
+
+
+def session_follow_section(browser, check, world, errors):
+    """R144-M3-S1c の節 13〜17（端末の会話が替わっても葉の宛先は替えない＝本人の裁定 2026-11-27）。自分の daemon と一時 HOME で回し、
+    端末は閉じて終える。"""
+    d = "window.__office.debug"
+    with tempfile.TemporaryDirectory(prefix="cockpit-s1c-") as temp:
+        root = pathlib.Path(temp)
+        home, work = root / "home", root / "work" / "smoke-s1c"
+        (home / ".claude" / "projects" / "smoke-s1c").mkdir(parents=True)
+        (home / "data").mkdir()
+        work.mkdir(parents=True)
+        (home / ".claude" / "projects" / "smoke-s1c" / "s1c.jsonl").write_text(
+            json.dumps({"type": "user", "cwd": str(work), "timestamp": "2026-11-26T00:00:00Z"}) + "\n", encoding="utf-8")
+        fake = make_fake_claude(root / "fake")
+        project = hashlib.sha1(str(work).encode("utf-8")).hexdigest()[:12]
+        port = free_port()
+        # OFFICE_AGENTS_CLI=1: 親の環境に 0 があっても偽の claude の一覧を読む（見直し 2 回目 low＝読み手が disabled のまま待ちが切れていた）
+        proc = _own_server(port, {"OFFICE_HOME": str(home), "OFFICE_DATA": str(home / "data"),
+                                  "OFFICE_CONFIG": str(home / "data" / "office_config.json"), "OFFICE_CLAUDE_BIN": fake,
+                                  "OFFICE_AGENTS_CLI": "1", "OFFICE_IDENTITY": "0", "OFFICE_PTY_SHELL": "/bin/sh", "PS1": "$ "})
+        if proc is None:
+            check(False, "R144-M3-S1c 13 の daemon が立たない", "")
+            return
+        page = None
+        try:
+            term = _api(port, "POST", "/api/term/open", {"kind": "claude", "projectId": project})["term"]
+            tid, s0 = term["id"], term["session"]
+            current = {"w": roster_with(world, s0)}
+            page = browser.new_page(viewport=VIEW, device_scale_factor=1)
+            page.on("pageerror", lambda e: errors.append(f"pageerror(13): {e}"))
+            page.on("console", lambda m: errors.append(f"console.error(13): {m.text}") if m.type == "error" else None)
+            page.on("response", lambda r: errors.append(f"HTTP {r.status}(13): {r.url.split('?')[0]}") if r.status >= 400 else None)
+            page.add_init_script(TERMINAL_PREF)
+            page.route("**/api/office*", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=json.dumps(current["w"], ensure_ascii=False)))
+            # 16: 指示シートの会話の欄（一時 HOME に記録の無い会話＝本物は 404）は空の会話で返す
+            page.route("**/api/session/dialog*", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=json.dumps({"ok": True, "messages": [], "depth": 0})))
+            page.goto(f"http://127.0.0.1:{port}/?ui=cockpit", wait_until="domcontentloaded")
+            page.wait_for_function("() => window.__office && window.__office.inject", timeout=20000)
+            page.evaluate("w => window.__office.inject(w)", current["w"])
+            page.wait_for_selector(".cproom", timeout=20000)
+
+            def leaf(i=0):
+                return page.evaluate(f"(i) => {d}.panes().leaves[i] || null", i)
+
+            def wait_leaf(sel, timeout=15000, i=0, term=None):
+                try:
+                    page.wait_for_function(f"([i, s, t]) => {{ const l = {d}.panes().leaves[i]; return !!l && l.sel === s && l.term === t; }}",
+                                           arg=[i, sel, term or tid], timeout=timeout)
+                    return True
+                except Exception:  # noqa: BLE001 — 待ちの失敗は検査の赤にする
+                    return False
+
+            def shown(term=None):
+                return page.evaluate("""id => { const e = document.querySelector(`.cpxt[data-term="${id}"]`);
+                  return !!e && !e.hidden && !!e.closest('#cp-xterm') && !document.querySelector('#cp-xterm').hidden; }""", term or tid)
+
+            def server_session(old, timeout=FOLLOW_WAIT_S, term=None):
+                start, end = time.monotonic(), time.monotonic() + timeout
+                while time.monotonic() < end:
+                    got = next((t for t in _api(port, "GET", "/api/term/list")["terms"] if t["id"] == (term or tid)), None)
+                    if got and got["session"] != old:
+                        return got, time.monotonic() - start
+                    time.sleep(0.25)
+                return None, timeout
+
+            def type_line(line, term=None):
+                """端末の入力の口へ 1 行（本人が端末で打つのと同じ打鍵）。"""
+                _api(port, "POST", "/api/term/input", {"id": term or tid,
+                                                       "data": base64.b64encode(line.encode("utf-8") + b"\r").decode("ascii")})
+
+            def inject(*sids):
+                current["w"] = roster_with(world, *sids)
+                page.evaluate("w => window.__office.inject(w)", current["w"])
+
+            def sheet_state():
+                return page.evaluate("""() => ({ hidden: document.querySelector('#sheet').hidden,
+                  target: window.__office.debug.sheetTarget(),
+                  draft: document.querySelector('#composeinput')?.value || '',
+                  toast: [...document.querySelectorAll('#toast .tmsg')].map((t) => t.textContent) })""")
+
+            def open_sheet(sid):
+                page.click(f'.pxrow[data-session="{sid}"]')
+                page.wait_for_function(f"(s) => {d}.sheetTarget() === s", arg=sid, timeout=5000)
+
+            def clear_toasts():
+                page.evaluate("() => { for (const t of document.querySelectorAll('#toast .tmsg')) t.remove(); }")
+
+            def foot_moved():
+                """1 枚のときの足元の 1 行（見えているか・文言）"""
+                return page.evaluate("""() => { const b = document.querySelector('#cp-term-moved');
+                  return { shown: !!b && !b.hidden, text: document.querySelector('#cp-term-moved-text')?.textContent || '',
+                    go: document.querySelector('#cp-term-moved-go')?.textContent || '' }; }""")
+
+            def wait_foot_moved(timeout=FOLLOW_WAIT_S * 1000):
+                try:
+                    page.wait_for_function("() => { const b = document.querySelector('#cp-term-moved'); return !!b && !b.hidden; }",
+                                           timeout=timeout)
+                    return True
+                except Exception:  # noqa: BLE001 — 待ちの失敗は検査の赤にする
+                    return False
+
+            def stays(sel, term=None, i=0, ms=STILL_MS):
+                """葉の sel と出している端末が ms の間ずっと同じか（宛先が勝手に替わらない）"""
+                end = time.monotonic() + ms / 1000
+                while time.monotonic() < end:
+                    got = leaf(i)
+                    if not got or got["sel"] != sel or got["term"] != (term or tid):
+                        return False
+                    page.wait_for_timeout(250)
+                return True
+
+            page.evaluate(f"(s) => {d}.select(s, {{ focus: false }})", s0)
+            ready = wait_leaf(s0)
+            try:
+                page.wait_for_function(f"(id) => {d}.termText(id).includes('SMOKE claude READY')", arg=tid, timeout=15000)
+                booted = True
+            except Exception:  # noqa: BLE001
+                booted = False
+            check(ready and booted and shown(), "R144-M3-S1c 13 前提: 一覧に居る会話の葉（sel＝会話の sid）が偽の claude の端末を出す",
+                  json.dumps({"leaf": leaf(), "booted": booted, "shown": shown()}, ensure_ascii=False))
+
+            # 13. 端末で /clear（打鍵は画面から）→ サーバーの結びが替わる → 葉の sel・選びは古い会話のまま（端末は出たまま・足元に 1 行）
+            page.click(f'.cpxt[data-term="{tid}"] .xterm')
+            page.keyboard.type("/clear")
+            page.keyboard.press("Enter")
+            got, took = server_session(s0)
+            s1 = got["session"] if got else None
+            listed = _api(port, "GET", "/api/term/list")
+            print(f"  ・ R144-M3-S1c 13 実測: /clear から /api/term/list の session が替わるまで {took:.1f} 秒（目安 8 秒・上限 {FOLLOW_WAIT_S} 秒）")
+            check(bool(got) and got["linkState"] == "ok" and isinstance(got["identityAgeSec"], int)
+                  and "pid" not in json.dumps(listed),
+                  "R144-M3-S1c 13 端末で /clear → サーバーの session が新しい会話へ（linkState ok・identityAgeSec は数・pid は載らない）",
+                  json.dumps({"got": got, "took": round(took, 1)}, ensure_ascii=False))
+            noticed = wait_foot_moved()
+            held13 = stays(s0)
+            foot = foot_moved()
+            picked = page.evaluate(f"() => {d}.selected()")
+            check(noticed and held13 and picked == s0 and shown()
+                  and foot["text"] == "この端末は新しい会話に移りました" and foot["go"] == "切り替える",
+                  "R144-M3-S1c 13 端末の会話が替わっても葉の sel と選びは古い会話のまま（端末は出たまま・足元に 1 行と［切り替える］）",
+                  json.dumps({"leaf": leaf(), "foot": foot, "selected": picked}, ensure_ascii=False))
+            page.click("#cp-term-moved-go")
+            switched = wait_leaf(f"term:{tid}")
+            inject(s0, s1)
+            moved = wait_leaf(s1) if s1 else False
+            check(switched and moved and shown() and not foot_moved()["shown"],
+                  "R144-M3-S1c 13 ［切り替える］で本人の選び（新しい会話は台帳に無い＝term:<id>）→ 台帳に現れたらその会話へ（端末は同じ・1 行は消える）",
+                  json.dumps({"leaf": leaf(), "foot": foot_moved()}, ensure_ascii=False))
+
+            # 14. 分けたペイン: 選んでいない葉の端末を /clear → その葉の sel はそのまま・見出しに 1 行（選んでいる空の葉はそのまま）
+            page.set_viewport_size(WIDE)
+            page.wait_for_timeout(400)
+            first = page.evaluate(f"() => {d}.panes().focused")
+            split = page.evaluate(f"(id) => {d}.cpSplit(id, 'h')", first)
+            fresh = page.evaluate(f"() => {d}.panes().focused")
+            type_line("/clear")
+            got2, took2 = server_session(s1)
+            s2 = got2["session"] if got2 else None
+            head = f'#cp-xterm > .cppane[data-pane="{first}"] .cppane-moved'
+            try:
+                page.wait_for_function("(q) => { const b = document.querySelector(q); return !!b && !b.hidden; }", arg=head,
+                                       timeout=FOLLOW_WAIT_S * 1000)
+                headed = True
+            except Exception:  # noqa: BLE001 — 待ちの失敗は検査の赤にする
+                headed = False
+            held14 = stays(s1, i=0)
+            st = page.evaluate(f"() => {d}.panes()")
+            other = next((x for x in st["leaves"] if x["id"] == fresh), {})
+            check(bool(split) and bool(got2) and headed and held14 and st["focused"] == fresh and other.get("sel") is None,
+                  "R144-M3-S1c 14 分けたペインで選んでいない葉の端末の会話が替わっても、その葉の sel はそのまま（見出しに 1 行と［切り替える］・"
+                  "選んでいる空の葉はそのまま）",
+                  json.dumps({"split": split, "got": got2, "headed": headed, "panes": st["leaves"], "focused": st["focused"]},
+                             ensure_ascii=False))
+            # 14b 見出しの［切り替える］→ その葉が本人の選び（term:<id>）→ 台帳に現れたらその会話へ
+            page.click(f'#cp-xterm > .cppane[data-pane="{first}"] .cppane-moved-go')
+            switched14 = wait_leaf(f"term:{tid}", i=0)
+            inject(s0, s1, s2)
+            back14 = wait_leaf(s2, i=0)
+            check(switched14 and back14,
+                  "R144-M3-S1c 14 見出しの［切り替える］でその葉が本人の選び（term:<id>）→ 台帳に現れたらその会話へ",
+                  json.dumps({"panes": page.evaluate(f"() => {d}.panes()")["leaves"]}, ensure_ascii=False))
+            # 14c 1 端末 1 ペイン: もう一度 /clear（その葉は s2 のまま鍵で端末を出す）→ 別の葉で新しい会話を選ぶ → 前の葉の結びは外れる
+            type_line("/clear")
+            got3, _t3 = server_session(s2)
+            s3 = got3["session"] if got3 else None
+            inject(s0, s1, s2, s3)
+            # 画面が端末の移動を知った（s3 のタブに「打てる端末」の ▸）＝選んだ時点で選んだ葉がその端末を出す（本人の選びの時点で 1 端末 1 ペイン）
+            page.wait_for_function("""(s) => !!document.querySelector(`#cp-tabs .cptab[data-session="${s}"] .live`)""", arg=s3,
+                                   timeout=15000)
+            page.evaluate(f"(id) => {d}.cpFocusPane(id)", fresh)
+            page.evaluate(f"(s) => {d}.select(s, {{ focus: false }})", s3)
+            try:
+                page.wait_for_function(f"([a, b, t]) => {{ const ls = {d}.panes().leaves; const la = ls.find((l) => l.id === a);"
+                                       f" const lb = ls.find((l) => l.id === b); return !!la && !!lb && lb.term === t && la.term === null; }}",
+                                       arg=[first, fresh, tid], timeout=15000)
+                claimed = True
+            except Exception:  # noqa: BLE001
+                claimed = False
+            in_fresh = page.evaluate("""([id, t]) => !!document.querySelector(`#cp-xterm > .cppane[data-pane="${id}"] .cpxt[data-term="${t}"]`)""",
+                                     [fresh, tid])
+            st = page.evaluate(f"() => {d}.panes()")
+            check(claimed and in_fresh,
+                  "R144-M3-S1c 14 1 端末 1 ペイン: 別の葉で新しい会話を選ぶと、鍵で同じ端末を出していた葉の結びは外れる（同じ xterm を 2 つのペインへ移さない）",
+                  json.dumps({"panes": st["leaves"], "inFresh": in_fresh}, ensure_ascii=False))
+            page.evaluate(f"(id) => {d}.cpClosePane(id)", first)
+            page.set_viewport_size(VIEW)
+
+            # 15. 1 枚の葉: 端末がまだ見せている会話が台帳から先に消えた → 葉は term:<id>（台帳の先頭で埋めない）・その会話のシートは閉じる
+            ready15 = wait_leaf(s3)
+            open_sheet(s3)
+            clear_toasts()
+            inject(s0, s1, s2)                                 # 端末はまだ s3 を見せている（/clear の前）
+            kept15 = wait_leaf(f"term:{tid}")
+            page.wait_for_timeout(1500)                        # 1 枚の埋め直し（台帳の先頭）が後から来ないか
+            still15 = wait_leaf(f"term:{tid}", timeout=500)
+            try:
+                page.wait_for_function("() => document.querySelector('#sheet').hidden", timeout=8000)
+            except Exception:  # noqa: BLE001
+                pass
+            sheet15 = sheet_state()
+            type_line("/clear")
+            got15, _t15 = server_session(s3)
+            s4 = got15["session"] if got15 else None
+            inject(s0, s1, s4)
+            moved15 = wait_leaf(s4) if s4 else False
+            check(ready15 and kept15 and still15 and moved15 and shown() and sheet15["hidden"] and sheet15["target"] is None
+                  and any("相手が変わった" in t for t in sheet15["toast"]),
+                  "R144-M3-S1c 15 端末がまだ見せている会話が台帳から先に消えても、1 枚の葉は term:<id> で端末を保つ（台帳の先頭で埋めない）・"
+                  "その会話の指示シートは閉じて知らせる → 新しい会話が台帳に現れたらその会話へ",
+                  json.dumps({"ready": ready15, "kept": kept15, "still": still15, "moved": moved15, "sheet": sheet15, "leaf": leaf()},
+                             ensure_ascii=False))
+
+            # 16. 指示シートを開いたまま端末の会話が台帳の会話へ替わる（/resume）→ シートの宛先も葉の sel も古い会話のまま
+            clear_toasts()
+            open_sheet(s4)
+            type_line(f"/resume {s1}")
+            server_session(s4)
+            noticed16 = wait_foot_moved()
+            held16 = stays(s4)
+            sheet16 = sheet_state()
+            check(noticed16 and held16 and not sheet16["hidden"] and sheet16["target"] == s4,
+                  "R144-M3-S1c 16 指示シートを開いたまま端末の会話が台帳の会話へ替わっても、シートの宛先も葉の sel も古い会話のまま（足元に 1 行）",
+                  json.dumps({"sheet": sheet16, "leaf": leaf()}, ensure_ascii=False))
+            # 16b 書きかけがあるまま［切り替える］→ 本人の select の道＝閉じて知らせる（書きかけを新しい会話へ流用しない）
+            page.fill("#composeinput", "書きかけの指示")
+            page.click("#cp-term-moved-go")
+            switched16 = wait_leaf(s1)
+            try:
+                page.wait_for_function("() => document.querySelector('#sheet').hidden", timeout=8000)
+            except Exception:  # noqa: BLE001
+                pass
+            sheet16b = sheet_state()
+            check(switched16 and sheet16b["hidden"] and sheet16b["draft"] == "" and any("相手が変わった" in t for t in sheet16b["toast"]),
+                  "R144-M3-S1c 16b 書きかけのある指示シートは、［切り替える］（本人の select）で閉じて知らせる（別の会話へ流用しない）",
+                  json.dumps({"sheet": sheet16b, "leaf": leaf()}, ensure_ascii=False))
+            # 16c 書きかけが無いまま［切り替える］→ 本人の select の道＝シートを新しい会話へ向け直す
+            open_sheet(s1)
+            type_line(f"/resume {s0}")
+            server_session(s1)
+            noticed16c = wait_foot_moved()
+            page.click("#cp-term-moved-go")
+            switched16c = wait_leaf(s0)
+            try:
+                page.wait_for_function(f"(s) => {d}.sheetTarget() === s", arg=s0, timeout=8000)
+            except Exception:  # noqa: BLE001
+                pass
+            sheet16c = sheet_state()
+            check(noticed16c and switched16c and not sheet16c["hidden"] and sheet16c["target"] == s0,
+                  "R144-M3-S1c 16c 書きかけの無い指示シートは、［切り替える］（本人の select）で新しい会話へ向け直す",
+                  json.dumps({"sheet": sheet16c, "leaf": leaf()}, ensure_ascii=False))
+            page.click("#sheetclose")
+            page.wait_for_function("() => document.querySelector('#sheet').hidden", timeout=5000)
+
+            # 17. 同じ会話を 2 本の端末が見せる（/resume）→ 葉は見ていた端末のまま（sid の先頭一致で先に開いた端末へ移らない）
+            term2 = _api(port, "POST", "/api/term/open", {"kind": "claude", "projectId": project})["term"]
+            tid2, u0 = term2["id"], term2["session"]
+            inject(s0, s1, u0)
+            page.evaluate(f"(s) => {d}.select(s, {{ focus: false }})", u0)
+            ready17 = wait_leaf(u0, term=tid2, timeout=20000)
+            type_line(f"/resume {u0}")                          # 先に開いた端末（一覧の先頭）も同じ会話へ
+            server_session(s0)
+            held17 = stays(u0, term=tid2)
+            check(ready17 and held17 and shown(tid2) and not foot_moved()["shown"],
+                  "R144-M3-S1c 17 同じ会話を 2 本の端末が見せる間、葉は見ていた端末のまま（sid の先頭一致で先に開いた端末へ移らない）",
+                  json.dumps({"ready": ready17, "held": held17, "leaf": leaf()}, ensure_ascii=False))
+            # 17b 見ていた端末が別の会話へ移る（/clear）→ 葉は見ていた端末のまま（その会話を見せる先に開いた端末へ結び直さない）・1 行
+            type_line("/clear", term=tid2)
+            got17, _t17 = server_session(u0, term=tid2)
+            s6 = got17["session"] if got17 else None
+            noticed17 = wait_foot_moved()
+            held17b = stays(u0, term=tid2)
+            check(bool(s6) and noticed17 and held17b and shown(tid2),
+                  "R144-M3-S1c 17b 見ていた端末が別の会話へ移っても、葉は見ていた端末のまま（同じ会話を見せる別の端末へ結び直さない・1 行）",
+                  json.dumps({"held": held17b, "leaf": leaf(), "foot": foot_moved()}, ensure_ascii=False))
+            # 17c ［切り替える］: 新しい会話を見せる端末が 2 本（先に開いた端末も /resume）でも、見ていた端末に結ぶ
+            type_line(f"/resume {s6}")
+            server_session(u0)
+            inject(s0, s1, u0, s6)
+            # 画面が先に開いた端末の移動を知った（u0 の会話を見せる端末が無くなった＝タブの ▸ が消える）
+            page.wait_for_function(f"""(s) => {{ const b = document.querySelector(`#cp-tabs .cptab[data-session="${{s}}"]`);
+              return !!b && !b.querySelector('.live'); }}""", arg=u0, timeout=15000)
+            page.click("#cp-term-moved-go")
+            switched17 = wait_leaf(s6, term=tid2)
+            held17c = stays(s6, term=tid2)
+            check(switched17 and held17c and shown(tid2),
+                  "R144-M3-S1c 17c ［切り替える］で、新しい会話を見せる端末が 2 本でも見ていた端末に結ぶ（sid の先頭一致で先に開いた端末へ移らない）",
+                  json.dumps({"leaf": leaf()}, ensure_ascii=False))
+        except Exception as exc:  # noqa: BLE001 — 前提の崩れ（API・待ち）は赤として数える
+            check(False, "R144-M3-S1c 13〜17 が途中で止まった", f"{type(exc).__name__}: {exc}")
+        finally:
+            try:
+                for t in _api(port, "GET", "/api/term/list")["terms"]:
+                    _api(port, "POST", "/api/term/close", {"id": t["id"]})
+            except Exception as exc:  # noqa: BLE001 — 片づけの失敗は理由を添えて続ける
+                errors.append(f"13 の端末の片づけ: {type(exc).__name__}")
+            if page is not None:
+                page.close()
+            proc.terminate()
+            proc.wait(timeout=5)
+
+
+def main_session_follow():
+    """`--only-session-follow`: R144-M3-S1c の節 13〜17 だけ（守りの変異を当てて赤を確かめる検査用・自分の daemon・一時 HOME）。"""
+    from playwright.sync_api import sync_playwright
+
+    world = json.loads(WORLD.read_text(encoding="utf-8"))
+    ng, errors = 0, []
+
+    def check(ok, label, detail=""):
+        nonlocal ng
+        print(f"  {'✓' if ok else '✗'} {label}{'' if ok else f' — {detail}'}")
+        if not ok:
+            ng += 1
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(args=SWIFTSHADER)
+        try:
+            session_follow_section(browser, check, world, errors)
+        finally:
+            browser.close()
+    check(not errors, "console.error / pageerror / HTTP エラー = 0（13〜17）", "; ".join(errors[:4]))
+    print("✅ cockpit 端末スモーク（13〜17）green" if not ng else f"❌ cockpit 端末スモーク（13〜17）{ng} 件")
+    return 1 if ng else 0
+
+
 def main():
     from playwright.sync_api import sync_playwright
 
@@ -561,6 +959,7 @@ def main():
             demo.close()
 
             panes_section(page, check, terms, boot)
+            session_follow_section(browser, check, world, errors)   # R144-M3-S1c 13・14（自分の daemon）
 
             check(not errors, "console.error / pageerror / HTTP エラー = 0", "; ".join(errors[:4]))
             browser.close()
@@ -572,4 +971,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main_session_follow() if "--only-session-follow" in sys.argv[1:] else main())

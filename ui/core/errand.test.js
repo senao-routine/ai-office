@@ -7,16 +7,10 @@ import {
   ERRAND, ERRAND_GRID, ERRAND_SPOT_OF, ERRAND_STALE_SEC, EVIDENCE_ERRAND, TOOL_CLASSES, TOP_TOOL_VERBS,
   canErrand, errandTargets, evidenceErrand, evidenceTime, planErrand, toolClassOf,
 } from "./errand.js";
-import { roomLayout, tintHash } from "./pxroom.js";
+import { ERRAND_SPOTS as SPOTS, roomLayout, tintHash } from "./pxroom.js";
 import { MARK_STALE_SEC, TOP_READ_TOOLS, TOP_READ_VERBS } from "./pxtop.js";
 import { ROOM_FPS, WALK_STALE_SEC } from "./pxwalk.js";
 
-const SPOTS = Object.freeze([
-  Object.freeze({ name: "shelf", x: 128, y: 20 }),
-  Object.freeze({ name: "bulletin", x: 134, y: 6 }),
-  Object.freeze({ name: "board", x: 137, y: 47 }),
-  Object.freeze({ name: "counter", x: 64, y: 135 }),
-]);
 /** 立ち位置が名前ごとに 3 つずつ（上限と取り合いの検査用） */
 const MANY = Object.freeze(["shelf", "bulletin", "board", "counter"].flatMap((name, n) =>
   [0, 1, 2].map((k) => Object.freeze({ name, x: 20 + 40 * n + 14 * k, y: 150 }))));
@@ -80,7 +74,7 @@ test("errand: 用事に出るのは机で道具を使って働いている人だ
   assert.equal(ok.length, ERRAND.span * FPS);
   assert.ok(ok.every((s) => s === "shelf"));
   for (const over of [{ state: "waiting" }, { state: "resting" }, { kind: "said" }, { kind: "think" }, { kind: "idle" },
-    { attention: true }, { leaving: true }, { stuckTool: "Read" }, { zone: "queue" }, { zone: "standby" },
+    { attention: true }, { leaving: true }, { stuckTool: "Read" }, { zone: "queue" }, { zone: "standby" }, { zone: "wait", wait: { k: "turn", n: 2 } },
     { zone: "lounge" }, { zone: "meeting" }, { zone: "external" }]) {
     assert.deepEqual(went(over), [], JSON.stringify(over));
   }

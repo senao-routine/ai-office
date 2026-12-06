@@ -101,7 +101,8 @@ LAYER_SELECTORS = {
 
 # 入口＝部屋（ドット絵）とワールド構築。ここから import を辿って閉包を作る
 # R87: 封書の入口は部屋と独立（リスト表示のままでも会話を読めるようにする）。
-ENTRIES = ["/ui/pwa/bootpx.js", "/ui/pwa/dlg.js", "/ui/core/session_line.js"]
+ENTRIES = ["/ui/pwa/bootpx.js", "/ui/pwa/dlg.js", "/ui/core/session_line.js",
+           "/ui/pwa/home_deck.js", "/ui/pwa/robot_face.js"]
 ENTRIES_3D = ["/ui/pwa/boot3d.js"]
 # JSからURLで読む静的アセット（importでは辿れない）。ドット絵は全部コード（cells.js・tiles.js）＝今は無し。
 ASSET_DIRS = []
@@ -129,8 +130,14 @@ def collect(entries=None, versioned=False):
         if url in seen:
             continue
         src = _read(url)
+        # 中継のモジュールはすべてスクリプトとして配る。表の値を生成時に埋め、版の内側に閉じる。
+        base = posixpath.dirname(url)
+        def inline_table(match):
+            table = json.loads(_read(posixpath.normpath(f"{base}/{match[2]}")))
+            return f"const {match[1]} = {json.dumps(table, separators=(',', ':'))};"
+        src = re.sub(r'^import (\w+) from "(\./[^"]+\.json)" with \{ type: "json" \};$',
+                     inline_table, src, flags=re.M)
         seen[url] = versioned_source(url, src) if versioned else src
-        base = url.rsplit("/", 1)[0]
         for dep in _ABS.findall(src):
             stack.append(dep)
         for dep in _REL.findall(src):

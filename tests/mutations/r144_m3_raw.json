@@ -1,0 +1,803 @@
+{
+  "name": "R144-M3 生の採取の後始末（匿名化が通ったらその場で消す）と、たまにしか居ない形の見張り tools/shape_watch.py（2026-11-24）",
+  "mutations": [
+    {
+      "id": "RAW1",
+      "title": "匿名化が通っても生の採取を消さない（毎回人に消してと頼む前の形に戻る）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "            removed, why = discard_raw(args.paths[0], written=(out, done[\"attest\"]))\n",
+          "new": "            removed, why = False, \"消さない\"\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_capture_is_removed_after_the_pair_is_written"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW2",
+      "title": "--keep-raw を見ない（残すと言っても消す）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "        if args.keep_raw:\n",
+          "new": "        if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_keep_raw_keeps_the_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW3",
+      "title": "断った回も生の採取を消す（規則を直して同じ採取で撮り直せない）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "        done = capture_live(Path(args.paths[0]), out, args.attest_out)\n",
+          "new": "        try:\n            done = capture_live(Path(args.paths[0]), out, args.attest_out)\n        finally:\n            discard_raw(args.paths[0])\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_refused_capture_keeps_the_raw"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW4",
+      "title": "採取先そのもののシンボリックリンクを見ない（リンクの先のフォルダを消す）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if src.is_symlink():\n        return [], [], \"採取先がシンボリックリンク\"\n",
+          "new": ""
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_when_the_capture_path_is_a_symlink"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW5",
+      "title": "リポジトリの中の採取先も消す",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if pc.inside_repo(real):\n        return [], [], \"採取先がリポジトリの中\"\n",
+          "new": ""
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_inside_the_repo"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW6",
+      "title": "名前を見ない（probe_cli の採取先の頭で始まらないフォルダも消す）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if not real.name.startswith(pc.CAPTURE_PREFIX):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_when_the_name_is_not_a_probe_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW7",
+      "title": "書き出し先が採取の中でも消す（書いた attest まで消える）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if any(_inside(path, real) for path in written):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_when_an_output_is_inside_it"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW8",
+      "title": "中のシンボリックリンクを数えても断らない（消しかけて途中で止まる）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if links:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_with_symlinks_inside"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW9",
+      "title": "probe_cli の書かない物を数えても断らない（消しかけて途中で止まる）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if unknown:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_with_things_probe_does_not_write"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW10",
+      "title": "registry/ の下は <数>.json でなくても probe_cli の書く物と取る（知らないファイルまで消す）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "                            elif _RAW_REGISTRY_RE.match(sub.name) and sub.is_file(follow_symlinks=False):\n",
+          "new": "                            elif sub.is_file(follow_symlinks=False):\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_with_things_probe_does_not_write"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW11",
+      "title": "registry/ の下のシンボリックリンクをリンクと数えない（理由が「書かない物」に化ける）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "                            if sub.is_symlink():\n                                links += 1\n",
+          "new": "                            if False:\n                                links += 1\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_with_symlinks_inside"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW12",
+      "title": "採取先の直下のシンボリックリンクをリンクと数えない（理由が「書かない物」に化ける）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "                if entry.is_symlink():\n                    links += 1\n",
+          "new": "                if False:\n                    links += 1\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_kept_with_symlinks_inside"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RAW13",
+      "title": "probe_cli の書く物の一覧と後始末の一覧がずれる（lsof.json を書くのに一覧に無い）",
+      "edits": [
+        {
+          "file": "tools/probe_cli.py",
+          "old": "CAPTURE_FILES = (\"agents.json\", \"ps.txt\", \"ps_comm.txt\", \"lsof.json\", \"self.json\", \"meta.json\", \"attest.json\")\n",
+          "new": "CAPTURE_FILES = (\"agents.json\", \"ps.txt\", \"ps_comm.txt\", \"self.json\", \"meta.json\", \"attest.json\")\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_raw_capture_is_removed_after_the_pair_is_written"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW1",
+      "title": "部屋の子を --sdk-url だけで見分ける（--print の無い claude も部屋の子と取る）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        if rest is not None and \"--print\" in rest and \"--sdk-url\" in rest:\n",
+          "new": "        if rest is not None and \"--sdk-url\" in rest:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ShapeRulesTest.test_room_child_rule"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW2",
+      "title": "返事を待っている行を status だけで見る（waitingFor を持つ行を落とす）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "if row.kind == \"interactive\" and (row.status == \"waiting\" or row.waitingFor))",
+          "new": "if row.kind == \"interactive\" and row.status == \"waiting\")"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ShapeRulesTest.test_waiting_row_rule"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW3",
+      "title": "裏の行も返事を待っている行に数える",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "if row.kind == \"interactive\" and (row.status == \"waiting\" or row.waitingFor))",
+          "new": "if (row.status == \"waiting\" or row.waitingFor))"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ShapeRulesTest.test_waiting_row_rule"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW4",
+      "title": "1 回見えただけで採る（立ち上がりの瞬間を採る）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        held = frozenset(shape for shape, ids in cur.items() if ids & prev.get(shape, frozenset()))\n",
+          "new": "        held = frozenset(shape for shape, ids in cur.items() if ids)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_the_same_one_twice_in_a_row"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW5",
+      "title": "別の物が続いても「続いて見えた」と取る（同じ pid・sessionId を見ない）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        held = frozenset(shape for shape, ids in cur.items() if ids & prev.get(shape, frozenset()))\n",
+          "new": "        held = frozenset(shape for shape, ids in cur.items() if ids and prev.get(shape))\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_the_same_one_twice_in_a_row"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW6",
+      "title": "ほかの形を待たない（主の形が続いて見えたら直ぐ採る）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            if once or set(extras) <= held or now - since >= grace or now + interval > deadline:\n",
+          "new": "            if once or True or now - since >= grace or now + interval > deadline:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_others_wait_up_to_the_grace"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW7",
+      "title": "grace が切れても採らない（ほかの形が来るか期限まで待つ）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            if once or set(extras) <= held or now - since >= grace or now + interval > deadline:\n",
+          "new": "            if once or set(extras) <= held or now + interval > deadline:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_others_wait_up_to_the_grace"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW8",
+      "title": "主の形が消えても grace を数え直さない（前に見えた時刻から数える）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        else:\n            since = None\n",
+          "new": "        else:\n            pass\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_grace_starts_again_when_the_primary_goes"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW9",
+      "title": "期限の最後の回も grace を待つ（部屋の子が居たのに採らずに終わる）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            if once or set(extras) <= held or now - since >= grace or now + interval > deadline:\n",
+          "new": "            if once or set(extras) <= held or now - since >= grace:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_the_last_look_before_the_deadline_does_not_wait"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW10",
+      "title": "ほかの形を主の形が居ない回も見る（一覧の照会を毎回起こす）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        if cur[primary]:\n            for shape in extras:\n",
+          "new": "        if True:\n            for shape in extras:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_others_are_read_only_while_the_primary_is_there"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW11",
+      "title": "--once で 2 回目を見ない（1 回見えただけで「居ない」と終わる）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        if (once and (looks >= 2 or not cur[primary])) or (not once and now + interval > deadline):\n",
+          "new": "        if (once and (looks >= 1 or not cur[primary])) or (not once and now + interval > deadline):\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_once_is_one_check"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW12",
+      "title": "--once でも grace を待つ（定時の 1 回で部屋の子だけの回を採れない）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            if once or set(extras) <= held or now - since >= grace or now + interval > deadline:\n",
+          "new": "            if set(extras) <= held or now - since >= grace or now + interval > deadline:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_once_is_one_check"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW13",
+      "title": "読み手の失敗で見張りが止まる（読めない回を居ないに数えない）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    except Exception:  # noqa: BLE001 - 読み手の失敗で見張りを止めない（読めなかった回に数える）\n",
+          "new": "    except ZeroDivisionError:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_unreadable_looks_count_as_absent"]}],
+      "expect": "OSError: 読めない",
+      "timeout": 120
+    },
+    {
+      "id": "SW14",
+      "title": "見張りの出力に pid を出す（数だけでなくなる）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            log(\"  %s %s\" % (_hms(now), _counts_text(counts)))\n",
+          "new": "            log(\"  %s %s %s\" % (_hms(now), _counts_text(counts), sorted(cur[primary])))\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.WatchTest.test_only_counts_are_said"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW15",
+      "title": "probe が断った採取を消さない（実物の値が残る）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        if rc != 0:                       # 断った回・時間切れ・中断も、その採取は使わない（実物の値を残さない）\n",
+          "new": "        if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_probe_refusal_drops_its_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW16",
+      "title": "probe が断っても匿名化へ進む",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if rc != 0:\n        log(\"✗ probe_cli の終了コード",
+          "new": "    if False:\n        log(\"✗ probe_cli の終了コード"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_probe_refusal_drops_its_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW17",
+      "title": "匿名化が断っても終了コード 0（採れたと言う）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "撮り直す・済んだら消す）\" % (rc, raw))\n        return 1, False\n",
+          "new": "撮り直す・済んだら消す）\" % (rc, raw))\n        return 0, False\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_anonymizer_refusal_keeps_the_raw"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW18",
+      "title": "候補に欲しい形が残ったかを見ない（採る間に消えた回も採れたと言う）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if missing:\n        log(\"✗ 候補に",
+          "new": "    if False:\n        log(\"✗ 候補に"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_a_candidate_without_the_shape_is_not_used"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW19",
+      "title": "候補の木と一覧の食い違いを見ない（写すと契約の「差 0」が赤になる候補を採れたと言う）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if facts[\"only_rows\"] or facts[\"only_tree\"]:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_a_candidate_without_the_shape_is_not_used"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW20",
+      "title": "--keep-raw を切り出しへ渡さない",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    rc = run(fixture + ([\"--keep-raw\"] if keep_raw else []), CHILD_TIMEOUT)\n",
+          "new": "    rc = run(fixture, CHILD_TIMEOUT)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_keep_raw_is_passed_to_the_cutter"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW21",
+      "title": "候補の置き場がリポジトリの中でも使う",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if probe_cli.inside_repo(out):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_usage_errors_are_2_and_start_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW22",
+      "title": "空でない置き場も使う（前の候補に重ねて書く）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if out.is_dir() and any(out.iterdir()):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_usage_errors_are_2_and_start_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW23",
+      "title": "フォルダでない置き場も使う",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if out.is_symlink() or (out.exists() and not out.is_dir()):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_usage_errors_are_2_and_start_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW24",
+      "title": "一時フォルダがリポジトリの中でも採る（生の採取をリポジトリの中に作る）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if probe_cli.inside_repo(tmp):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_usage_errors_are_2_and_start_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW25",
+      "title": "--interval が 1 秒未満でも見る（ps を休みなく起こす）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if not (math.isfinite(args.interval) and args.interval >= 1):\n",
+          "new": "    if not math.isfinite(args.interval):\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_usage_errors_are_2_and_start_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW26",
+      "title": "--grace-min が負でも見る",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if not (math.isfinite(args.grace_min) and args.grace_min >= 0):\n",
+          "new": "    if not math.isfinite(args.grace_min):\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_usage_errors_are_2_and_start_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW27",
+      "title": "--claude の実体を確かめない（実行できない道筋で採取へ進む）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if args.claude and not probe_cli.resolve_bin(args.claude, \"claude\"):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_usage_errors_are_2_and_start_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW28",
+      "title": "欲しい形が居なかった回に 3 でなく 0（定時の仕組みが「採れた」と取る）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            return 3\n",
+          "new": "            return 0\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_absent_is_3"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW29",
+      "title": "--until の時刻が今日もう過ぎていても今日の時刻にする（すぐ終わる）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if at.timestamp() <= now:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ExitCodeTest.test_until_is_the_next_such_time"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW30",
+      "title": "--apply が揃っていない候補も写しにかかる",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if missing:\n        return \"揃っていない",
+          "new": "    if False:\n        return \"揃っていない"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_refuses_an_incomplete_candidate"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW31",
+      "title": "--apply が知らない物のある候補も写す",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if extra:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_refuses_odd_candidates"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW32",
+      "title": "--apply がシンボリックリンクの候補を写す（リンクの先を読んで写す）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if any(entry.is_symlink() or not entry.is_file(follow_symlinks=False) for entry in found.values()):\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_refuses_odd_candidates"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW33",
+      "title": "--apply が JSON として読めない候補を写す",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            return \"%s が JSON として読めない\" % name\n",
+          "new": "            continue\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_refuses_odd_candidates"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW34",
+      "title": "--apply が置けない値（null）の attest を写す",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        if name == cf.LIVE_ATTEST_OUT and (not isinstance(doc, dict) or probe_cli.attest_problems(doc)):\n",
+          "new": "        if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_refuses_odd_candidates"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW35",
+      "title": "--apply が写し先そのものを候補として受ける",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    if cand.resolve() == Path(live_dir).resolve():\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_refuses_odd_candidates"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW36",
+      "title": "--apply が写し先へ直に書く（途中で失敗すると片方だけ・壊れたまま）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            staged.append(dest.with_name(\".%s.shape-watch\" % dest.name))\n",
+          "new": "            staged.append(dest)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_never_leaves_one_side"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW37",
+      "title": "--apply が名前の替えの途中で失敗しても、替えた物を元へ戻さない（片方だけ新しい）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        for dest in swapped:\n",
+          "new": "        for dest in []:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_never_leaves_one_side"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW38",
+      "title": "--apply が --want などと一緒でも写す（黙って無視する）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "        if args.want or args.out or args.keep_raw or args.claude:\n",
+          "new": "        if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_cli_apply_uses_the_module_destinations"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "SW39",
+      "title": "--apply が読めない写し先（元へ戻せない物）にも書きにかかる",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "            log(\"✗ 候補を写さない（写し先を読めない: %s）: %s\" % (type(exc).__name__, dest))\n            return 2\n",
+          "new": "            before[dest] = None\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.ApplyTest.test_apply_refuses_an_unreadable_destination"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RT1",
+      "title": "候補に形が残らない回を取り直さない",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "（採る間に消えた）＝この候補は使わない: %s（%s）\" % (\"・\".join(missing), out, text))\n        return 1, True\n",
+          "new": "（採る間に消えた）＝この候補は使わない: %s（%s）\" % (\"・\".join(missing), out, text))\n        return 1, False\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_a_retry_after_the_moment_passes_is_used", "tests.test_shape_watch.TakeTest.test_a_candidate_without_the_shape_is_not_used"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RT2",
+      "title": "木と一覧が合わない回を取り直さない",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "% (facts[\"only_rows\"], facts[\"only_tree\"], out))\n        return 1, True\n",
+          "new": "% (facts[\"only_rows\"], facts[\"only_tree\"], out))\n        return 1, False\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_a_retry_after_the_moment_passes_is_used", "tests.test_shape_watch.TakeTest.test_a_candidate_without_the_shape_is_not_used"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RT3",
+      "title": "匿名化の断りまで取り直す（生の採取を増やす）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "撮り直す・済んだら消す）\" % (rc, raw))\n        return 1, False\n",
+          "new": "撮り直す・済んだら消す）\" % (rc, raw))\n        return 1, True\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_refusals_are_not_retried"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RT4",
+      "title": "取り直しが同じ --out へ書こうとする（前の候補とぶつかる）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "again = None if out is None else Path(out).with_name(Path(out).name + \"-2\")",
+          "new": "again = out"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_a_given_out_is_retried_next_to_it"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "RT5",
+      "title": "取り直す前に待たない（起動の途中のまま採る）",
+      "edits": [
+        {
+          "file": "tools/shape_watch.py",
+          "old": "    sleep(interval)\n    again = ",
+          "new": "    again = "
+        }
+      ],
+      "run": [{"unittest": ["tests.test_shape_watch.TakeTest.test_a_retry_after_the_moment_passes_is_used"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    }
+  ]
+}

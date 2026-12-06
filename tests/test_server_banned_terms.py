@@ -31,6 +31,8 @@ SOURCES = [
     ROOT / "server" / "office_diag.py",
     ROOT / "server" / "source_claude_bg.py",
     ROOT / "server" / "office_door.py",      # R126: Bot の行の verb（休憩中・相談の答え待ち）と道具の返事
+    ROOT / "server" / "office_boss.py",      # R143-S1a-2: ボスのまとめの文（prose）・理由の語
+    ROOT / "server" / "office_boss_exec.py",  # R143-S3a: ボスの実行器（まだ無い＝在れば見る）
 ]
 
 

@@ -14,7 +14,7 @@ import { getActivity } from "/ui/platform/api.js";
 import { createArrivals } from "/ui/platform/arrivals.js";
 import { installProbe } from "/ui/platform/probe.js";
 import { STYLES } from "/ui/platform/style.js";
-import { ROOM, ROOM_SCALE_MAX, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX, SEATS, roomScale, roomWorldFields, tintHash, tintIndex }
+import { ROOM, ROOM_SCALE_FLOOR, ROOM_SCALE_MAX, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX, SEATS, roomScale, roomWorldFields, tintHash, tintIndex }
   from "/ui/core/pxroom.js";
 import { ROOM_FPS } from "/ui/core/pxwalk.js";
 import { DEFAULT_LAYOUT, GUTTER, PARTNER_MIN_H, ROOM_CHROME_W, TERM_MIN_COLS, TERM_MIN_W_DEFAULT, TERM_MIN_W_FLOOR, flexColumn,
@@ -40,6 +40,12 @@ import { applyStaticStrings, el, initHelp, initUsage } from "/ui/hud/shell.js";
 import { attnKeyFor, attnLine, boardFromWorld, departmentBoard, mutedSessions, renderChrome, renderHistory } from "/ui/hud/board.js";
 import { init as initSession } from "/ui/hud/session.js";
 import { T as rawT, lang, setLang } from "/ui/hud/strings.js";
+import { createRobotLegend } from "/ui/hud/robot_legend.js";
+import { readSeasonalDecor, roomCalendar } from "/ui/platform/room_calendar.js";
+import { projectBadge, projectBadges } from "/ui/core/room_details.js";
+import { projectMark, syncProjectMark } from "/ui/hud/project_mark.js";
+import { readRobotColor } from "/ui/platform/robot_color.js";
+import { settingsByKey } from "/ui/core/settings_schema.js";
 import { ATTN_KINDS, attnKind, errOf, isBot, permModeOf } from "/ui/core/kind.js";
 import { createAmbient, createSoundNotifications, markAsked, playSound, setSound, soundOn, unlockSound } from "/ui/platform/sound.js";
 import * as panes from "/ui/core/termpanes.js";
@@ -48,7 +54,7 @@ import { init as initRoom } from "./room.js";
 import { init as initTerm } from "./term.js";
 import { initLayoutUi } from "./layout.js";
 import { init as initPanes } from "./panes.js";
-import { SESSION_COLORS } from "./palette.js";
+import { SESSION_COLORS, UI_COLORS } from "./palette.js";
 import { plainT, plainText } from "./plain.js";
 import { createPressHold } from "/ui/hud/press_hold.js";
 
@@ -77,22 +83,22 @@ function tintFor(key) {
 }
 
 /**
- * 部屋の倍率は幅と実際の窓の丈から選ぶ。上限 480px（×3）にし、接続案内や低い窓でも
- * 部屋全体が見える整数倍にする。描画の内容は変えない。
+ * 部屋の倍率は幅と実際の窓の丈から選ぶ。上限 432px（×1.5）にし、接続案内や低い窓でも
+ * 部屋全体が見える倍率にする。描画の内容は変えない。
  */
-const ROOM_AVAIL_H = 480;
+const ROOM_AVAIL_H = ROOM.h * 1.5;
 /** R105: 多段で部屋の倍率を選ぶとき、台帳に残す最低の丈。R110: 2 カラムの名簿（左の列の下）だけが使う＝詰めた行 2 つ
  *（R110-D1・style.css の --cp-roster-min の行の分） */
 const LEDGER_MIN_H = 120;
 // R110 骨格 A の 3 カラムの端末の列に残す最低の幅（旧 CENTER_MIN_W＝560＝80 桁・部屋の倍率をこれより先に取らない）は、R111-A2 から
 // ui/core/cplayout.js の TERM_MIN_W_DEFAULT が正本（境目のドラッグで 40 桁の実測まで下げた値は配置の widths.termMin＝termMinNow）。
-/** R110 骨格 A: 部屋の下の受付（04）に残す最低の丈。3 カラムは 200（受付を 120 に詰めれば ×4 が入る丈だけ 120＝RECEPTION_MIN_H_TIGHT）＝
+/** R110 骨格 A: 部屋の下の受付（04）に残す最低の丈。3 カラムは 200（受付を 120 に詰めれば ×2 が入る丈だけ 120＝RECEPTION_MIN_H_TIGHT）＝
  *  R111-A2 から正本は ui/core/cplayout.js の PARTNER_MIN_H（roomAvail が配置に従って部屋の相方の最低を選ぶ・相方が名簿なら 120・端末なら 200）。
  *  2 カラムは 140（R110-D1・名簿の 2 行を先に残す・ここが持つ） */
 const RECEPTION_MIN_H_2COL = 140;
-/** 部屋の段の丈の上限（×4＝640） */
+/** 部屋の段の丈の上限（×2＝576） */
 const ROOM_MAX_H = ROOM.h * ROOM_SCALE_MAX;
-/** 左の列の幅のうち部屋の絵の外＝窓の罫（1×2）＋部屋の左右の余白（8×2）。3 カラムの --cp-left-w は 184k ＋ これ（×3＝570・×4＝754）。
+/** 左の列の幅のうち部屋の絵の外＝窓の罫（1×2）＋部屋の左右の余白（8×2）。3 カラムの --cp-left-w は 512k ＋ これ（×1＝530・×2＝1042）。
  *  style.css の `.cpwin` の罫と `.cpstage .viewport` の余白を変えたら、cplayout.js の ROOM_CHROME_W（正本）を変える */
 const LEFT_CHROME = ROOM_CHROME_W;
 /** R111-A2: 窓の配置の保存キー（既定なら鍵を消す・固定時刻とデモは読まない書かない＝テーマ・文字の大きさと同じ型） */
@@ -138,7 +144,7 @@ export async function mount(root) {
   strings();
   // R101: 端末の配色のテーマ（既定はダーク＝OS に従わない・golden の決定論。?theme= で 1 回だけ上書き・保存しない）。
   // CSS を読む前に印を付ける（読み込み直後の 1 フレームを違う配色で描かない）。
-  const THEME_KEY = "aioffice.theme";
+  const THEME_KEY = settingsByKey.cockpitTheme.store.name;
   const themeParam = new URLSearchParams(location.search).get("theme");
   const readTheme = () => {
     if (["auto", "dark", "light"].includes(themeParam)) return themeParam;
@@ -251,9 +257,33 @@ export async function mount(root) {
   let replayKeys = null;
   let tableSel;                     // R110: 直近に名簿を描いたときの選択（roomSelection＝端末で選んでいる人のセッション）
   /** 名簿を描く（選んでいる人を控える＝選択だけが変わったときに描き直すかの判定に使う） */
-  function renderTable(w, board) {
+  let badgeKeys = new Map(), badgeIndexes = new Map(), liveBadges = null;
+  let legendSignature = "";
+  const badgeOf = (key) => projectBadge(badgeKeys.get(key) ?? key, badgeIndexes);
+  function renderTable(w, board = hud.board) {
+    const byId = new Map((w?.agents || []).map((a) => [a.id, a.projectKey]));
+    badgeKeys = new Map(board.map((g) => [g.key, byId.get(g.sessions[0]?.id) ?? g.key]));
+    const liveBoard = board === hud.board && !frozen;
+    badgeIndexes = projectBadges(badgeKeys.values(), liveBoard ? liveBadges : null);
+    if (liveBoard) liveBadges = badgeIndexes;
     tableSel = roomSelection();
     table.render(w, board);
+    for (const row of shell.querySelectorAll(".pxrow.proj[data-group]")) {
+      const anchor = row.querySelector(".c-project .dot");
+      if (anchor) syncProjectMark(anchor, badgeOf(row.dataset.group));
+    }
+    const entries = board.map((g) => [badgeOf(g.key), tintFor(g.key), g.name]);
+    const signature = JSON.stringify(entries);
+    if (signature !== legendSignature) {
+      legendSignature = signature;
+      projectLegend.replaceChildren(...entries.map(([badge, tint, name]) => {
+        const label = el("span", "robot-key"), mark = projectMark(badge);
+        mark.style.color = tint;
+        label.append(mark, name);
+        return label;
+      }));
+      projectLegend.hidden = !entries.length;
+    }
     paintSince();                   // R110-S6: 行の「いま」に経過（table.js の DOM は変えない・.c-detail の末尾に足すだけ）
   }
   /** 選択だけが変わった（タブ・ロボ・＋・閉じる・端末の対応付け）ら名簿の印を合わせる。固定時刻のページは rAF が
@@ -262,11 +292,12 @@ export async function mount(root) {
     if (built && !replayWorld && roomSelection() !== tableSel) renderTable(built);
   }
   const roomLighting = createRoomLighting();
+  let seasonal = readSeasonalDecor();
 
   // ── R110-S6: 常時の名札（DOM）─────────────────────────────────────────────
   // 本人「カーソルを合わせないとどれが誰か分からない」→ 部屋に貼った人の足元に名前の札を常に出す（退場中・貼れなかった人は除く）。
-  // 基準は PWA の名札と同じ足元（bootpx.js の anchor＝(x+6, y+16)・1px 下）。中身＝名前の先頭 ×3 以上で 8 字・×2 で 6 字、
-  // 状態の語は ×4 以上だけ（×1 は出さない）。重なりは ui/core/plates.js の placePlates（横へ・下へ 1 段・部屋の下へはみ出せば頭の上）。
+  // 基準は PWA の名札と同じ足元（bootpx.js の anchor＝(x+12, y+32)・1px 下）。中身＝名前の先頭 ×1.5 以上で 8 字・×1 で 6 字、
+  // 状態の語は ×2 以上だけ（×0.5 は名札を出さない）。重なりは ui/core/plates.js の placePlates（横へ・下へ 1 段・部屋の下へはみ出せば頭の上）。
   // 固定時刻でも出す（名前は事実）。canvas には描かない（tests/cockpit_smoke.py の fillText の門）。ホバーの札（.cphover）は残す。
   // 札が他の人の頭上の印（❗ ⚠ ✓ 💬 💭）に掛かるときは、札の丈まで上へずらして印を見せる（机の段は下の段の人の印が足元の
   // すぐ下にある）。ずらせない札だけ薄くする（.under＝印が勝つ・印は canvas なので札の下から透ける）。
@@ -296,8 +327,8 @@ export async function mount(root) {
       }
     }
     const marks = new Map(room.marks().filter((p) => p.markAt).map((p) => [p.key, p.markAt]));
-    const chars = S >= 3 ? 8 : 6;
-    const withState = S >= 4;
+    const chars = S >= 1.5 ? 8 : 6;
+    const withState = S >= 2;
     const fontKey = `${cpFont}|${watching ? "w" : ""}`;
     const list = [];
     for (const a of room.actors()) {
@@ -330,25 +361,32 @@ export async function mount(root) {
         n.children[2].textContent = it.state ? `· ${it.state}` : "";
         n.children[2].hidden = !it.state;
       }
-      if (n.hidden) { n.hidden = false; n._w = null; }
       if (n.style.getPropertyValue("--session") !== it.a.tint) n.style.setProperty("--session", it.a.tint);
       it.n = n;
     }
     for (const [key, n] of plateNodes) if (!seen.has(key)) { n.remove(); plateNodes.delete(key); }
-    for (const it of list) if (it.n._w == null) { it.n._w = it.n.offsetWidth; it.n._h = it.n.offsetHeight; }
+    for (const it of list) if (it.n._w == null) {
+      it.n.hidden = false;
+      const rect = it.n.getBoundingClientRect();
+      it.n._w = Math.ceil(rect.width); it.n._h = Math.ceil(rect.height);
+    }
     const R = ROOM.robot;
     // 頭上の印（canvas）は札で隠さない: 印の矩形を避ける（掛かる札は札の丈まで上へ・ずらせなければ薄くする）
     const avoid = [...marks.values()].map((m) => ({ left: m.x * S, top: m.y * S, w: m.w * S, h: m.h * S }));
+    const origin = namesEl.getBoundingClientRect();
+    const reserved = room.waitLabelBoxes().map((b) => ({ left: b.left - origin.left,
+      top: b.top - origin.top, w: b.width, h: b.height }));
     const spots = placePlates(list.map((it) => {
       const at = marks.get(it.a.key);
-      // reach＝横へずらしても札が持ち主の体（幅 12 の真ん中 ± 6）に掛かっている範囲
+      // reach＝横へずらしても札が持ち主の体（幅24の中心から左右12）に掛かっている範囲
       return { cx: (it.a.x + R.w / 2) * S, top: (it.a.y + R.h) * S + 1, reach: (R.w / 2) * S,
-        head: (it.a.y - (at ? at.h + 1 : 0)) * S, w: it.n._w, h: it.n._h };
-    }), plateBox, { avoid });
+        footOnly: Boolean(it.a.wait), head: (at?.y ?? (it.a.y - Math.max(0, it.a.lift || 0))) * S, w: it.n._w, h: it.n._h };
+    }), plateBox, { avoid, reserved });
     list.forEach((it, i) => {
       const r = spots[i];
       const n = it.n;
-      if (!r) { n.hidden = true; return; }   // 測れなかった（描かれていない）＝次の描画で測り直す
+      n.hidden = !r;
+      if (!r) return;
       const left = `${Math.round(r.left)}px`, top = `${Math.round(r.top)}px`;
       if (n.style.left !== left) n.style.left = left;
       if (n.style.top !== top) n.style.top = top;
@@ -358,7 +396,7 @@ export async function mount(root) {
   }
 
   // ── R110-S6: 眺めるモード（F・Esc で戻る）─────────────────────────────────
-  // 部屋だけを画面いっぱいに（×6 まで・ROOM_SCALE_WATCH_MAX）。ほかの面は visibility: hidden（レイアウトは保つ＝隠れた端末の
+  // 部屋だけを画面いっぱいに（×3 まで・ROOM_SCALE_WATCH_MAX）。ほかの面は visibility: hidden（レイアウトは保つ＝隠れた端末の
   // 列の幅を変えない＝本物の端末の桁数が変わらない）。下端のティッカーが作業中の人の「いま」（activityGloss）を 6 秒ごとに送る
   //（部屋の時計 t で floor(t/6) % n＝決定論・固定時刻は 1 件目）。キー起点だけ＝golden（既定のビュー）は変わらない。
   /** 眺めるモードの下端の帯に残す丈（部屋の倍率をこれを引いた丈から選ぶ＝帯が部屋の下端を隠さない） */
@@ -395,7 +433,7 @@ export async function mount(root) {
     tkExit.textContent = T("cp_watch_exit");
     if (m) tickerEl.style.setProperty("--session", tintFor(m.projectKey));
   }
-  /** 入る・戻る。倍率を選び直し（×6 まで）、同じ倍率でも名札と部屋を描き直す */
+  /** 入る・戻る。倍率を選び直し（×3 まで）、同じ倍率でも名札と部屋を描き直す */
   function setWatch(on) {
     on = Boolean(on);
     if (on === watching) return;
@@ -541,7 +579,9 @@ export async function mount(root) {
     // 過去の再生には今の office の err/minionsLive を補わない（未来の状態を過去へ持ち込まない）。
     const roomBoard = frame ? boardFromWorld(frame.world, T, replayKeys || liveKeys(), frame.eventSids) : hud.board;
     const placed = room.draw(frame ? frame.world : roomWorld, roomBoard,
-      frame?.t ?? t, { replay: Boolean(frame), lightStage: roomLighting(motionStill() || Boolean(frame)) });
+      frame?.t ?? t, { replay: Boolean(frame), ...roomCalendar(seasonal && !frame, roomLighting(motionStill() || Boolean(frame))) });
+    room.syncWaitLabels();
+    robotLegend.update(room.actors().filter((a) => !a.leaving).map((a) => a.robotKind), robotColor);
     paintSeats(placed);
     // R110-S6: 部屋に貼った人の足元の名札・環境音（live だけ）・眺めるモードのティッカー・名簿の「いま」の経過（1 秒に 1 回）
     paintNames(roomBoard);
@@ -566,11 +606,13 @@ export async function mount(root) {
   let seatsShown = null;
   function paintSeats(placed) {
     if (!placed) return;
-    const text = T("cp_seats", placed.desk, SEATS, placed.queue + placed.standby)
+    const text = T("cp_seats", placed.desk, SEATS, placed.wait + placed.standby, placed.queue)
       + (placed.overflow > 0 ? T("cp_seats_out", placed.overflow) : "");
     if (text === seatsShown) return;
     seatsShown = text;
-    for (const id of ["#cp-foot-seats", "#cp-office-meta"]) q(id).textContent = text;
+    q("#cp-foot-seats").textContent = text;
+    // R147: 題名の帯は机と待機だけ（足元の文の先頭と同じ字）。受付と「外 N」は足元と 04 受付の窓が言う＝×3 の列で帯を 1 段に保つ
+    q("#cp-office-meta").textContent = T("cp_seats_head", placed.desk, SEATS, placed.wait + placed.standby);
   }
   /** b4-mac: 03 端末の見出しは端末の数（「席 9/9 · 受付 4」は端末と関係が無かった） */
   function paintTermMeta() {
@@ -609,9 +651,10 @@ export async function mount(root) {
     try { if (centerPref === "terminal") localStorage.setItem(CENTER_KEY, "terminal"); else localStorage.removeItem(CENTER_KEY); }
     catch { /* 保存できない端末 */ }
   };
-  /** この生きた端末を（1 ペインのとき）端末として出すか: 記録の無い端末はいつも・ほかは選んだ既定 */
-  const hasRecord = (live) => Boolean(live) && live.kind !== "shell" && Boolean(live.session)
-    && members().some((m) => m.session === live.session);
+  /** この生きた端末を（1 ペインのとき）端末として出すか: 記録の無い端末はいつも・ほかは選んだ既定。R144-M3-S1c: 選んでいる会話
+   *  （1 枚のときの葉の sel）に記録があれば、結んだ端末が記録の無い新しい会話へ移っても作業ビューのまま（表示の形を勝手に替えない） */
+  const hasRecord = (live) => Boolean(live) && live.kind !== "shell"
+    && [selected, live.session].some((s) => Boolean(s) && members().some((m) => m.session === s));
   const wantsTerminal = (live) => Boolean(live) && (centerPref === "terminal" || !hasRecord(live));
   // 保存（ブラウザごと・木の形と各葉の sel だけ＝端末の出力は載せない）。固定時刻（?t=）とデモでは読まない書かない。
   // 単葉（分けていない）は鍵を消す。読むのは mount の今・当てるのは端末の一覧が初めて届いた後（restorePanes）
@@ -640,6 +683,7 @@ export async function mount(root) {
     if (!next || next === tree) return false;
     tree = next;
     savePanes();
+    bindLeaves();
     const sel = focusSel();
     if (sel !== selected) selected = sel;
     if (selected && members().some((m) => m.session === selected)) lastSession = selected;
@@ -666,15 +710,122 @@ export async function mount(root) {
     commit(next, { paint: false });
   }
 
+  // R144-M3-S1c: 葉の鍵結び（N7・正本 ~/.claude/plans/r142-r144-shared.md 3 節の「会話の鍵」＝アプリの端末の鍵。cockpit の葉では
+  // R111 からの綴り term:<端末 id> のまま＝明るい画面の pty:<端末 id> と同じ物）。葉が端末を引けたら（sel が会話の sid でその会話の
+  // 生きた端末がある・sel が term:<id>）、葉の id に端末の id と、結んだときの sel を控える＝表示の結び。
+  // 本人の裁定（2026-11-27「宛先は本人が替える」）: 端末の session が /clear・/resume で替わっても葉の sel は替えない（panes.assign しない）
+  // ＝selected・指示シートの宛先・会話の操作ボタンは sel の会話のまま。葉は鍵で同じ端末を出し続け（leafTerm）、見出し（1 枚のときは足元）に
+  // 1 行「この端末は新しい会話に移りました［切り替える］」（movedTerm）＝押したら本人の select（switchToMoved）。
+  // 結びを外すのは、葉の sel が結んだときと違う（本人が別の相手を選んだ）・端末が一覧から消えた・葉が無くなった・本人の選びで別の葉が
+  // 同じ端末を出した（1 端末 1 ペイン＝claimTerm）とき。生きた結びは sel の先頭一致で上書きしない。控えはメモリだけ（保存の木には入れない）。
+  const leafKeys = new Map();        // 葉の id → { term: 端末の id, sel: 結んだときの葉の sel }
+  /** 葉が鍵で持つ端末（結び・term:<id> の sel）＝sel の先頭一致では持たない */
+  const heldTerm = (leaf) => {
+    if (!termUi || !leaf?.sel) return null;
+    if (leaf.sel.startsWith(TERM_PREFIX)) return termUi.get(leaf.sel.slice(TERM_PREFIX.length));
+    const bound = leafKeys.get(leaf.id);
+    return bound && bound.sel === leaf.sel ? termUi.get(bound.term) : null;
+  };
+  /** 1 端末 1 ペイン: ほかの葉がこの端末を鍵で持っているか */
+  const heldElsewhere = (leaf, info) => panes.leaves(tree).some((o) => o.id !== leaf.id && heldTerm(o)?.id === info.id);
+  /** 葉に出す端末: 鍵で結んだ生きた端末（葉の sel が結んだときのまま）か、sel から引ける端末（ほかの葉が鍵で持つ端末は出さない） */
+  const leafTerm = (leaf) => {
+    if (!termUi || !leaf?.sel) return null;
+    const bound = leafKeys.get(leaf.id);
+    const keyed = bound && bound.sel === leaf.sel ? termUi.get(bound.term) : null;
+    if (keyed?.alive) return keyed;
+    const live = liveFor(leaf.sel);
+    return live && !leaf.sel.startsWith(TERM_PREFIX) && heldElsewhere(leaf, live) ? null : live;
+  };
+  /** 葉が鍵で出している端末が、葉の会話から新しい会話へ移ったか（sel は替えない＝1 行と［切り替える］） */
+  const movedTerm = (leaf) => {
+    if (!leaf?.sel || leaf.sel.startsWith(TERM_PREFIX)) return null;
+    const bound = leafKeys.get(leaf.id);
+    const info = bound && bound.sel === leaf.sel ? termUi?.get(bound.term) : null;
+    return info?.alive && info.session && info.session !== leaf.sel ? info : null;
+  };
+  /** 結び直す: 引けた端末に結ぶ・葉の相手が替わった／端末が一覧から消えた／葉が無くなった結びを外す（端末の会話だけが替わった結びは残す＝表示の結び）。
+   *  まだ効いている結び（葉の sel が結んだときのまま・端末が生きている）は sel の先頭一致で上書きしない・ほかの葉が鍵で持つ端末には結ばない */
+  function bindLeaves() {
+    const ids = new Set();
+    for (const leaf of panes.leaves(tree)) {
+      ids.add(leaf.id);
+      const bound = leafKeys.get(leaf.id);
+      if (bound && (bound.sel !== leaf.sel || !termUi?.get(bound.term))) leafKeys.delete(leaf.id);
+      else if (bound && termUi?.get(bound.term)?.alive) continue;
+      const live = leaf.sel ? liveFor(leaf.sel) : null;
+      if (live && !heldElsewhere(leaf, live)) leafKeys.set(leaf.id, { term: live.id, sel: leaf.sel });
+    }
+    for (const id of [...leafKeys.keys()]) if (!ids.has(id)) leafKeys.delete(id);
+  }
+  /** 1 端末 1 ペイン（本人の選び）: この葉が出す端末を、鍵で同じ端末を出していた別の葉から外す（その葉は sel の会話の表示に戻る・
+   *  term:<id> の葉は空に）＝同じ xterm を 2 つのペインへ移さない（見直し 2 回目 medium）。prefer＝この葉に結ぶ端末（［切り替える］の端末＝
+   *  同じ会話を見せる端末がほかにあっても、その端末のまま） */
+  function claimTerm(leafId, prefer = null) {
+    const leaf = panes.leafOf(tree, leafId);
+    if (!termUi || !leaf?.sel) return;
+    const want = prefer ? termUi.get(prefer) : null;
+    const info = want?.alive && want.session === leaf.sel ? want : heldTerm(leaf) || liveFor(leaf.sel);
+    if (!info?.alive) return;
+    let next = tree;
+    for (const other of panes.leaves(tree)) {
+      if (other.id === leafId || heldTerm(other)?.id !== info.id) continue;
+      if (other.sel === TERM_PREFIX + info.id) next = panes.assign(next, other.id, null);
+      else leafKeys.delete(other.id);
+    }
+    if (!leaf.sel.startsWith(TERM_PREFIX)) leafKeys.set(leafId, { term: info.id, sel: leaf.sel });
+    commit(next, { paint: false });
+  }
+  /** シートを新しい相手へ向け直す（本人の選択の道）。台帳に居ない相手なら何もしないで false */
+  function retargetSheet(sessionId) {
+    const next = members().find((x) => x.session === sessionId);
+    if (!next) return false;
+    const a = (built?.agents || []).find((x) => x.session === next.session);
+    openCompose(a || { ...next, crew: 1, sessions: [] });
+    return true;
+  }
+  /** 台帳から消えた会話を宛先にした指示シートを閉じる（自動で別の会話へ向け直さない・送らない＝今のトースト） */
+  function closeSheetFor(gone) {
+    const from = sheet.targetSession?.();
+    if (!from || !gone.has(from)) return;
+    sheet.closeCompose();
+    delivery.showToast(T("sheet_target_switched"), false);
+  }
+  /** ［切り替える］（葉の見出し・1 枚のときは足元）: 結んだ端末が移った新しい会話へ、本人の select で（台帳に無ければ term:<id>）。
+   *  シートの向け直し・閉じる・トレイ・端末の前出しは本人の選びの今の道だけを通る */
+  function switchToMoved(leafId = tree.focus) {
+    const info = movedTerm(panes.leafOf(tree, leafId));
+    if (!info) return false;
+    if (leafId !== tree.focus) focusPane(leafId);
+    select(members().some((m) => m.session === info.session) ? info.session : TERM_PREFIX + info.id, { term: info.id });
+    return true;
+  }
+
   const ensureSelected = () => {
     const all = members();
     const known = new Set(all.map((m) => m.session));
+    const gone = new Set();          // 台帳から消えた会話（開いている指示シートがその会話なら閉じる）
     let next = tree;
-    // claude が起動して台帳にセッションが現れたら、その葉をそのセッションへ移す（同じ端末のまま・どの葉でも）
+    // R144-M3-S1c（本人の裁定 2026-11-27）: 鍵で結んだ葉は、端末の会話が替わっても sel を替えない（表示だけ端末に付いて行く）。
+    // 自動で sel を替えるのは、sel の会話が台帳から消えたときだけ（今までの道）＝結んだ端末が生きていれば term:<id>
+    // （下の 1 枚の埋め直しで台帳の先頭へ移さない・見直し 1 回目 medium）
+    for (const leaf of panes.leaves(next)) {
+      if (!leaf.sel || leaf.sel.startsWith(TERM_PREFIX) || known.has(leaf.sel)) continue;
+      const bound = leafKeys.get(leaf.id);
+      const info = bound && bound.sel === leaf.sel ? termUi?.get(bound.term) : null;
+      if (!info?.alive) continue;
+      gone.add(leaf.sel);
+      next = panes.assign(next, leaf.id, TERM_PREFIX + info.id);
+      leafKeys.set(leaf.id, { term: info.id, sel: TERM_PREFIX + info.id });
+    }
+    // claude が起動して台帳にセッションが現れたら、その葉をそのセッションへ移す（同じ端末のまま＝鍵で結ぶ＝同じ会話を見せる別の端末へ
+    // 先頭一致で移さない・どの葉でも）
     for (const leaf of panes.leaves(next)) {
       if (!leaf.sel?.startsWith(TERM_PREFIX)) continue;
       const info = termUi?.get(leaf.sel.slice(TERM_PREFIX.length));
-      if (info?.session && known.has(info.session)) next = panes.assign(next, leaf.id, info.session);
+      if (!info?.session || !known.has(info.session)) continue;
+      next = panes.assign(next, leaf.id, info.session);
+      leafKeys.set(leaf.id, { term: info.id, sel: info.session });
     }
     // 空いた葉を自動で埋めるのは葉が 1 つのときだけ（❗が居ればそちら・無ければ先頭）。分けたペインは勝手に埋めない
     if (panes.isSingle(next)) {
@@ -688,6 +839,8 @@ export async function mount(root) {
       next = panes.assign(next, next.focus, want);
     }
     commit(next, { paint: false });
+    bindLeaves();                    // 木が同じでも、端末の一覧が後から届いた葉を結ぶ
+    if (gone.size) closeSheetFor(gone);
   };
 
   /** 本人が選んだ（タブ・一覧・部屋のロボ・台帳の行）。**フォーカスを端末へ動かしてよいのはここだけ**。
@@ -702,8 +855,11 @@ export async function mount(root) {
    *  戻り値: ここでシート（開き直し／閉じる）を済ませたら true。呼び手（台帳の行クリック＝onPick）は
    *  これが true のとき自分では openCompose を呼び直さない＝別モデルレビュー（中）が突いた「閉じましたの
    *  トーストを出した直後に、同じ呼び出し元が無条件にまた openCompose して実際には開き直っていた」矛盾の芽。
-   *  ロボ／タブ／一覧のクリックは戻り値を見ない素の select() のままでよい（元々この後 openCompose を呼ばない）。 */
-  const select = (sessionId, { focus = true } = {}) => {
+   *  ロボ／タブ／一覧のクリックは戻り値を見ない素の select() のままでよい（元々この後 openCompose を呼ばない）。
+   *
+   *  R144-M3-S1c: 選んだペインが出す端末は、鍵で同じ端末を出していた別のペインから外す（1 端末 1 ペイン＝claimTerm）。
+   *  term＝そのペインに結ぶ端末（［切り替える］の端末）。 */
+  const select = (sessionId, { focus = true, term = null } = {}) => {
     if (!sessionId) return false;
     let sheetHandled = false;
     if (sessionId !== selected) {
@@ -716,15 +872,12 @@ export async function mount(root) {
           sheet.closeCompose();
           delivery.showToast(T("sheet_target_switched"), false);
         } else {
-          const next = members().find((x) => x.session === sessionId);
-          if (next) {
-            const a = (built?.agents || []).find((x) => x.session === next.session);
-            openCompose(a || { ...next, crew: 1, sessions: [] });
-          }
+          retargetSheet(sessionId);
         }
       }
       // R111-B2: 選んでいるペインへ入れる（同じ相手を別のペインが持っていたら、そのペインは空になる＝移動）
       commit(panes.assign(tree, tree.focus, sessionId), { paint: false });
+      claimTerm(tree.focus, term);
       paintPanes();
       paintTabs();
       revealTab();
@@ -1041,8 +1194,8 @@ export async function mount(root) {
     if (sel.startsWith(TERM_PREFIX)) return termUi.get(sel.slice(TERM_PREFIX.length));
     return termUi.forSession(sel);
   };
-  /** いま中央（選んでいるペイン）に出すべき生きた端末（無ければ null） */
-  const liveTerm = () => liveFor(selected);
+  /** いま中央（選んでいるペイン）に出すべき生きた端末（無ければ null）＝選んでいる葉の鍵で引く（R144-M3-S1c） */
+  const liveTerm = () => leafTerm(panes.leafOf(tree, tree.focus));
   const showTerminal = () => Boolean(liveTerm()) && (!panes.isSingle(tree) || wantsTerminal(liveTerm()));
   q("#cp-activity-toggle").addEventListener("click", () => {
     const live = liveTerm();
@@ -1084,7 +1237,7 @@ export async function mount(root) {
     const single = panes.isSingle(tree);
     const kindOf = (leaf) => {
       if (!leaf?.sel) return single ? "dialog" : "empty";
-      const live = liveFor(leaf.sel);
+      const live = leafTerm(leaf);
       if (live && (!single || wantsTerminal(live))) return "term";
       if (single || (known.has(leaf.sel) && leaf.id === tree.focus)) return "dialog";
       return "label";
@@ -1104,7 +1257,7 @@ export async function mount(root) {
     const shows = new Map();
     for (const leaf of panes.leaves(tree)) {
       if (!lay.rects.has(leaf.id) || kindOf(leaf) !== "term") continue;
-      shows.set(leaf.id, liveFor(leaf.sel).id);
+      shows.set(leaf.id, leafTerm(leaf).id);
     }
     const keep = new Set(shows.values());
     for (const id of termUi.hosted()) if (!keep.has(id)) termUi.park(id);
@@ -1115,7 +1268,7 @@ export async function mount(root) {
     xtermEl.hidden = false;
     const metaFor = (leaf) => {
       const kind = kindOf(leaf);
-      const live = liveFor(leaf.sel);
+      const live = leafTerm(leaf);
       const m = leaf.sel ? (known.get(leaf.sel) || (live?.session ? known.get(live.session) : null)) : null;
       const name = m ? (m.name || m.projectName) : live ? T("cp_term_kind", live.kind) : "";
       const tint = m ? tintFor(m.projectKey) : live ? "var(--cp-accent)" : "";
@@ -1124,7 +1277,7 @@ export async function mount(root) {
         return m ? { kind, name, title: name, tint, who: [name, stateWord(m)].filter(Boolean).join(" · "), note: T("cp_pane_label") }
           : { kind, name: T("cp_pane_gone"), tint, who: T("cp_pane_gone"), note: "" };
       }
-      return { kind, name, title: name, tint };
+      return { kind, name, title: name, tint, moved: Boolean(movedTerm(leaf)) };   // moved＝見出しの 1 行と［切り替える］（R144-M3-S1c）
     };
     const bodies = panesUi.render(tree, lay, metaFor);
     for (const [leafId, id] of shows) {
@@ -1152,6 +1305,13 @@ export async function mount(root) {
     q("#cp-term-head").hidden = terminal
       || (!panes.isSingle(tree) && !all.some((x) => x.session === selected));
     hostPanes();
+    // R144-M3-S1c: 1 枚（見出しの無いペイン）のときは足元に「この端末は新しい会話に移りました［切り替える］」（分けているときは各ペインの見出し）
+    const moved = paneShown <= 1 ? movedTerm(panes.leafOf(tree, tree.focus)) : null;
+    q("#cp-term-moved").hidden = !moved;
+    if (moved) {
+      q("#cp-term-moved-text").textContent = T("term_moved");
+      q("#cp-term-moved-go").textContent = T("term_moved_go");
+    }
     if (live) {
       if (closeBtn.dataset.term !== live.id) disarmClose();
       closeBtn.dataset.term = live.id;
@@ -1165,10 +1325,11 @@ export async function mount(root) {
       q("#cp-term-state").textContent = live.alive ? permWord(m) : T("cp_term_exited");
       q("#cp-term-note").textContent = T("cp_term_live");
       q("#cp-term-dot").style.setProperty("--session", m ? tintFor(m.projectKey) : "var(--cp-accent)");
-      q("#cp-pick").textContent = T("cp_pick", q("#cp-term-who").textContent);
+      q("#cp-pick").textContent = q("#cp-pick").title = T("cp_pick", q("#cp-term-who").textContent);   // title＝ … で切れた時の全文
       return;
     }
-    const member = all.find((x) => x.session === selected || live?.session === x.session);
+    // 選んでいる会話を先に（結んだ端末が新しい会話へ移っても足元の名前と操作ボタンは選んでいる会話＝R144-M3-S1c）
+    const member = all.find((x) => x.session === selected) || all.find((x) => live?.session === x.session);
     const m = member || (live ? { session: selected, name: T("cp_term_kind", live.kind),
       state: live.alive && live.kind !== "shell" ? "working" : "waiting", age: 0 } : null);
     q("#cp-term-who").textContent = m ? (m.name || m.projectName) : "";
@@ -1180,7 +1341,7 @@ export async function mount(root) {
     // デモには端末が無い＝足元は理由だけ（「＋ から起こしたセッションだけ打てます」はデモに ＋ が無いので嘘）
     q("#cp-term-note").textContent = m && DEMO ? T("cp_term_demo") : "";
     q("#cp-term-dot").style.setProperty("--session", m ? tintFor(m.projectKey) : "transparent");
-    q("#cp-pick").textContent = m ? T("cp_pick", m.name || m.projectName) : T("cp_pick_none");
+    q("#cp-pick").textContent = q("#cp-pick").title = m ? T("cp_pick", m.name || m.projectName) : T("cp_pick_none");
     if (!m) paintActivity(null);
     if (!m) {
       // 空のオフィスの入口は分けていないときだけ（分けたペインの空・もう居ない人は、そのペインの案内が言う＝会話の組は駐車中）
@@ -1282,6 +1443,7 @@ export async function mount(root) {
   const liveKeys = () => new Map(hud.board.flatMap(
     (g) => g.sessions.map((s) => [s.session, {
       key: g.key, name: g.name, sessionName: s.name, vendor: s.vendor,
+      roomVendor: s.roomVendor, model: s.model,
       brief: { state: s.state, age: s.age, minions: s.minions, pending: false,
         attention: Boolean(s.attention), approvalMin: Number(s.approvalMin) || 0 },
     }])));
@@ -1379,8 +1541,9 @@ export async function mount(root) {
   /** 部屋の動きの時計が止まっているか＝t が進まない間（固定時刻・「動きを止める」＝視差効果を減らすもここへ流し込む）。
    *  止まっている間、部屋は動きの時計を固定し、歩かせず・✓ を出さない（再生は room.draw の replay が同じことをする）。 */
   const motionStill = () => (frozen && !stepping) || stopMotion;
-  // ── 部屋の倍率（P4-2a → R110 骨格 A）: 形で選ぶ整数倍（roomScale が正本・×2〜×4）─────────────────
+  // ── 部屋の倍率（P4-2a → R110 骨格 A）: 形で選ぶ倍率（roomScale が正本・0.5刻み）─────────────────
   const viewportEl = q("#viewport");
+  viewportEl.style.background = UI_COLORS.room;
   const mainEl = q(".main");
   const rightEl = q(".cpright");
   const receptionEl = q("#win-reception");
@@ -1403,9 +1566,9 @@ export async function mount(root) {
   const termMinNow = () => layout.widths.termMin ?? TERM_MIN_W_DEFAULT;
   /**
    * R111-A2: 3 カラムの部屋に使ってよい幅と丈＝cplayout の roomAvail（配置に従う・既定の配置では R110 の式と同じ数＝
-   * 1440×900 ×3・1920×1080 ×4・1440×640 ×2）。幅＝画面の幅から fixed の列（名簿・受付だけの列）の実幅・溝 2 本・端末の最低幅
+   * 1440×900 ×1・1920×1080 ×1.5・1440×640 ×1）。幅＝画面の幅から fixed の列（名簿・受付だけの列）の実幅・溝 2 本・端末の最低幅
    *（端末が別の列のとき）・部屋の窓の外（ROOM_CHROME_W）を引いた残り。部屋の列の今の幅からは測らない（幅が倍率で決まる＝堂々巡り）。
-   * 丈＝.main の丈から部屋の窓と相方の見出し・罫・溝と、相方の最低（受付 200・詰めれば ×4 が入る丈だけ 120／名簿 120／端末 200）を引いた残り。
+   * 丈＝.main の丈から部屋の窓と相方の見出し・罫・溝と、相方の最低（受付 200・詰めれば ×2 が入る丈だけ 120／名簿 120／端末 200）を引いた残り。
    */
   const roomAvail3 = () => roomAvail(layout, {
     mainW: mainEl.clientWidth, mainH: mainEl.clientHeight, gap: gapOf(mainEl, "columnGap"), termMin: termMinNow(),
@@ -1424,7 +1587,7 @@ export async function mount(root) {
    * 部屋に使ってよい丈。3 カラムは roomAvail3。2 カラムは左の列が中身の丈（auto の行）＝自分の丈では測れないので、.main の丈から
    * 部屋以外の段（01 の見出し・接続の案内・04 受付の見出し・窓の罫と溝）と受付の最低（RECEPTION_MIN_H_2COL）と名簿の窓（溝・罫・見出し・
    * 最低 LEDGER_MIN_H）を引く。部屋の段（#stage）自身の丈から測らない（堂々巡り）。
-   * 丈は ×2 の 320px を下回らせない（丈で ×1 へ落とさない・足りない分は部屋の段の中のスクロール）。1 列は従来どおり丈 480 で ×2〜×3。
+   * 丈は ×1 の 288px を下回らせない（丈で ×0.5 へ落とさない・足りない分は部屋の段の中のスクロール）。1 列は従来どおり丈 432 で ×0.5〜×1.5。
    */
   const roomAvailH = () => {
     const cols = colCount();
@@ -1437,32 +1600,47 @@ export async function mount(root) {
     const reserve = RECEPTION_MIN_H_2COL + LEDGER_MIN_H;
     return Math.max(ROOM.h * ROOM_SCALE_MIN, Math.min(ROOM_MAX_H, mainEl.clientHeight - used - reserve));
   };
-  // 下限: 2 カラムだけ ×1（900〜1021 の左の列は ×2 の 386px に足りない＝端末 80 桁が先）・1 列と 3 カラムは ×2。
-  // R110-S6: 眺めるモードは画面いっぱい（下端のティッカーの帯を引いた丈）から ×2〜×6（1920×1080＝×6・1440×900＝×5）
+  // 狭い列は幅が等倍に足りないときだけ ×0.5 を使い、全体と受付を見せる。
+  // R110-S6: 眺めるモードは画面いっぱい（下端のティッカーの帯を引いた丈）から ×1〜×3（1920×1080＝×3・1440×900＝×2.5）
   // R111-A2: 3 カラムは配置の roomCap（境目のドラッグで部屋を小さくした上限・2|3）で頭を押さえる（2 カラム・1 列には配置を効かせない）
   const roomScaleNow = () => {
     if (watching) return roomScale(innerWidth, innerHeight - WATCH_TICKER_H, ROOM_SCALE_MIN, ROOM_SCALE_WATCH_MAX);
-    if (colCount() !== 3) return roomScale(roomAvailW(), roomAvailH(), colCount() === 2 ? 1 : ROOM_SCALE_MIN);
+    if (colCount() !== 3) {
+      const width = roomAvailW();
+      return roomScale(width, roomAvailH(), width < ROOM.w ? ROOM_SCALE_FLOOR : ROOM_SCALE_MIN);
+    }
     const a = roomAvail3();
-    return Math.min(layout.widths.roomCap ?? ROOM_SCALE_MAX, roomScale(a.availW, a.availH, ROOM_SCALE_MIN));
+    return Math.min((layout.widths.roomCap ?? 2 * ROOM_SCALE_MAX) / 2, roomScale(a.availW, a.availH, ROOM_SCALE_MIN));
   };
+  /** R148: 端末の画素の比（1〜4）。部屋の canvas の裏をこの比で細かくする＝比 2 の ×1.5 は 1 ドット 3 画素にそろう。読めなければ 1 */
+  const pixelRatioNow = () => {
+    const r = Number(globalThis.devicePixelRatio);
+    return Number.isFinite(r) && r >= 1 ? Math.min(4, r) : 1;
+  };
+  let robotColor = readRobotColor();
+  const robotLegend = createRobotLegend(T);
+  const projectLegend = el("div", "cp-project-legend");
+  projectLegend.hidden = true;
+  const footLegend = el("div", "cp-foot-legend");
+  footLegend.append(robotLegend.node, projectLegend);
+  q("#cp-foot-seats").after(footLegend);
   const room = initRoom({
-    host: viewportEl,
+    colorMode: robotColor, badgeOf,
+    host: viewportEl, waitLabels: true,
     frozen: motionStill,
     // 固定時刻（?t=）では前回の席を持ち越さない＝同じ world なら必ず同じ配置（golden・demo_clip）
     keepPrev: !frozen,
     colorOf: tintFor,
-    scale: roomScaleNow(),
+    scale: roomScaleNow(), pixelRatio: pixelRatioNow(),
     // 暮らし（散歩）。?life=0 で切る（スモークの「他の人は動かない」を前提にする検査の口）
     life: new URLSearchParams(typeof location === "undefined" ? "" : location.search).get("life") !== "0",
   });
   // 形が変わったら倍率を選び直す。替わったときだけ焼き置きを作り直して（帳簿は持ち越す）、同じ t で描き直す
   //（部屋は冪等＝固定時刻でも同じ絵）。観測の中で canvas の寸法を替えると観測がもう一周する＝次のフレームへ送る
-  // 今の倍率は #stage の data-room-scale にも出す（CSS が部屋の箱の丈を倍率に合わせる口＝×2 は 320px。
-  // 1 列の .cpstage は min-height 480 のまま＝×2 だと下が 160px 空く。直すのは第 B 波の CSS）
+  // 今の倍率は #stage の data-room-scale にも出す（CSS が部屋の箱の丈を絵に合わせる）。
   const stageEl = q("#stage");
   // 部屋の段の丈＝絵の丈（多段の CSS が --cp-room-h で段を合わせる＝部屋の下に空きを作らない）。
-  // R110: 3 カラムの左の列の幅も倍率から書く（--cp-left-w = 184k + 18 を .main に・×3＝570・×4＝754）。2 カラムと 1 列では消す
+  // R110: 3 カラムの左の列の幅も倍率から書く（--cp-left-w = 512k + 18 を .main に・×1＝530・×2＝1042）。2 カラムと 1 列では消す
   //（2 カラムは style.css の clamp＝端末 80 桁が先・1 列は使わない）。段をまたいでも倍率が同じなら setScale は false を返す＝毎回呼ぶ
   // R111-A2: 窓の配置も同じ所で書く（paintLayout）。既定の配置では今どおり --cp-left-w だけ（＋--cp-room-h・--cp-sheet-h）＝
   // --cp-tpl-*／--cp-area-* は書かない＝CSS の静的な既定の升目が描く（golden の前提）。既定でないときだけ gridTemplate の結果を
@@ -1557,7 +1735,8 @@ export async function mount(root) {
    * 倍率に依らない＝1 回で止まる（R110 と同じ）
    */
   const fitScale = () => {
-    let changed = false;
+    // R148: 端末の画素の比（窓を別の画面へ移した・拡大率を替えた）も同じ所で合わせる。比が替われば焼き置きを作り直す
+    let changed = room.setPixelRatio(pixelRatioNow());
     for (let i = 0; i < 3; i += 1) {
       const c = room.setScale(roomScaleNow());
       paintLayout();
@@ -1576,6 +1755,13 @@ export async function mount(root) {
     ? new ResizeObserver(() => { if (!fitRaf) fitRaf = requestAnimationFrame(fitRoom); }) : null;
   roomRo?.observe(viewportEl);
   roomRo?.observe(stageEl);
+  // R148: 比だけが替わる時（同じ大きさの窓を細かさの違う画面へ移した）は ResizeObserver が鳴らない＝解像度の問い合わせで拾い直す
+  const watchRatio = () => {
+    if (typeof matchMedia !== "function") return;
+    const mq = matchMedia(`(resolution: ${pixelRatioNow()}dppx)`);
+    mq.addEventListener?.("change", () => { if (!fitRaf) fitRaf = requestAnimationFrame(fitRoom); watchRatio(); }, { once: true });
+  };
+  watchRatio();
   // 接続の案内を開閉すると残りの丈が変わる。R111-S0: 3 カラムの左の列は display: contents（箱が無く観測が鳴らない）＝
   // 4 つの窓そのものを見る（右の列＝名簿の幅の変化も部屋の幅の残りを変えるのに見ていなかった穴も塞ぐ）
   for (const id of ["#win-office", "#win-reception", "#cp-center", "#cp-right"]) {
@@ -1642,7 +1828,7 @@ export async function mount(root) {
       // 端末 40 桁の幅（見えている端末の字の幅から・term.js の widthForCols が無い／測れないときは退避値）。ドラッグを始めたときに 1 回測る
       termFloor: () => termUi?.widthForCols?.(TERM_MIN_COLS) ?? TERM_MIN_W_FLOOR,
       // 丈が許す部屋の倍率の上限（列の境目で部屋を広げても、丈が足りない倍率へはスナップさせない＝1440×900 は ×3 まで）
-      roomKMax: () => (colCount() === 3 ? Math.floor(roomAvail3().availH / ROOM.h) : null),
+      roomKMax: () => (colCount() === 3 ? Math.floor(2 * roomAvail3().availH / ROOM.h) / 2 : null),
       // 上限（roomCap）を掛けずに今の幅と丈が選ぶ倍率。これ以上の上限は「上限」として意味が無い（A4 の門が見つけた穴＝
       // 1440×900 で境目を 20px 引くと見た目は動かないのに roomCap 3 が保存され、後で 1920 に広げても ×4 に伸びなかった）
       roomKFit: () => {
@@ -1864,6 +2050,7 @@ export async function mount(root) {
     onFocus: (leafId) => { focusPane(leafId); },
     onSplit: (leafId, dir) => { if (splitPane(leafId, dir)) blurTerm(); },
     onClose: (leafId) => { closePane(leafId); },
+    onSwitch: (leafId) => { switchToMoved(leafId); },   // R144-M3-S1c: 見出しの［切り替える］
     onRatio: (splitId, ratio) => { setPaneRatio(splitId, ratio); },
     cell: () => termUi.cell(),
     // 窓の大きさが変わった（列の幅・指示欄・画面の段・2 カラムとの行き来）＝置き場所だけ描き直す（会話は読み直さない）
@@ -1953,16 +2140,19 @@ export async function mount(root) {
     paintPanes();
   });
 
-  // b4-mac: 読み取り専用の端末の足元から「指示を書く」「ターミナルを前へ」（以前は文言だけ＝台帳の行のダブルクリックしか口が無かった）
+  // b4-mac: 読み取り専用の端末の足元から「指示を書く」「ターミナルを前へ」（以前は文言だけ＝台帳の行のダブルクリックしか口が無かった）。
+  // 相手は足元に出している会話（paintPanes の member と同じ 1 本＝選んでいる会話・term:<id> ならその端末の会話＝見直し 2 回目 medium）
+  const footMember = () => members().find((x) => x.session === selected) || members().find((x) => x.session === roomSelection());
   q("#cp-compose").addEventListener("click", () => {
-    const m = members().find((x) => x.session === selected);
+    const m = footMember();
     const a = m && ((built?.agents || []).find((x) => x.session === m.session) || null);
     if (m) openCompose(a || { ...m, crew: 1, sessions: [] });
   });
   q("#cp-jump").addEventListener("click", () => {
-    const m = members().find((x) => x.session === selected);
+    const m = footMember();
     if (m) jumpTerminal(m.session, m.name || m.projectName);
   });
+  q("#cp-term-moved-go").addEventListener("click", () => { switchToMoved(tree.focus); });   // R144-M3-S1c: 宛先は本人が替える
   // タブ列: 縦のホイールを横へ回す（スクロールバーは隠している＝縦ホイールでは動かなかった）・端の本数を描き直す
   q("#cp-tabs").addEventListener("wheel", (e) => {
     const host = e.currentTarget;
@@ -2047,6 +2237,10 @@ export async function mount(root) {
     reapplyWorld: () => { if (world) apply({ ...world, lang: lang() }); },
     ...common, root, lang, setLang, modals, billingOf, fmtTok,
     showToast: delivery.showToast, applyStaticStrings: strings,
+    onSettingChange(key, value) {
+      if (key === "seasonalDecor") { seasonal = value; redraw(); }
+      if (key === "robotColor") { robotColor = value; room.setColorMode(value); redraw(); }
+    },
     theme: { read: readTheme, apply: applyTermTheme },
     // R110-S6: 「表示」の節（テーマ・画面の下）に「文字の大きさ」と「環境音」。文字の大きさは画面の段（data-cp-font）と
     // 全端末（xterm）を同時に替える。環境音は既定 OFF（保存 aioffice.cockpit.ambient・デモには鳴らすものが無い＝出さない）
@@ -2122,6 +2316,8 @@ export async function mount(root) {
       world: () => built,
       selected: () => selected,
       select,
+      // R144-M3-S1c: 開いている指示シートの宛先の会話（Enter で送る先・閉じていれば null）
+      sheetTarget: () => sheet.targetSession?.() ?? null,
       // 端末の中身・画面モード・桁（id を省くと選んでいるペインの端末）。テスト専用（出力をここより外へ持ち出さない）
       termText: (id) => termUi?.text(id) ?? "",
       termStreams: () => termUi?.streams() ?? 0,
@@ -2156,7 +2352,7 @@ export async function mount(root) {
         return {
           tree: panes.serialize(tree), focused: tree.focus, count: panes.leafCount(tree), shown: paneShown,
           leaves: panes.leaves(tree).map((l) => {
-            const live = liveFor(l.sel);
+            const live = leafTerm(l);
             const d = live ? termUi?.dims(live.id) : null;
             return { id: l.id, sel: l.sel, term: live?.id ?? null, cols: d?.cols ?? null, rows: d?.rows ?? null,
               fontSize: d?.fontSize ?? null, visible: Boolean(lay?.rects.has(l.id)) };

@@ -9,46 +9,48 @@
 //
 // 墨 × 琥珀。家具は暖色、窓から入る光だけを青灰色にする。
 
-/** 4 段のランプ: [いちばん暗い（輪郭・影）, 暗い面, 基準の面, 明るい面] */
+/** 基本の 4 段（ロボの金属は中間色を挟む）: [いちばん暗い（輪郭・影）, 暗い面, 基準の面, 明るい面] */
 export const RAMP = {
   // 部屋の地。床・壁を**中くらいの暗さ**に置くのが要（ここを黒に寄せると、影も家具も
   // 全部が黒の帯に潰れて、何も立体に見えなくなる。最初それをやって実際に潰れた）。
   ink:   ["#111310", "#1a1d19", "#292d26", "#3c4137"],
   // 石の床。目地は基準色のすぐ下に置き、床の格子が家具より目立たないようにする。
   stone: ["#272a25", "#30342e", "#373b34", "#42473e"],
+  limestone: ["#98a597", "#d2d4c4", "#e4e4d6", "#ececde"],
+  sky: ["#526e66", "#9dcfdc", "#c7e1dc", "#f6fbef"],
   // 木（机・カウンター・卓）＝床よりはっきり明るく、暖かい
-  wood:  ["#3b2d20", "#59432f", "#806143", "#ad8859"],
+  wood:  ["#3b2d20", "#59432f", "#806143", "#ad8859", "#bf9c74", "#d3b796"],
   // ロボの体。**暗い体に明るい縁**（本人の参考 2026-09-22）。暗い床の上で縁が効いて浮き上がる。
   // 明るい体にすると、暗い部屋では逆に「白い塊」になって個体色が読めなくなる。
-  bot:   ["#12141c", "#1f2231", "#2e3245", "#b6bdcd"],   // [面頬/バイザー, 体, 上面, 縁]
+  bot:   ["#0b0c12", "#12141c", "#1f2231", "#2e3245", "#3b4058", "#7d8598", "#b6bdcd"],
   // 紙・書類など、部屋の中の明るい小物
   shell: ["#858779", "#b2b2a2", "#d2cdb9", "#eee5ce"],
   // 琥珀（画面・ランプ・アクセント）＝室内の暖かい光
   amber: ["#69502d", "#a78045", "#d8ae67", "#f3d79a"],
   // 布（ソファ・ラグ）＝木より彩度を落として、木と区別する
-  cloth: ["#262f2c", "#35423b", "#4c5f51", "#70816a"],
+  cloth: ["#203f36", "#315b49", "#517d64", "#8ba98c"],
   // ガラス（会議室）＝唯一の寒色。部屋の中で「別の部屋」に見せる
-  glass: ["#1b262c", "#2c3d46", "#3f5763", "#5d7c8a"],
+  glass: ["#1b262c", "#2c3d46", "#3f5763", "#5d7c8a", "#91a9a9", "#bccbc5"],
   // 金属（サーバー・脚・椅子・モニタ筐体）＝床より暗いが黒ではない
-  steel: ["#151310", "#26221d", "#3a342c", "#554d42"],
+  steel: ["#151310", "#26221d", "#3a342c", "#554d42", "#746f63", "#99978a"],
   // 緑（植物・LED）
   leaf:  ["#22331d", "#3c5c31", "#588044", "#7bad5e"],
   // 確認を待つ状態。UI とオフィスの印で同じ色を使う。
   signal: ["#603a32", "#985d48", "#ce8a6c", "#f0bb91"],
   // R103-6: 時刻で変えるのは壁と窓からの光だけ。室内の材質・状態の色は既存のランプを保つ。
-  wallLight: ["#171b1c", "#20251f", "#292e27", "#32382f"],
-  dawn: ["#28353b", "#435661", "#6f8790", "#a6b4ac"],
-  dusk: ["#342b30", "#604445", "#926452", "#c29370"],
-  moon: ["#151e29", "#222f40", "#34475c", "#566d82"],
+  wallLight: ["#ccd3c9", "#e1e5db", "#f1f2e9", "#fffef7"],
+  dawn: ["#777f75", "#f0cead", "#b8d3d7", "#fff0cd"],
+  dusk: ["#685b61", "#efad85", "#c18f97", "#ffdbad"],
+  moon: ["#263b42", "#45546b", "#29384f", "#64738a"],
   red: ["#522b2c", "#8d4342", "#bf655d", "#e5967c"],
 };
 
 /** platform から渡される光の段。家具の色をまとめて染めるフィルターは使わない。 */
 export const ROOM_LIGHT = Object.freeze({
-  morning: Object.freeze({ wall: RAMP.wallLight[1], wallLit: RAMP.wallLight[2], beam: RAMP.dawn[2], beamShade: RAMP.dawn[0], alpha: 0.20 }),
-  day: Object.freeze({ wall: RAMP.wallLight[2], wallLit: RAMP.wallLight[3], beam: RAMP.glass[2], beamShade: RAMP.glass[0], alpha: 0.24 }),
-  evening: Object.freeze({ wall: RAMP.wallLight[1], wallLit: RAMP.wallLight[2], beam: RAMP.dusk[2], beamShade: RAMP.dusk[0], alpha: 0.15 }),
-  night: Object.freeze({ wall: RAMP.wallLight[0], wallLit: RAMP.wallLight[1], beam: RAMP.moon[2], beamShade: RAMP.moon[0], alpha: 0.04 }),
+  morning: Object.freeze({ wall: RAMP.wallLight[1], wallLit: RAMP.wallLight[2], beam: RAMP.dawn[3], alpha: 0.68 }),
+  day: Object.freeze({ wall: RAMP.wallLight[2], wallLit: RAMP.wallLight[3], beam: RAMP.sky[3], alpha: 0.66 }),
+  evening: Object.freeze({ wall: RAMP.wallLight[1], wallLit: RAMP.wallLight[2], beam: RAMP.dusk[1], alpha: 0.42 }),
+  night: Object.freeze({ wall: RAMP.wallLight[0], wallLit: RAMP.wallLight[1], beam: RAMP.moon[1], alpha: 0.17 }),
 });
 
 /** R101（本人裁定 2026-09-29・燐光グリーン）: 画面の枠（スマホ PWA とコックピット）の端末の配色。部屋の canvas は描かない
@@ -68,7 +70,7 @@ export const UI_COLORS = {
   line: TERM.dark.line, "line-strong": TERM.dark["line-strong"], "line-soft": TERM.dark["line-soft"], ink: TERM.dark.ink,
   "ink-soft": TERM.dark["ink-soft"], "ink-faint": TERM.dark["ink-faint"],
   accent: TERM.dark.accent, ok: TERM.dark.ok, alert: TERM.dark.attn, warn: TERM.dark.warn,
-  danger: TERM.dark.danger, stage: TERM.dark.stage,
+  danger: TERM.dark.danger, stage: TERM.dark.stage, room: RAMP.limestone[1],
 };
 
 /** セッション色。ロボ・台帳・端末タブ・会話ペインで同じ 1 本を使う。
@@ -80,10 +82,15 @@ export const SESSION_COLORS = [
 
 /** ロボのドットの凡例 → 色。`a` はセッション色で差し替わる。 */
 export const PALETTE = {
-  o: RAMP.bot[0],      // いちばん暗い面（バイザー・関節の陰）
-  b: RAMP.bot[1],      // 体
-  B: RAMP.bot[2],      // 体の上面（光の当たる面）
-  r: RAMP.bot[3],      // 縁（これが「暗い床で浮き上がる」の本体）
+  o: RAMP.bot[1],      // いちばん暗い面（バイザー・関節の陰）
+  b: RAMP.bot[2],      // 体
+  B: RAMP.bot[3],      // 体の上面（光の当たる面）
+  r: RAMP.bot[6],      // 縁（これが「暗い床で浮き上がる」の本体）
+  k: RAMP.bot[0],      // 内側の影
+  h: RAMP.bot[4],      // 左上の反射
+  m: RAMP.bot[5],      // 右下の縁
+  g: RAMP.glass[2],    // バイザーの映り
+  w: RAMP.sky[3],      // 目と胸の光点
   s: "#5d76a8",       // 常駐 Bot の殻（shell-bot）
   a: null,             // 個体色（描画時に差し替え）
   c: null,             // 個体色の暗いほう（胸・足）
@@ -96,8 +103,9 @@ export const TILE_PALETTE = {
   i: RAMP.cloth[0], j: RAMP.cloth[1], k: RAMP.cloth[2], l: RAMP.cloth[3],
   m: RAMP.leaf[0],  n: RAMP.leaf[1],  o: RAMP.leaf[2],  p: RAMP.leaf[3],
   q: RAMP.amber[0], r: RAMP.amber[1], s: RAMP.amber[2], t: RAMP.amber[3],
-  u: RAMP.ink[0],   v: RAMP.ink[1],   w: RAMP.ink[2],   x: RAMP.ink[3],
-  y: RAMP.shell[3],
+  u: RAMP.limestone[1],   v: RAMP.ink[1],   w: RAMP.ink[2],   x: RAMP.ink[3],
+  y: RAMP.shell[3], J: RAMP.shell[1], P: RAMP.shell[2],
+  W: RAMP.wood[4], D: RAMP.wood[5], S: RAMP.steel[5], U: RAMP.steel[4],
 };
 
 /** 個体色を暗くする（胸のパネルや足に使う。目と耳あては明るいまま）。 */

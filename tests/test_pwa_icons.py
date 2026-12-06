@@ -66,7 +66,7 @@ class PwaIconsTest(unittest.TestCase):
         rows = g.read_sprite()
         for _, size, purpose in g.ICONS:
             s = g.scale_for(size, purpose, len(rows[0]), len(rows))
-            self.assertIsInstance(s, int)
+            self.assertEqual(2 * s, int(2 * s))
             if purpose != "maskable":
                 self.assertGreaterEqual(len(rows) * s, 0.7 * size, (size, purpose, s))
 

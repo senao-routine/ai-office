@@ -30,6 +30,9 @@ CleanShot*.png
 
 # 個人設定はローカルのみ（出荷は office_config.example.json・2026-07-31 提案2a）
 office_config.json
+# R144-M3-S2a: この Mac の旗の台帳（OFFICE_DATA 配下・開発の起動では OFFICE_DATA が無い＝リポジトリの根に書かれる）
+cli_attest_local.json
+cli_attest_local.json.lock
 # セッション作業中の一時スプライト（ユーザーファイル・リポ対象外）
 plant_sprite_pixelart.png
 

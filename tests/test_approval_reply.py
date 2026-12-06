@@ -297,6 +297,88 @@ class PendingApprovalTest(unittest.TestCase):
         for s in ("s1", "s2"):
             self.assertNotIn("questions", self.office.pending_approval(s), s)
 
+    # ── R142-S1-0: Mac の画面だけの段（ask.level）と札（ask.tags）────────────────────
+    CANON = '{"input":{"command":"x"},"tool":"Bash"}'
+
+    def test_ask_level_and_tags_for_the_mac_screen(self):
+        """許可の掲示の段を 4 つ（remote／review／mac／unjudged）に読み、札（画面に出す記号）を添える。
+        判定は approval_policy.phone_approvable（hook と同じ 1 本）＝hook が "mac" と書く判定できない形・全文の無い形は unjudged。
+        札: review＝警告のタグ（無ければ理由）・mac／unjudged＝理由。記号の形でない要素（文・パス・数）は落とす。"""
+        c = self.CANON
+        cases = [
+            ({"level": "remote", "reasons": [], "inputCanon": c}, "remote", []),
+            ({"level": "review", "reasons": ["script"], "tags": ["script", "outside-cwd"], "inputCanon": c},
+             "review", ["script", "outside-cwd"]),
+            ({"level": "review", "reasons": ["command"], "tags": [], "inputCanon": c}, "review", ["command"]),
+            ({"level": "mac", "reasons": ["delete"], "tags": [], "inputCanon": c}, "mac", ["delete"]),
+            ({"level": "mac", "reasons": ["delete", "pipe-exec"], "tags": [], "inputCanon": c},
+             "unjudged", ["delete", "pipe-exec"]),                               # 判定できない理由が混じる
+            ({"level": "mac", "reasons": ["unreadable"], "tags": []}, "unjudged", ["unreadable"]),
+            ({"level": "mac", "reasons": ["delete"], "tags": []}, "unjudged", ["delete"]),            # 全文が無い＝Mac だけ
+            ({"level": "review", "reasons": ["script"], "tags": ["script"]}, "unjudged", ["script"]),  # 崩れた掲示も安全側
+            ({"level": "mac", "reasons": [], "inputCanon": c}, "unjudged", []),                       # 理由の無い mac
+            ({"level": "mac", "reasons": "delete", "inputCanon": c}, "unjudged", []),                 # 理由が列でない
+            ({"level": "mac", "reasons": ["delete", "Bad Tag", "x" * 30, 5, "/Users/someone/p"], "inputCanon": c},
+             "mac", ["delete"]),
+            ({"level": "review", "reasons": ["script"], "tags": ["a"] * 20, "inputCanon": c}, "review", ["a"] * 12),
+        ]
+        for i, (extra, level, tags) in enumerate(cases):
+            sess = "slv%02d" % i
+            publish(self.home, sess, **extra)
+            a = self.office.pending_approval(sess)
+            self.assertEqual((a.get("level"), a.get("tags")), (level, tags), extra)
+
+    def test_no_level_when_the_posting_has_none(self):
+        """段の無い掲示（旧 hook）・知らない段・質問・計画の承認には level も tags も付けない（画面にとって「段が分からない」）。"""
+        publish(self.home, "s1")
+        publish(self.home, "s2", level="weird", reasons=["delete"], inputCanon=self.CANON)
+        publish(self.home, "s3", kind="question", tool="AskUserQuestion", title="どれ?", level="mac", reasons=["tool"], tags=[])
+        publish(self.home, "s4", kind="question", tool="ExitPlanMode", title="プランの承認", level="mac")
+        for s in ("s1", "s2", "s3", "s4"):
+            a = self.office.pending_approval(s)
+            self.assertNotIn("level", a, s)
+            self.assertNotIn("tags", a, s)
+
+    def test_real_hook_postings_give_level_and_tags(self):
+        """本物の hook（hooks/office-approval-wait.sh）が書いた掲示から段と札が読める（hook と daemon の契約）:
+        削除＝mac・理由 delete／台本＝review・警告 script／判定できない構文＝unjudged（全文を置かない）。"""
+        import shutil, signal, subprocess
+        hook = ROOT / "hooks" / "office-approval-wait.sh"
+        cwd = tempfile.mkdtemp(prefix="lv-cwd-")                 # HOME の外（test_approval_hook の RemoteApprovalTest と同じ置き方）
+        self.addCleanup(shutil.rmtree, cwd, True)
+        env = dict(os.environ, OFFICE_HOME=self.home, OFFICE_APPROVAL_WAIT="20", OFFICE_APPROVAL_POLL="0.1")
+        d = Path(self.home) / ".claude/office_approvals"
+        for i, (cmd, level, tag) in enumerate((("rm -rf build", "mac", "delete"), ("bash verify.sh", "review", "script"),
+                                               ("case x in x) echo ok;; esac", "unjudged", None))):
+            sess = f"sess-lvhook{i:03d}"
+            p = subprocess.Popen(["bash", str(hook)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, env=env, start_new_session=True)
+            p.stdin.write(json.dumps({"session_id": sess, "cwd": cwd, "hook_event_name": "PermissionRequest",
+                                      "tool_name": "Bash", "tool_input": {"command": cmd},
+                                      "transcript_path": "/nonexistent"}))
+            p.stdin.close()
+            p.stdin = None
+            try:
+                end, a = time.time() + 8, None
+                while time.time() < end and a is None:
+                    a = self.office.pending_approval(sess)
+                    time.sleep(0.05)
+                self.assertIsNotNone(a, f"掲示が出ない: {cmd}")
+                self.assertEqual(a.get("level"), level, cmd)
+                self.assertTrue(a.get("tags"), f"札が空: {cmd}")
+                if tag:
+                    self.assertIn(tag, a["tags"], cmd)
+                self.assertEqual(a.get("remote"), 0 if level == "unjudged" else 1, cmd)
+            finally:
+                try:
+                    os.killpg(os.getpgid(p.pid), signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                p.wait(timeout=5)
+                p.stdout.close()
+                p.stderr.close()
+        self.assertTrue(d.is_dir())
+
     def test_shown_question_is_the_one_being_answered(self):
         """R100-0（Codex レビュー）: 質問 A（最古の掲示）と B（transcript の最新）が並ぶと、答える先は A の askId なのに
         画面には B が出ていた。掲示がある間は、表示する質問も掲示の最古の 1 件に揃える。"""
@@ -549,6 +631,31 @@ class RelayApprovalTest(unittest.TestCase):
         self.assertRegex(e["ask"]["id8"], r"^[0-9a-f]{8}$")
         self.assertNotIn("secret", json.dumps(e))
 
+    def test_level_and_tags_stay_on_the_mac(self):
+        """R142-S1-0: 段と札は Mac の office（employees・roster の ask）に出て、中継へ送る形には出ない
+        （relay_agent._ALLOW_ASK に足さない＝スマホへは今までどおり remote の 0/1 だけ）。"""
+        sess = "sess-level0001"
+        proj = Path(self.home) / ".claude/projects/-tmp-demo"
+        proj.mkdir(parents=True, exist_ok=True)
+        (proj / f"{sess}.jsonl").write_text(json.dumps({"type": "assistant", "cwd": "/tmp/demo", "message": {
+            "role": "assistant", "content": [{"type": "tool_use", "name": "Bash",
+                                              "input": {"command": "rm -rf build"}}]}}) + "\n", encoding="utf-8")
+        publish(self.home, sess, ts=time.time() - 5, level="mac", reasons=["delete"], tags=[],
+                inputCanon='{"input":{"command":"rm -rf build"},"tool":"Bash"}', inputSha="0" * 64)
+        office = self.office.scan_office()
+        for key in ("employees", "roster"):
+            row = next(x for x in office[key] if x.get("session") == sess)
+            self.assertEqual((row["ask"]["level"], row["ask"]["tags"], row["ask"]["remote"]), ("mac", ["delete"], 1), key)
+        out = self.ra._redact_office_for_relay(office)
+        for key in ("employees", "roster"):
+            row = next(x for x in out[key] if x.get("session") == sess)
+            self.assertNotIn("level", row["ask"], key)
+            self.assertNotIn("tags", row["ask"], key)
+            self.assertLessEqual(set(row["ask"]), set(self.ra._ALLOW_ASK), key)
+            self.assertEqual(row["ask"]["remote"], 1, key)
+        mac = next(x for x in office["employees"] if x.get("session") == sess)
+        self.assertEqual(mac["ask"]["level"], "mac", "中継へ送る形を作るときに Mac の office の ask を書き換えた")
+
     def test_relay_answer_is_never_local(self):
         """スマホ経由の回答は src="relay"。フックはこれを allow に昇格させない。"""
         rec = self.office.write_approval_reply("s1", "allow", "はい", src="relay", ask_id=aid("s1"))
@@ -578,6 +685,16 @@ class ReplyApiTest(unittest.TestCase):
         self.d = Path(self.home) / ".claude/office_approvals"
 
     def tearDown(self):
+        # R142-S1-0 ①a: 許可の通知は裏のスレッドが偽の通知のファイル（この一時 HOME の中）へ書く＝出し切ってから消す
+        # ①b: 開いているまとめの窓は今閉じる（数えた分を出す）＝窓のタイマーが一時 HOME を消した後に書きに来ない
+        self.office._approval_batch_stop()
+        end = time.time() + 5
+        while time.time() < end and self.office._notify_pending():
+            time.sleep(0.01)
+        th, q = self.office._NOTIFY["thread"], self.office._NOTIFY["queue"]
+        if th is not None and th.is_alive():                    # 読み込み直すたびの裏のスレッドを残さない（終わりの合図＝None）
+            q.put(None, timeout=5)
+            th.join(5)
         self.tmp.cleanup()
 
     def post(self, body, headers=None):
@@ -645,12 +762,36 @@ class ReplyApiTest(unittest.TestCase):
             self.assertEqual(h._send.call_args.args[0], 403, path)
 
     def test_local_allow_notifies_the_mac(self):
-        """R100-0: Mac での allow は必ず通知に残す（同じユーザーの別プロセスが黙って許可しても気づける）。"""
+        """R100-0: Mac での allow は必ず通知に残す（同じユーザーの別プロセスが黙って許可しても気づける）。
+        R142-S1-0 ①a: 通知は返事の後ろ（裏のスレッド）で出る＝行が書かれるまで待って確かめる（tests/test_notify_coalesce.py）。"""
         publish(self.home, "s1", ask_id=aid("s1", 1), title="git push origin main")
         self.assertEqual(self.post({"session": "s1", "behavior": "allow", "askId": aid("s1", 1)})[0], 200)
-        text = self.notify.read_text(encoding="utf-8")
+        end, text = time.time() + 5, ""
+        while time.time() < end and "git push origin main" not in text:
+            text = self.notify.read_text(encoding="utf-8") if self.notify.exists() else ""
+            time.sleep(0.02)
         self.assertIn("git push origin main", text)
         self.assertIn("Bash", text)
+
+    def test_via_reaches_the_reply_file_only_from_the_table(self):
+        """R142-S1-0 ②: 画面の入口の記号 via は、許可表（office_funnel.APPROVAL_VIA）の記号だけが回答ファイルに写る
+        （hook が decide の監査の行へ写す）。表外・長い値・型の違う値は写らない・答え（allow）はどれも通る。"""
+        cases = (("app-key", "app-key"), ("app-click", "app-click"), ("app-armed", "app-armed"),
+                 ("app-evil", None), ("x" * 100, None), (5, None), (["app-key"], None), (None, None))
+        for i, (via, want) in enumerate(cases):
+            sid = f"svia{i}"
+            publish(self.home, sid, ask_id=aid(sid, 1))
+            body = {"session": sid, "behavior": "allow", "askId": aid(sid, 1)}
+            if via is not None:
+                body["via"] = via
+            code, out = self.post(body)
+            self.assertEqual(code, 200, out)
+            rec = json.loads((self.d / f"{sid}.{aid(sid, 1)}.reply.json").read_text(encoding="utf-8"))
+            self.assertEqual((rec["behavior"], rec.get("via")), ("allow", want), repr(via))
+        # Mac の前の答え（local）だけ＝中継・スマホの回答に付いていても書かない
+        for src in ("relay", "remote"):
+            rec = self.office.write_approval_reply("sx", "deny", "x", src=src, ask_id=aid("sx"), extra={"via": "app-key"})
+            self.assertNotIn("via", rec, src)
 
     def test_pairing_needs_a_physical_confirm_and_notifies(self):
         """R100-0: スマホの登録（中継から指示を出せる端末を増やす）は Mac の前での確認が要る。キャンセルなら発行しない。"""

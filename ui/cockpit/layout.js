@@ -92,13 +92,13 @@ export function initLayoutUi({ root, shell, mainEl, getLayout, setLayout, persis
       // その提案は「丈が許すいっぱいまで」＝部屋の上限（roomCap）だけを外す（ほかの幅は今のまま）
       const kMax = measure.roomKMax?.();
       const room = columnKind(l, between) === "room" || columnKind(l, between + 1) === "room";
-      if (room && Number.isFinite(kMax) && (next.widths.roomCap ?? ROOM_SCALE_MAX) > kMax) {
+      if (room && Number.isFinite(kMax) && ((next.widths.roomCap ?? ROOM_SCALE_MAX * 2) / 2) > kMax) {
         return setLayout({ ...l, widths: { ...l.widths, roomCap: undefined } }, { save });
       }
       // 今の幅と丈が選ぶ倍率（kFit）以上の上限は意味が無い＝外す。残すと、見た目の変わらない小さなドラッグ（1440×900 で 20px）で
       // roomCap 3 が保存され、後で 1920 に広げても部屋が ×4 に伸びなかった（A4 の門が見つけた穴）
       const kFit = measure.roomKFit?.();
-      if (room && Number.isFinite(kFit) && next.widths.roomCap != null && next.widths.roomCap >= kFit) {
+      if (room && Number.isFinite(kFit) && next.widths.roomCap != null && next.widths.roomCap / 2 >= kFit) {
         return setLayout({ ...next, widths: { ...next.widths, roomCap: undefined } }, { save });
       }
       return setLayout(next, { save });

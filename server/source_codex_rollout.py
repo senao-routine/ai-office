@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """R113-B（本人裁定 2026-10-08）: Codex のやり取りをスマホの「セッション画面」（端末の行・E2EE 封書 kind:"term"）へ。
 
-一覧とゲージは従来どおり SQLite のメタデータだけ（source_codex）。本文（rollout の JSONL）を読むのは**ここだけ**で、
+一覧は source_codex が SQLite と rollout 末尾のモデル設定から作る。会話の行を読むのはここで、
 呼ばれるのは office_term.session_page の cx- の分岐（＝スマホに会話を見せる dialogRelay が ON のときの term 封書）だけ。
 
 ★掟
@@ -55,7 +55,6 @@ except ModuleNotFoundError:   # importlib でファイルを直に読む読み�
 # 本人裁定（2026-10-08）: exec の input（JS のコード）はそのまま（伏字＋上限）。False＝道具の名前だけ。
 SHOW_EXEC_INPUT = True
 
-ROLLOUT_DIRS = (".codex/sessions", ".codex/archived_sessions")
 FILES_MAX = 8                  # FileChange 1 件で出すファイルの上限（1 ファイル 1 行）
 _PEEK = 2000                   # 出力の形を当てるために覗く先頭（終了コードの行・Script failed の行）＝素材の先切りではない
 _PATCH_SCAN = 200_000          # apply_patch の本文から触ったファイルの名前を拾う範囲（本文そのものは載せない）
@@ -105,51 +104,13 @@ def _lookup(home, thread_id, trace=None):
     return row[0] if row and isinstance(row[0], str) else None
 
 
-def _confine(raw, home):
-    """rollout_path → 閉じ込めの中の実ファイル（resolve 済み）。外・名前違い・通常ファイルでない＝None。"""
-    if not isinstance(raw, str) or not raw or "\x00" in raw:
-        return None
-    p = Path(raw)
-    if not p.is_absolute():
-        return None
-    try:
-        real = p.resolve(strict=True)
-    except (OSError, RuntimeError):
-        return None
-    if not (real.name.startswith("rollout-") and real.suffix == ".jsonl" and real.is_file()):
-        return None
-    for root in _roots(home):
-        if real != root and real.is_relative_to(root):
-            return real
-    return None
-
-
-def _roots(home):
-    """許可の根（~/.codex/sessions・archived_sessions）の実体。R113-B-S3: 根そのもの（と ~/.codex）がリンクなら使わない＝安全側。
-    根を resolve した実体だけで比べると、根が外（鍵の置き場・/ など）を指すリンクのとき、その先の rollout-*.jsonl を「配下」と
-    誤って読む。だから「ホームの実体＋sub」と「根を resolve した実体」が一致する根だけを使う（ホームそのもののリンクは許す）。"""
-    try:
-        base = home.resolve(strict=True)
-    except (OSError, RuntimeError):
-        return []
-    out = []
-    for sub in ROLLOUT_DIRS:
-        try:
-            root = (home / sub).resolve(strict=True)
-        except (OSError, RuntimeError):
-            continue
-        if root == base / sub and root.is_dir():
-            out.append(root)
-    return out
-
-
 def rollout_path(session, home=None, trace=None):
     """cx- の session → 閉じ込めを通った rollout の実パス（読めないなら None）。trace は SQLite の set_trace_callback（テスト用）。"""
     thread_id = thread_id_of(session)
     if thread_id is None:
         return None
     home = _home(home)
-    return _confine(_lookup(home, thread_id, trace), home)
+    return source_codex.confined_rollout_path(_lookup(home, thread_id, trace), home)
 
 
 def term_page(session, after, scrub, before=None, home=None):

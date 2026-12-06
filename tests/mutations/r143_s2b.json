@@ -1,0 +1,1135 @@
+{
+  "name": "R143-S2b ボスの下書き（AI なし・「あなたの番」の下の別枠・［入れる］は名簿の中の会話だけ・コピー／見送る・数える配線）の守り（2026-11-26・本人の裁定「入れるを絞る」で送信シート・枠のキー・狭い窓の d の変異を消し、見直し 2 回目の直しで BOSS2B49〜59・⚙「ボスの下書きを出す」で BOSS2B60〜65 を足した）",
+  "mutations": [
+    {
+      "id": "BOSS2B1",
+      "title": "［入れる］で入力欄の送信を押す（入れただけで /api/instruct が鳴る）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    draftOf.set(m.session, { id: d.id, openedAt: epochNow(), text0: d.text });\n",
+          "new": "    draftOf.set(m.session, { id: d.id, openedAt: epochNow(), text0: d.text });\n    q(\"#app-compose\").requestSubmit();\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "［入れる］で指示を送った",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B2",
+      "title": "送れた後の数える口から、もう 1 通の指示を送る（Enter で 2 件になる）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    post(BOSS_DRAFT_EVENTS.sent, bound.id, sentNumbers(bound, text, epochNow())).then(() => {\n",
+          "new": "    api(\"/api/instruct\", { method: \"POST\", body: { session: sid, text } }).catch(() => null);\n    post(BOSS_DRAFT_EVENTS.sent, bound.id, sentNumbers(bound, text, epochNow())).then(() => {\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "Enter で送った指示",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B3",
+      "title": "送れた回の数に本文を入れる（数える口へ本文が出る）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    post(BOSS_DRAFT_EVENTS.sent, bound.id, sentNumbers(bound, text, epochNow())).then(() => {\n",
+          "new": "    post(BOSS_DRAFT_EVENTS.sent, bound.id, { ...sentNumbers(bound, text, epochNow()), text }).then(() => {\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "送れた回の数（本文なし）",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B8",
+      "title": "下書きの文を HTML として描く（textContent でなく innerHTML）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    item.append(head, el(\"p\", \"app-boss-draft-text\", d.text), acts);\n",
+          "new": "    const body = el(\"p\", \"app-boss-draft-text\");\n    body.innerHTML = d.text;\n    item.append(head, body, acts);\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "下書きの枠: ",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B9",
+      "title": "入力欄を空にしても下書きの控えを外さない（後で打った別の文を下書きとして数える）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    if (sid && draftOf.has(sid) && !q(\"#app-input\").value.trim()) draftOf.delete(sid);\n",
+          "new": "    void sid;\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "欄を空にしても下書きの控えが残った",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B12",
+      "title": "書きかけの入力を確認なしで下書きに置き換える",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    if (before.trim() && before.trim() !== d.text.trim() && !armReplace(d)) return false;\n",
+          "new": "    if (false) return false;\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "書きかけの入力を 1 回で置き換えた",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B14",
+      "title": "下書きの画面に投函の口（postInstruction）を持ち込む",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "import { api } from \"/ui/platform/api.js\";\n",
+          "new": "import { api, postInstruction } from \"/ui/platform/api.js\";\n"
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/boss.test.js"
+          ]
+        }
+      ],
+      "expect": "postInstruct",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B15",
+      "title": "ボスの画面に許可の口（approvalReply）を持ち込む",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "import { api } from \"/ui/platform/api.js\";\n",
+          "new": "import { api, approvalReply } from \"/ui/platform/api.js\";\n"
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/boss.test.js"
+          ]
+        }
+      ],
+      "expect": "approvalReply",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B16",
+      "title": "入力欄の成功フックを送る前に呼ぶ（届かなかった送信も送った数に入る）",
+      "edits": [
+        {
+          "file": "ui/app/composer.js",
+          "old": "    const delivered = await delivery.send(sid, m.name, text, \"\", bound);\n",
+          "new": "    onSent(sid, text);\n    const delivered = await delivery.send(sid, m.name, text, \"\", bound);\n"
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/boss.test.js"
+          ]
+        }
+      ],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B17",
+      "title": "下書きの語の lint を外す（URL・コマンド・許可の語の入った推しの行も下書きにする）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if draft_lint(text):\n        return None\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_lint_and_injection_make_no_draft"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B18",
+      "title": "注入の疑いのある返事からも下書きを作る",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if not isinstance(sid, str) or not sid or not isinstance(marks, dict) or marks.get(\"suspect\") is not False:\n",
+          "new": "    if not isinstance(sid, str) or not sid or not isinstance(marks, dict):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_lint_and_injection_make_no_draft"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B19",
+      "title": "設定 report.drafts:false でも下書きを作る（返事も読む）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if not on:\n",
+          "new": "    if on is None:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_the_same_gates_as_the_proposals"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B20",
+      "title": "送った・見送った id の下書きをまた出す（文の sha が無い行）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        if state in DRAFT_DONE or draft[\"sha\"] in done:\n",
+          "new": "        if draft[\"sha\"] in done:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_a_finished_id_stays_hidden_without_the_text_sha"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B21",
+      "title": "見送った文と同じ文を次のターンにまた出す（文の sha で隠さない）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        if state in DRAFT_DONE or draft[\"sha\"] in done:\n",
+          "new": "        if state in DRAFT_DONE:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_the_same_text_stays_hidden_after_it_was_dismissed"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B22",
+      "title": "終わってから 24 時間を過ぎた返事の下書きも出す",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        if not _is_num(at) or not 0 <= now - at < DRAFT_TTL:\n",
+          "new": "        if not _is_num(at):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_a_draft_expires_a_day_after_the_reply"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B23",
+      "title": "送った下書きを後の「入れた・写した」で上書きする（済んだ下書きが戻る）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        if current != \"sent\" and not (current == \"dismissed\" and state != \"sent\"):\n",
+          "new": "        if True:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_events_keep_only_the_id_state_and_numbers"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B24",
+      "title": "数の記録（stats.jsonl）に下書きの id を書く",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if not _append_stat(host, {k: v for k, v in rec.items() if k != \"id\"}):\n",
+          "new": "    if not _append_stat(host, rec):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_events_keep_only_the_id_state_and_numbers"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B25",
+      "title": "数える口の値の形を検めない（字数の比に何でも入る）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    return type(value) in (int, float) and 0 <= value <= DRAFT_RATIO_MAX\n",
+          "new": "    return True\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_the_event_table_for_drafts_takes_no_free_text"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B26",
+      "title": "下書きの行を除外の門の前で拾う（ボスに読ませないフォルダの返事も読んで下書きにする）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "            if skip and (not folders or any(folder in skip for folder in folders)):\n",
+          "new": "            if collect is not None:\n                collect.append((head, sid, turn, item))\n            if skip and (not folders or any(folder in skip for folder in folders)):\n"
+        },
+        {
+          "file": "server/office_boss.py",
+          "old": "            found[head] = _proposals_for(host, sid, turn, now)\n            if collect is not None:\n                collect.append((head, sid, turn, item))\n",
+          "new": "            found[head] = _proposals_for(host, sid, turn, now)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_the_same_gates_as_the_proposals"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B28",
+      "title": "入力欄がリピートの Enter でも送る（［入れる］のボタンを Enter で押して押し続けると、入れた文を送る）",
+      "edits": [
+        {
+          "file": "ui/app/composer.js",
+          "old": "      if (!event.repeat) q(\"#app-compose\").requestSubmit();\n",
+          "new": "      q(\"#app-compose\").requestSubmit();\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "押し続けた Enter で送った",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B30",
+      "title": "下書きの語の lint を、表示の 40 字で切った文にだけ当てる（切る前の行に当てない）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if not (_REC_LEAD.match(flat) or _REC_NOTE.search(flat)) or draft_lint(flat):\n",
+          "new": "    if not (_REC_LEAD.match(flat) or _REC_NOTE.search(flat)):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_lint_and_injection_make_no_draft"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B31",
+      "title": "拾うときに落とす不可視の字のある推しの行からも下書きを作る",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if _INVISIBLE.search(line):\n        return \"no\"\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_lint_and_injection_make_no_draft"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B32",
+      "title": "否定で始まる行（非推奨:）を飛ばさない（次の肯定の推しを選ばない）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        if not said or row[\"draft\"] == \"neg\":\n",
+          "new": "        if not said:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_negations_and_unclear_lines_are_not_the_recommendation"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B33",
+      "title": "否定の語を見ない（非推奨・推奨しない・not recommended を推しとして扱う）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    neg = _REC_NEG.search(flat)\n",
+          "new": "    neg = None\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_negations_and_unclear_lines_are_not_the_recommendation"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B34",
+      "title": "判別できない推しの行を飛ばして、返事の行の順で後ろの推しの行から作る",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        return said if row[\"draft\"] == \"ok\" else None\n",
+          "new": "        if row[\"draft\"] == \"ok\":\n            return said\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_negations_and_unclear_lines_are_not_the_recommendation"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B35",
+      "title": "行頭の札（「推しは、」「推し:」）を外さずに型へ入れる（推しが 2 回）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    label = _REC_LEAD.match(text)\n",
+          "new": "    label = None\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_negations_and_unclear_lines_are_not_the_recommendation"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B36",
+      "title": "動いたのを見た下書きを覚えない（作業中の間だけ隠し、止まったらまた出す）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    for (const d of draftRows(data)) if (!moved.has(d.id) && draftMoved(d, memberOf(d.session), generatedAt())) moved.add(d.id);\n",
+          "new": "    moved.clear();\n    for (const d of draftRows(data)) if (draftMoved(d, memberOf(d.session), generatedAt())) moved.add(d.id);\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "作業中を見た下書きを、止まった後にまた出した",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B37",
+      "title": "名簿の最後の動きと返事の終わりを比べない（見ていない間に動いて止まった会話の古い下書きを出す）",
+      "edits": [
+        {
+          "file": "ui/core/boss.js",
+          "old": "  return fin !== null && age !== null && gen !== null && gen > 0 && gen - age > fin + BOSS_DRAFT_MOVED_SLACK;\n",
+          "new": "  return false;\n"
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/boss.test.js"
+          ]
+        }
+      ],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B38",
+      "title": "枠を作り直すたびに置き換えの確認を外す（ほかの行が消えただけでも 2 回目がまた確認になる）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    if (!view.some((r) => r.id === armed.id && r.text === armed.text && r.insert)) disarm();\n",
+          "new": "    disarm();\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "ほかの行が消えた描き直しで置き換えの確認が外れた",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B39",
+      "title": "名簿の描き直しのたびに枠を作り直して置き換えの確認を外す（見直しの前の形）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    if (!view.some((r) => r.id === armed.id && r.text === armed.text && r.insert)) disarm();\n",
+          "new": "    disarm();\n"
+        },
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    render: () => paint(),\n",
+          "new": "    render: () => { paintKey = \"\"; paint(); },\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "名簿の描き直しで置き換えの確認が外れた",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B41",
+      "title": "見送りを覚えてもらえなくても行を戻さない（この頁だけ隠したまま・押し直せない）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "      hidden.delete(d.id);                                         // 覚えてもらえなかった＝この頁でも隠さない（別のタブ・読み直しと同じ）\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "見送りの保存に失敗しても行を戻さない",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B42",
+      "title": "メモリに無い回は、同じ id の行の文の sha と字数を引き継がない（常駐の作り直しの後に送ると印が消える）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "            else:\n                row.update({key: prev[key] for key in (\"n\", \"sha\") if key in prev})\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_the_text_sha_survives_a_restart_between_open_and_sent"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B45",
+      "title": "この頁で隠した下書きを、保存の返事の後の取り寄せでもサーバーの状態へ戻さない",
+      "edits": [
+        {
+          "file": "ui/core/boss.js",
+          "old": "  for (const [id, settled] of hidden) if (settled === null || !(settled < fetchNo)) out.set(id, settled);\n",
+          "new": "  for (const [id, settled] of hidden) out.set(id, settled);\n"
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/boss.test.js"
+          ]
+        }
+      ],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B46",
+      "title": "取り寄せのたびに隠した下書きを見直さない（タブを開いている限り隠しっぱなし）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "      hidden = draftsStillHidden(hidden, mine);                    // 保存の返事の後に始めた取り寄せ＝サーバーの状態に任せる\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/boss.test.js"
+          ]
+        }
+      ],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B47",
+      "title": "字数の比を float にしてから範囲を見る（巨大な整数で例外＝400 にならない）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    return type(value) in (int, float) and 0 <= value <= DRAFT_RATIO_MAX\n",
+          "new": "    return type(value) in (int, float) and math.isfinite(value) and 0 <= value <= DRAFT_RATIO_MAX\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_the_event_table_for_drafts_takes_no_free_text"
+          ]
+        }
+      ],
+      "expect": "OverflowError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B48",
+      "title": "推した中身が次の行の札だけの行（「おすすめは次のとおりです：」）からも下書きを作る",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if not _REC_WORD.sub(\"\", flat).strip(\" :、。・-*\") or _REC_NONE.fullmatch(flat) or flat.endswith(\":\"):\n",
+          "new": "    if not _REC_WORD.sub(\"\", flat).strip(\" :、。・-*\") or _REC_NONE.fullmatch(flat):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_negations_and_unclear_lines_are_not_the_recommendation"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B49",
+      "title": "押している間は行の状態も描き直しと一緒に遅らせる（離したクリックが、サーバーが出さなくなった下書きを古い行から入れる）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    update();\n    if (hold.defer(draw)) return;                                  // 押している間は DOM の差し替えだけを離した後に\n",
+          "new": "    if (hold.defer(() => { update(); draw(); })) return;\n    update();\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "サーバーが出さなくなった下書き",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B50",
+      "title": "不可視の字を、行頭の飾りを外した後の文でだけ見る（箇条書きの記号の後の制御文字を見落とす）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if _INVISIBLE.search(line):\n        return \"no\"\n",
+          "new": "    if _INVISIBLE.search(rest):\n        return \"no\"\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_lint_and_injection_make_no_draft"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B51",
+      "title": "名簿の外の会話の行にも［入れる］を出す",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    if (d.insert) buttons.unshift([\"insert\", \"boss_draft_insert\"]); // 名簿の外の会話には［入れる］を出さない\n",
+          "new": "    buttons.unshift([\"insert\", \"boss_draft_insert\"]);\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "名簿の外の行に［入れる］がある",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B52",
+      "title": "［入れる］を出すかをサーバーの inRoster でも決める（最初の名簿が届く前に［入れる］が出る）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "      const inside = Boolean(memberOf(d.session));                 // ［入れる］は名簿の中の会話だけ\n",
+          "new": "      const inside = d.inRoster || Boolean(memberOf(d.session));\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "最初の名簿の前に［入れる］を出した",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B53",
+      "title": "数える口のどの返事でも見送りの保存待ちを解く（［コピー］の返事で見送った行がまた出る）",
+      "edits": [
+        {
+          "file": "ui/app/boss_drafts.js",
+          "old": "    try { return (await api(\"/api/boss/event\", { method: \"POST\", body: { ev, id, ...numbers } }))?.ok === true; } catch { return false; }\n",
+          "new": "    try { const ok = (await api(\"/api/boss/event\", { method: \"POST\", body: { ev, id, ...numbers } }))?.ok === true; if (hidden.get(id) === null) hidden.set(id, ticket); return ok; } catch { return false; }\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "見送りの保存待ちが［コピー］の返事で解けた",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B54",
+      "title": "下書きの口が設定を読み直す（report.drafts と report.proposals・除外を別の読みで見る）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    rep = report(rows, raw)                           # 同じ設定の写しで report.proposals・除外も見る（読み直さない）\n",
+          "new": "    rep = report(rows)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_drafts_read_the_config_once"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B55",
+      "title": "絶対パスの前の字を \\w で見る（日本語に空白なしで続く「資料を/tmp/x」「資料を~/x」を見落とす）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    (\"path\", re.compile(r\"(?<![0-9A-Za-z_.<>/~])/[0-9A-Za-z_.\\-]|(?<![0-9A-Za-z_])~/|(?<![a-z])[a-z]:\\\\\", re.I)),\n",
+          "new": "    (\"path\", re.compile(r\"(?<![\\w.<>/~])/[\\w.\\-]+|(?<!\\w)~/|(?<![a-z])[a-z]:\\\\\", re.I)),\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_lint_and_injection_make_no_draft"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B56",
+      "title": "中身が「なし」の推しの行（「推し: なし」「提案（推し）: なし」）からも下書きを作る",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if not _REC_WORD.sub(\"\", flat).strip(\" :、。・-*\") or _REC_NONE.fullmatch(flat) or flat.endswith(\":\"):\n",
+          "new": "    if not _REC_WORD.sub(\"\", flat).strip(\" :、。・-*\") or flat.endswith(\":\"):\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_negations_and_unclear_lines_are_not_the_recommendation"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B57",
+      "title": "数の記録だけ書けなかった回も 400 を返す（覚えた見送りを画面が取り消す）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        return (200, {\"ok\": True, \"stats\": False}) if saved else (400, {\"ok\": False, \"error\": \"could not record\"})\n",
+          "new": "        return 400, {\"ok\": False, \"error\": \"could not record\"}\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_a_stats_failure_does_not_undo_a_saved_state"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B58",
+      "title": "状態の基準の時刻をロックの前に読む（後から来て先に書いた行を「未来」として捨てる）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    def change(old):\n        now = host[\"now\"]()\n        book = _draft_book(old, now)\n",
+          "new": "    def change(old):\n        book = _draft_book(old, now)\n"
+        },
+        {
+          "file": "server/office_boss.py",
+          "old": "    state = DRAFT_EVENT_STATE[ev]\n    with _LOCK:\n        seen = _DRAFT_SEEN.get(ident)\n",
+          "new": "    now = host[\"now\"]()\n    state = DRAFT_EVENT_STATE[ev]\n    with _LOCK:\n        seen = _DRAFT_SEEN.get(ident)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_the_state_time_is_read_after_the_lock"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B59",
+      "title": "壊れた drafts_state.json を空の台帳として読む（済んだ下書きを出し直し、事象で上書きする）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    except ValueError as exc:\n        raise ValueError(\"drafts state is broken\") from exc\n",
+          "new": "    except ValueError:\n        return {}\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_a_broken_state_file_shows_no_draft_and_is_not_overwritten"
+          ]
+        }
+      ],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B60",
+      "title": "⚙「ボスの下書きを出す」の保存を様式へ渡さない（切っても枠が次の取り寄せまで残る）",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "      if (key === \"bossDrafts\") boss?.setDrafts(value);   // R143-S2b: ⚙「ボスの下書きを出す」を保存できた＝切ったらすぐ枠を隠す・入れたら取り直す\n",
+          "new": "      // （⚙ の切り替えを様式へ渡さない）\n"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "⚙ で切っても下書きの枠がすぐ消えない",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B61",
+      "title": "固定時刻の見本の頁でも ⚙ のボスの下書きを書く",
+      "edits": [
+        {
+          "file": "ui/hud/admin.js",
+          "old": "      if (setting.store.live && frozen) throw new Error(T(\"set_frozen_server\"));\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "固定時刻: 書けないことを知らせない|固定時刻の頁で設定を書いた",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B62",
+      "title": "200 の { ok: false }（止め札で書かなかった）を保存できたと見る（チェックを戻さず枠を隠す）",
+      "edits": [
+        {
+          "file": "ui/platform/api.js",
+          "old": "  if (data?.ok !== true) throw new ApiError(String(data?.error || data?.why || \"not saved\"), 200, path);\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-boss"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "⚙ の保存が 200 の ok:false で断られたのに知らせない",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2B63",
+      "title": "下書きの口の答えに設定の今の値（on）を付けない（⚙ が既定のオンを出し続ける）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        return {**value, \"on\": on} if on is not None and isinstance(value, dict) else value\n",
+          "new": "        return value\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_boss_report.DraftTest.test_the_same_gates_as_the_proposals",
+            "tests.test_boss_report.ServerReportTest.test_drafts_on_a_real_server"
+          ]
+        }
+      ],
+      "expect": "AssertionError|KeyError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B64",
+      "title": "⚙ のボスの下書きを全部の様式に出す（コックピットの ⚙ の 6 群が崩れる）",
+      "edits": [
+        {
+          "file": "ui/core/settings_schema.js",
+          "old": "      fail: \"set_boss_drafts_fail\" }, surfaces: [\"app\"], since: \"R143\",\n",
+          "new": "      fail: \"set_boss_drafts_fail\" }, surfaces, since: \"R143\",\n"
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/settings_schema.test.js"
+          ]
+        }
+      ],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2B65",
+      "title": "⚙ のボスの下書きの既定をオフにする（本人の裁定 2026-11-26「既定オン」に反する）",
+      "edits": [
+        {
+          "file": "ui/core/settings_schema.js",
+          "old": "    default: true, store: { kind: \"server\", api: \"/api/boss/config\", body: [\"report\", \"drafts\"], read: \"/api/boss/drafts\", live: true,\n",
+          "new": "    default: false, store: { kind: \"server\", api: \"/api/boss/config\", body: [\"report\", \"drafts\"], read: \"/api/boss/drafts\", live: true,\n"
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/settings_schema.test.js"
+          ]
+        }
+      ],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    }
+  ]
+}

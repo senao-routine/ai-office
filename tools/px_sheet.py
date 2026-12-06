@@ -2,10 +2,10 @@
 # -*- coding: utf-8 -*-
 """R99 Phase 3: 俯瞰の部屋（`?ui=cockpit`）のドットのコンタクトシート＝本人が裁定する 1 枚。
 
-冒頭の見出しの帯に、ベンダー 3 種の idle0 を**同じ個体色で ×8**に並べる（個体色はプロジェクトの色＝ベンダーは
+冒頭の見出しの帯に、ベンダー 4 種の idle0 を**同じ個体色で ×4**に並べる（個体色はプロジェクトの色＝ベンダーは
 シルエットで見分ける、を一目で裁定するため。ペアごとの差のドット数も添える）。
 その下のベンダーごとの節に、コマ（ui/core/pxtop.js の TOP_CELLS の順）を列・個体色 3 色（palette.js の
-SESSION_COLORS）を行にして、部屋の床の色の上に ×4 で並べる。歩行の E の右には、描画側が作る W
+SESSION_COLORS）を行にして、部屋の床の色の上に ×2 で並べる。歩行の E の右には、描画側が作る W
 （E の左右反転）も「鏡」として並べる（描かないコマも、見える形で裁定する）。下の節にタイル全部
 （契約の印・足跡・扉・開口つきガラスを先頭に）。
 
@@ -32,6 +32,8 @@ PX_CELL_W/H と違うものは名前を赤で書く。これは道具の画像�
 """
 import argparse
 import glob
+import json
+import subprocess
 import importlib.util
 import re
 import sys
@@ -111,6 +113,12 @@ def paint_of(name, furniture):
     for f in furniture:
         if name in (f.get("tile"), f.get("lit")):
             return f.get("paint")
+    if name in ("month02", "month03"):
+        return "blossom"
+    if name in ("month06", "month07"):
+        return "glass"
+    if name == "floor":  # paintBack tiles the floor directly, outside FURNITURE.
+        return "floor"
     best = None
     for f in furniture:
         t = f.get("tile") or ""
@@ -130,7 +138,7 @@ def unplaced(name, furniture, marks, drawn):
 
 
 EVAL_MODULES = (("cells", "ui/cockpit/cells.js"), ("tiles", "ui/cockpit/tiles.js"),
-                ("pxroom", "ui/core/pxroom.js"), ("pxtop", "ui/core/pxtop.js"))
+                ("pxroom", "ui/core/pxroom.js"), ("details", "ui/core/room_details.js"), ("pxtop", "ui/core/pxtop.js"))
 
 
 def eval_errors(data):
@@ -189,12 +197,43 @@ def plan(data):
     return sections, tiles, order, notes
 
 
+def room_png(world, out, root=ROOT):
+    """本番の静止フレームの塗り順と合成を Pillow で再生する。"""
+    from PIL import Image, ImageColor, ImageDraw
+    frame = json.loads(subprocess.check_output(
+        ["node", root / "tools/px_room_frame.mjs", world], cwd=root))
+    surfaces = [Image.new("RGBA", size) for size in frame["sizes"]]
+    pens = [ImageDraw.Draw(surface) for surface in surfaces]
+    for target, op, *args in frame["commands"]:
+        surface = surfaces[target]
+        if op == "image":
+            source, x, y = args
+            surface.alpha_composite(surfaces[source], (x, y))
+            continue
+        x, y, w, h = args[:4]
+        if w <= 0 or h <= 0:
+            continue
+        if op == "clear":
+            surface.paste((0, 0, 0, 0), (x, y, x + w, y + h))
+        elif args[5] == 1:
+            pens[target].rectangle((x, y, x + w - 1, y + h - 1), fill=args[4])
+        else:
+            color = (*ImageColor.getrgb(args[4]), round(255 * args[5]))
+            surface.alpha_composite(Image.new("RGBA", (w, h), color), (x, y))
+    image = surfaces[frame["main"]].convert("RGB")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    image.save(out)
+    print(f'{out.name} {image.width}×{image.height}, drawCalls={frame["drawCalls"]}, {frame["counts"]}')
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="俯瞰の部屋のドットのコンタクトシート（本人の裁定用）")
     ap.add_argument("--out", default=None, help=f"出力先（既定 {OUT.relative_to(ROOT)}）")
-    ap.add_argument("--scale", type=int, default=4)
+    ap.add_argument("--scale", type=int, default=2)
     ap.add_argument("--tints", default="0,2,3", help="SESSION_COLORS の添字 3 つ（行）")
     ap.add_argument("--root", default=None, help="見る木（既定はこのリポジトリ）")
+    ap.add_argument("--room", metavar="WORLD", help="空室は empty、在室は world の JSON パス")
     args = ap.parse_args(argv)
     try:
         from PIL import Image, ImageDraw
@@ -203,6 +242,8 @@ def main(argv=None):
         return 2
     root = Path(args.root).resolve() if args.root else ROOT
     out = Path(args.out) if args.out else (root / "dist" / "px_sheet_cockpit.png")
+    if args.room:
+        return room_png(args.room, Path(args.out) if args.out else root / "dist/px_room.png", root)
     S = max(1, args.scale)
 
     data = px_lint.load_cockpit(root)
@@ -231,8 +272,8 @@ def main(argv=None):
     contract = {n: wh for n, (wh, _src) in px_lint.contract_tiles(data)[0].items()}
     marks = set(px_lint.mark_tiles(data)) | set(px_lint.prop_tiles(data)[0])   # R110: 小道具の表も「置かれている」
     cw, ch = (data.get("cells") or {}).get("PX_CELL_W"), (data.get("cells") or {}).get("PX_CELL_H")
-    cw = cw if px_lint._is_int(cw) else 12
-    ch = ch if px_lint._is_int(ch) else 16
+    cw = cw if px_lint._is_int(cw) else 24
+    ch = ch if px_lint._is_int(ch) else 32
 
     ink, text, faint, accent, miss = (rgb(ramp["ink"][0]), rgb(ramp["shell"][3]), rgb(ramp["shell"][1]),
                                       rgb(ramp["amber"][2]), rgb(MISSING))
@@ -240,7 +281,8 @@ def main(argv=None):
     font, ja = load_font(12)
     hfont, _ = load_font(17)
     T = (lambda j, e: j) if ja else (lambda j, e: e)
-    drawn = set(data.get("drawn") or {})
+    drawn = set(data.get("drawn") or {}) | px_lint.detail_tiles(data)
+    badges = set((data.get("details") or {}).get("BADGE_TILES", []))
 
     def tile_label(name, rows, w, h):
         want = contract.get(name)
@@ -268,12 +310,12 @@ def main(argv=None):
     width = max([900] + [M + LEFT + len(c) * pitch + (gap + len(r) * pitch if r else 0) + M
                          for c, r in map(columns, sections)])
 
-    # 見出しの帯: ベンダー 3 種の idle0 を同じ個体色（tints の先頭）で ×BIG（本人がベンダーの見分けを一目で裁定する）
-    BIG = 8
+    # 見出しの帯: ベンダー 4 種の idle0 を同じ個体色（tints の先頭）で ×BIG（本人がベンダーの見分けを一目で裁定する）
+    BIG = 4
     vend_secs = [sec for sec in sections if sec["vendor"]]
     band_pitch = cw * BIG + 2 * BIG + 40
     pairs = [(a, b) for i, a in enumerate(vend_secs) for b in vend_secs[i + 1:]]
-    pair_w = int(max([0] + [font.getlength(f"{a['title']} ↔ {b['title']}  差 000 ドット（{px_lint.MIN_VENDOR_DIFF} 以上）")
+    pair_w = int(max([0] + [font.getlength(f"{a['title']} ↔ {b['title']}  外形差 000 ドット（{px_lint.MIN_VENDOR_DIFF} 以上）")
                             for a, b in pairs])) + 24
     band_h = 34 + (ch * BIG + 2 * BIG + 26 if vend_secs else 20) + 20
     width = max(width, M + len(vend_secs) * band_pitch + pair_w + M)
@@ -346,9 +388,9 @@ def main(argv=None):
     px0 = M + len(vend_secs) * band_pitch
     for k, (a, b) in enumerate(pairs):
         ga, gb = a["frames"].get("idle0"), b["frames"].get("idle0")
-        n = px_lint.diff_dots(ga, gb) if px_lint._is_grid(ga) and px_lint._is_grid(gb) else None
+        n = px_lint.silhouette_diff(ga, gb) if px_lint._is_grid(ga) and px_lint._is_grid(gb) else None
         low = n is None or n < px_lint.MIN_VENDOR_DIFF
-        line = (f"{a['title']} ↔ {b['title']}  差 {n if n is not None else '?'} ドット（{px_lint.MIN_VENDOR_DIFF} 以上）"
+        line = (f"{a['title']} ↔ {b['title']}  外形差 {n if n is not None else '?'} ドット（{px_lint.MIN_VENDOR_DIFF} 以上）"
                 if ja else f"{a['title']} vs {b['title']}: {n if n is not None else '?'} dots (>= {px_lint.MIN_VENDOR_DIFF})")
         d.text((px0, by + k * 20), line, fill=miss if low else faint, font=font)
     yy += band_h
@@ -406,6 +448,10 @@ def main(argv=None):
         floor_box(bx + S, oy, w, h)
         if px_lint._is_grid(rows):
             cmap = {**TP, **(paints.get(paint_of(name, furniture)) or {})}
+            if name in badges:
+                d.rectangle([bx + S, oy, bx + (w + 1) * S - 1, oy + h * S - 1], fill=rgb(pal["__dims__"][0]))
+            if name == "projectFlag" or name.startswith("spark"):
+                cmap["k"] = pal["SESSION_COLORS"][0]
             blit(rows, bx + S, oy, lambda c, cm=cmap: None if c == "." else cm.get(c) or MISSING)
         else:
             missing_box(bx + S, oy, w, h)

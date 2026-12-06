@@ -1,0 +1,104 @@
+{
+ "argv": [
+  "/usr/sbin/lsof",
+  "-nP",
+  "-w",
+  "-F",
+  "pcn0",
+  "--",
+  "<印>"
+ ],
+ "marks": {
+  "held": "/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock",
+  "held2": "/fixture/codex/thread-writer-locks/00000902-0000-4000-8000-000000000902.lock",
+  "idle": "/fixture/codex/thread-writer-locks/00000903-0000-4000-8000-000000000903.lock",
+  "missing": "/fixture/codex/thread-writer-locks/00000904-0000-4000-8000-000000000904.lock"
+ },
+ "holder": 157,
+ "cases": [
+  {
+   "case": "idle",
+   "roles": [
+    "idle"
+   ],
+   "marks": [
+    "/fixture/codex/thread-writer-locks/00000903-0000-4000-8000-000000000903.lock"
+   ],
+   "rc": 1,
+   "stdout": "",
+   "stderr_lines": 0,
+   "stderr_first": ""
+  },
+  {
+   "case": "missing",
+   "roles": [
+    "missing"
+   ],
+   "marks": [
+    "/fixture/codex/thread-writer-locks/00000904-0000-4000-8000-000000000904.lock"
+   ],
+   "rc": 1,
+   "stdout": "",
+   "stderr_lines": 9,
+   "stderr_first": "lsof: status error on /fixture/codex/thread-writer-locks/00000904-0000-4000-8000-000000000904.lock: No such file or directory"
+  },
+  {
+   "case": "held",
+   "roles": [
+    "held"
+   ],
+   "marks": [
+    "/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock"
+   ],
+   "rc": 0,
+   "stdout": "p157\u0000cPython\u0000\nf3\u0000n/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock\u0000\n",
+   "stderr_lines": 0,
+   "stderr_first": ""
+  },
+  {
+   "case": "held+idle",
+   "roles": [
+    "held",
+    "idle"
+   ],
+   "marks": [
+    "/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock",
+    "/fixture/codex/thread-writer-locks/00000903-0000-4000-8000-000000000903.lock"
+   ],
+   "rc": 1,
+   "stdout": "p157\u0000cPython\u0000\nf3\u0000n/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock\u0000\n",
+   "stderr_lines": 0,
+   "stderr_first": ""
+  },
+  {
+   "case": "held+held2",
+   "roles": [
+    "held",
+    "held2"
+   ],
+   "marks": [
+    "/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock",
+    "/fixture/codex/thread-writer-locks/00000902-0000-4000-8000-000000000902.lock"
+   ],
+   "rc": 0,
+   "stdout": "p157\u0000cPython\u0000\nf3\u0000n/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock\u0000\nf4\u0000n/fixture/codex/thread-writer-locks/00000902-0000-4000-8000-000000000902.lock\u0000\n",
+   "stderr_lines": 0,
+   "stderr_first": ""
+  },
+  {
+   "case": "held+missing",
+   "roles": [
+    "held",
+    "missing"
+   ],
+   "marks": [
+    "/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock",
+    "/fixture/codex/thread-writer-locks/00000904-0000-4000-8000-000000000904.lock"
+   ],
+   "rc": 1,
+   "stdout": "p157\u0000cPython\u0000\nf3\u0000n/fixture/codex/thread-writer-locks/00000901-0000-4000-8000-000000000901.lock\u0000\n",
+   "stderr_lines": 1,
+   "stderr_first": "lsof: status error on /fixture/codex/thread-writer-locks/00000904-0000-4000-8000-000000000904.lock: No such file or directory"
+  }
+ ]
+}

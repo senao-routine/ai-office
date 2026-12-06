@@ -1,0 +1,446 @@
+{
+ "name": "R146-P1 記録係を軽く（軽い半分と重い半分・json と re を読み込まない読み書き・python の前に子を起こさない）の守り",
+ "mutations": [
+  {
+   "id": "HOOKLT1",
+   "title": "後の行はいつも重い半分へ入る（分類の語を見ない）",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "        (ev in (\"PostToolUse\", \"PostToolUseFailure\") and any(w in _cmd for w in _HEAVY_WORDS))\n",
+     "new": "        (ev in (\"PostToolUse\", \"PostToolUseFailure\"))\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT2",
+   "title": "前の行は tool_use_id が無くても重い半分へ入る",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "        or (ev == \"PreToolUse\" and d.get(\"tool_use_id\") and \"git\" in _cmd and \"commit\" in _cmd)):\n",
+     "new": "        or (ev == \"PreToolUse\" and \"git\" in _cmd and \"commit\" in _cmd)):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT3",
+   "title": "前の行は git の語だけで重い半分へ入る（commit を見ない）",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "        or (ev == \"PreToolUse\" and d.get(\"tool_use_id\") and \"git\" in _cmd and \"commit\" in _cmd)):\n",
+     "new": "        or (ev == \"PreToolUse\" and d.get(\"tool_use_id\") and \"git\" in _cmd)):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT4",
+   "title": "前の行は HEAD の控えの時も重い半分へ入らない",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "        or (ev == \"PreToolUse\" and d.get(\"tool_use_id\") and \"git\" in _cmd and \"commit\" in _cmd)):\n",
+     "new": "        or False):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_kind_is_only_on_the_rows_after_the_tool",
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT5",
+   "title": "分類の語から git を落とす",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"mocha\", \"verify.sh\", \"dev.sh\")\n",
+     "new": "_HEAVY_WORDS = (\"test\", \"jest\", \"mocha\", \"verify.sh\", \"dev.sh\")\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT6",
+   "title": "分類の語から test を落とす",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"mocha\", \"verify.sh\", \"dev.sh\")\n",
+     "new": "_HEAVY_WORDS = (\"git\", \"jest\", \"mocha\", \"verify.sh\", \"dev.sh\")\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT7",
+   "title": "分類の語から jest を落とす",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"mocha\", \"verify.sh\", \"dev.sh\")\n",
+     "new": "_HEAVY_WORDS = (\"git\", \"test\", \"mocha\", \"verify.sh\", \"dev.sh\")\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT8",
+   "title": "分類の語から mocha を落とす",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"mocha\", \"verify.sh\", \"dev.sh\")\n",
+     "new": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"verify.sh\", \"dev.sh\")\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT9",
+   "title": "分類の語から verify.sh を落とす",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"mocha\", \"verify.sh\", \"dev.sh\")\n",
+     "new": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"mocha\", \"dev.sh\")\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT10",
+   "title": "分類の語から dev.sh を落とす",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"mocha\", \"verify.sh\", \"dev.sh\")\n",
+     "new": "_HEAVY_WORDS = (\"git\", \"test\", \"jest\", \"mocha\", \"verify.sh\")\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT11",
+   "title": "大きすぎるコマンドでも重い半分へ入る",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "if _cmd and len(_cmd) <= _R106_MAX_CMD and (\n",
+     "new": "if _cmd and (\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT12",
+   "title": "裏で走らせた呼び出しでも重い半分へ入る",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "_cmd = str(ti.get(\"command\") or \"\") if tool == \"Bash\" and not background else \"\"\n",
+     "new": "_cmd = str(ti.get(\"command\") or \"\") if tool == \"Bash\" else \"\"\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_heavy_half_runs_only_for_the_shapes_that_need_it"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT13",
+   "title": "重い半分が、後の行でなくても kind を付ける",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "if (tool == \"Bash\" and not background and not nonzero_ok and _office_split is not None\n        and ev in (\"PostToolUse\", \"PostToolUseFailure\")):\n",
+     "new": "if (tool == \"Bash\" and not background and not nonzero_ok and _office_split is not None):\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_kind_is_only_on_the_rows_after_the_tool"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT14",
+   "title": "入力の後ろに残りが在っても通す",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "        if end != len(body):\n            raise ValueError(\"extra data\")\n",
+     "new": ""
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_input_is_accepted_exactly_like_json_loads"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT15",
+   "title": "行の字を逃がさずに書く",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "                text = quote(value)\n",
+     "new": "                text = '\"' + value + '\"'\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_rows_are_byte_for_byte_what_json_dumps_writes"
+     ]
+    }
+   ],
+   "expect": "AssertionError|JSONDecodeError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT16",
+   "title": "真偽を Python の書き方で書く",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "                text = \"true\"\n",
+     "new": "                text = \"True\"\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_rows_are_byte_for_byte_what_json_dumps_writes"
+     ]
+    }
+   ],
+   "expect": "AssertionError|JSONDecodeError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT17",
+   "title": "イベント名に英字でない字（全角など）を通す",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "if not ev or len(ev) > 40 or not (ev.isascii() and ev.isalpha()):",
+     "new": "if not ev or len(ev) > 40 or not ev.isalpha():"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_event_names_are_ascii_letters_only"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT18",
+   "title": "cwd の指紋を別の符号で取る",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "    return sha1(text.encode(\"utf-8\")).hexdigest()\n",
+     "new": "    return sha1(text.encode(\"utf-16\")).hexdigest()\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_rows_are_byte_for_byte_what_json_dumps_writes"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT19",
+   "title": "控えた python を cat で読む（子を起こす）",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "  { IFS= read -r OFFICE_PY < \"$OFFICE_PY_CACHE\"; } 2>/dev/null || true\n",
+     "new": "  OFFICE_PY=$(cat \"$OFFICE_PY_CACHE\" 2>/dev/null || true)\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_no_child_process_is_needed_before_python"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT20",
+   "title": "自分の場所を dirname で決める（子を起こす）",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "  /*) OFFICE_HOOK_DIR=\"${0%/*}\" ;;\n",
+     "new": "  /*) OFFICE_HOOK_DIR=\"$(cd \"$(dirname \"$0\")\" 2>/dev/null && pwd)\" ;;\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_no_child_process_is_needed_before_python"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT21",
+   "title": "python を -S なしで起こす",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "\"$OFFICE_PY\" -I -S -c ",
+     "new": "\"$OFFICE_PY\" -I -c "
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_python_runs_isolated_and_without_site"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  },
+  {
+   "id": "HOOKLT22",
+   "title": "軽い半分の頭で json を読み込む",
+   "edits": [
+    {
+     "file": "hooks/office-event.sh",
+     "old": "import os\nimport sys\nimport time\n\nMAX_LINE = 1500\n",
+     "new": "import json\nimport os\nimport sys\nimport time\n\nMAX_LINE = 1500\n"
+    }
+   ],
+   "run": [
+    {
+     "unittest": [
+      "tests.test_event_hook.LightPathTest.test_python_runs_isolated_and_without_site"
+     ]
+    }
+   ],
+   "expect": "AssertionError",
+   "timeout": 180
+  }
+ ]
+}

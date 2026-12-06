@@ -1,0 +1,254 @@
+[
+ {
+  "id": "00000001",
+  "cwd": "/fixture/1",
+  "kind": "background",
+  "startedAt": 969267553508,
+  "sessionId": "00000001-0000-4000-8000-000000000001",
+  "name": "s-1",
+  "state": "blocked"
+ },
+ {
+  "id": "00000002",
+  "cwd": "/fixture/2",
+  "kind": "background",
+  "startedAt": 970388008336,
+  "sessionId": "00000002-0000-4000-8000-000000000002",
+  "name": "s-2",
+  "state": "blocked"
+ },
+ {
+  "id": "00000003",
+  "cwd": "/fixture/3",
+  "kind": "background",
+  "startedAt": 971086212793,
+  "sessionId": "00000003-0000-4000-8000-000000000003",
+  "name": "s-3",
+  "state": "blocked"
+ },
+ {
+  "id": "00000004",
+  "cwd": "/fixture/3",
+  "kind": "background",
+  "startedAt": 974363915694,
+  "sessionId": "00000004-0000-4000-8000-000000000004",
+  "name": "s-4",
+  "state": "blocked"
+ },
+ {
+  "id": "00000005",
+  "cwd": "/fixture/4",
+  "kind": "background",
+  "startedAt": 975179672859,
+  "sessionId": "00000005-0000-4000-8000-000000000005",
+  "name": "s-5",
+  "state": "blocked"
+ },
+ {
+  "pid": 117,
+  "cwd": "/fixture/5",
+  "kind": "interactive",
+  "startedAt": 978027207020,
+  "sessionId": "00000006-0000-4000-8000-000000000006",
+  "name": "s-6",
+  "status": "busy"
+ },
+ {
+  "pid": 126,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978027308545,
+  "sessionId": "00000007-0000-4000-8000-000000000007",
+  "name": "s-7",
+  "status": "busy"
+ },
+ {
+  "pid": 162,
+  "cwd": "/fixture/7",
+  "kind": "interactive",
+  "startedAt": 978071991118,
+  "sessionId": "00000008-0000-4000-8000-000000000008",
+  "name": "s-8",
+  "status": "busy"
+ },
+ {
+  "pid": 122,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978080422600,
+  "sessionId": "00000009-0000-4000-8000-000000000009",
+  "name": "s-9",
+  "status": "busy"
+ },
+ {
+  "pid": 146,
+  "cwd": "/fixture/7",
+  "kind": "interactive",
+  "startedAt": 978081488402,
+  "sessionId": "00000010-0000-4000-8000-000000000010",
+  "name": "s-10",
+  "status": "busy"
+ },
+ {
+  "pid": 101,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978113556210,
+  "sessionId": "00000011-0000-4000-8000-000000000011",
+  "name": "s-11",
+  "status": "idle"
+ },
+ {
+  "pid": 106,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978127650788,
+  "sessionId": "00000012-0000-4000-8000-000000000012",
+  "name": "s-12",
+  "status": "busy"
+ },
+ {
+  "pid": 139,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978149037522,
+  "sessionId": "00000013-0000-4000-8000-000000000013",
+  "name": "s-13",
+  "status": "idle"
+ },
+ {
+  "pid": 124,
+  "cwd": "/fixture/8",
+  "kind": "interactive",
+  "startedAt": 978156923603,
+  "sessionId": "00000014-0000-4000-8000-000000000014",
+  "name": "s-14",
+  "status": "busy"
+ },
+ {
+  "pid": 131,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978157957927,
+  "sessionId": "00000015-0000-4000-8000-000000000015",
+  "name": "s-15",
+  "status": "busy"
+ },
+ {
+  "pid": 104,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978160923175,
+  "sessionId": "00000016-0000-4000-8000-000000000016",
+  "name": "s-16",
+  "status": "busy"
+ },
+ {
+  "pid": 164,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978167250687,
+  "sessionId": "00000017-0000-4000-8000-000000000017",
+  "name": "s-17",
+  "status": "idle"
+ },
+ {
+  "pid": 120,
+  "cwd": "/fixture/9",
+  "kind": "interactive",
+  "startedAt": 978238048109,
+  "sessionId": "00000018-0000-4000-8000-000000000018",
+  "name": "s-18",
+  "status": "idle"
+ },
+ {
+  "pid": 168,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978241399807,
+  "sessionId": "00000019-0000-4000-8000-000000000019",
+  "name": "s-19",
+  "status": "idle"
+ },
+ {
+  "pid": 115,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978242115054,
+  "sessionId": "00000020-0000-4000-8000-000000000020",
+  "name": "s-20",
+  "status": "busy"
+ },
+ {
+  "pid": 160,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978242404091,
+  "sessionId": "00000021-0000-4000-8000-000000000021",
+  "name": "s-21",
+  "status": "busy"
+ },
+ {
+  "pid": 144,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978247441838,
+  "sessionId": "00000022-0000-4000-8000-000000000022",
+  "name": "s-22",
+  "status": "busy"
+ },
+ {
+  "pid": 133,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978249572598,
+  "sessionId": "00000023-0000-4000-8000-000000000023",
+  "name": "s-23",
+  "status": "busy"
+ },
+ {
+  "pid": 137,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978290910627,
+  "sessionId": "00000024-0000-4000-8000-000000000024",
+  "name": "s-24",
+  "status": "busy"
+ },
+ {
+  "pid": 141,
+  "cwd": "/fixture/10",
+  "kind": "interactive",
+  "startedAt": 978296495908,
+  "sessionId": "00000025-0000-4000-8000-000000000025",
+  "name": "s-18",
+  "status": "idle"
+ },
+ {
+  "pid": 166,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978299293116,
+  "sessionId": "00000026-0000-4000-8000-000000000026",
+  "name": "s-25",
+  "status": "busy"
+ },
+ {
+  "pid": 113,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978299466884,
+  "sessionId": "00000027-0000-4000-8000-000000000027",
+  "name": "s-26",
+  "status": "busy"
+ },
+ {
+  "pid": 135,
+  "cwd": "/fixture/6",
+  "kind": "interactive",
+  "startedAt": 978307083923,
+  "sessionId": "00000028-0000-4000-8000-000000000028",
+  "name": "s-27",
+  "status": "busy"
+ }
+]

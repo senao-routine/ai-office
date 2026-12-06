@@ -7,6 +7,8 @@
 // 決定論: 位置は ui/core/stripLayout.js（純関数）、コマは ui/core/pxpose.js（純関数）。
 // ここは「受け取った配置とコマを、整数倍で塗る」だけ＝同じ world と同じ t なら必ず同じ絵。
 import { CELLS, pxScale, pxpose, vendorCell } from "/ui/core/pxpose.js";
+import { robotKind, robotPaint } from "/ui/core/robot.js";
+import { headTopRow } from "/ui/core/pxtop.js";
 import { STRIP, stripLayout, stripRoom } from "/ui/core/stripLayout.js";
 import { INSTANCE, PALETTE, ROOM, shellOf } from "./px/palette.js";
 import { CLAUDE } from "./px/claude.js";
@@ -24,7 +26,7 @@ function tintFor(key) {
 }
 
 /** 1 セル（16×24 の文字グリッド）を塗る。flip なら左右反転。 */
-function blit(ctx, rows, x, y, s, { shell, tint }) {
+function blit(ctx, rows, x, y, s, { shell, tint, lights }) {
   for (let ry = 0; ry < rows.length; ry += 1) {
     const row = rows[ry];
     for (let rx = 0; rx < row.length; rx += 1) {
@@ -35,6 +37,13 @@ function blit(ctx, rows, x, y, s, { shell, tint }) {
       ctx.fillStyle = color;
       ctx.fillRect((x + rx) * s, (y + ry) * s, s, s);
     }
+  }
+  if (lights) {
+    const left = x + STRIP.robot.w / 2 - lights, top = y + headTopRow(rows) + 1;
+    ctx.fillStyle = PALETTE.o;
+    ctx.fillRect((left - 1) * s, top * s, (2 * lights + 1) * s, s);
+    ctx.fillStyle = PALETTE.e;
+    for (let i = 0; i < lights; i++) ctx.fillRect((left + 2 * i) * s, top * s, s, s);
   }
 }
 
@@ -107,7 +116,7 @@ function paintDesks(ctx, desks, s) {
  *   時計が進むので補間を効かせたい（クリップに歩行が写らなくなる）＝そこを呼び側が切り替える。
  * 時刻は**注入**する（clock.js を import しない＝ui-2d.md の掟）。
  */
-export function init({ host, frozen = false }) {
+export function init({ host, frozen = false, colorMode = "vendor" }) {
   const isFrozen = typeof frozen === "function" ? frozen : () => Boolean(frozen);
   const canvas = document.createElement("canvas");
   canvas.width = STRIP.min;
@@ -253,16 +262,16 @@ export function init({ host, frozen = false }) {
         doneUntil: replay ? undefined : doneUntil.get(a0.session) });
       const sheet = SHEETS[vendorCell(a.vendor)] || CLAUDE;
       const rows = sheet[pose.cell] || sheet[CELLS[0]];
-      const shell = shellOf(a.vendor);
-      const tint = tintFor(a.projectKey || a.id);
+      const paint = robotPaint(robotKind(a.roomVendor), a.model, colorMode, tintFor(a.projectKey || a.id));
+      const colors = { ...paint, shell: paint.shell ?? shellOf(a.vendor) };
       if (pose.flip) {
         ctx.save();
         ctx.translate((a.x + STRIP.robot.w) * s, 0);
         ctx.scale(-1, 1);
-        blit(ctx, rows, 0, a.y, s, { shell, tint });
+        blit(ctx, rows, 0, a.y, s, colors);
         ctx.restore();
       } else {
-        blit(ctx, rows, a.x, a.y, s, { shell, tint });
+        blit(ctx, rows, a.x, a.y, s, colors);
       }
       // ❗は頭の上で点滅（文字ではなく 2×5 の棒と点＝描画だけで伝える）。歩いている間も出る。
       if (pose.blink) {
@@ -311,6 +320,7 @@ export function init({ host, frozen = false }) {
   return {
     draw,
     resize,
+    setColorMode: (value) => { colorMode = value; onResize(); },
     setHover: (h) => {
       const v = typeof h === "string" ? { key: h, session: null } : h;
       hover = v && (v.session || v.key) ? v : null;

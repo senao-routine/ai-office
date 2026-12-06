@@ -1,0 +1,794 @@
+{
+  "name": "R144-M3-S1c 端末と会話の結び（正の観測だけ・pid の完全一致が先・初回の中の子は起動時の会話だけ・結んだ書き手を覚える・失敗では書かない・公開形に pid を載せない・公開形は 1 回のロック・ps は入力のロックの外・判定の Claude の側）と画面の表示の結び（本人の裁定 2026-11-27「宛先は本人が替える」＝端末の会話が替わっても選び・入力欄・シートの宛先は替えず 1 行と［切り替える］・表示は端末に付いて行く・1 端末 1 ペイン・選んでいた会話が消えたときだけ自動で鍵へ・下書きは sessionId ごと）",
+  "mutations": [
+    {
+      "id": "S1C1",
+      "title": "結びが照会の失敗・形違いを見ない（形の契約を破った行がある回も結ぶ）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "        if term_view.kind not in LINK_KINDS or not term_view.alive or not _live_ok(live):\n            return None",
+          "new": "        if term_view.kind not in LINK_KINDS or not term_view.alive or live is None:\n            return None"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.LinkForTermTest.test_failed_or_misshapen_query_links_nothing",
+            "tests.test_term_link.TermLinkOnceTest.test_failed_query_keeps_links"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C2",
+      "title": "sid の無い回（照会の失敗・行なし）にも session を書く（None で組み直す）",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "    if not isinstance(sid, str) or not sid:\n        t.link_missed()\n        return False\n    return t.relink(pid, sid, now, writer)",
+          "new": "    return t.relink(pid, sid, now, writer)"
+        },
+        {
+          "file": "server/office_pty.py",
+          "old": "        if not self._linked or not isinstance(sid, str) or not sid:\n            return False",
+          "new": "        if not self._linked:\n            return False"
+        },
+        {
+          "file": "server/office_pty.py",
+          "old": "        if not isinstance(writer, int) or isinstance(writer, bool) or writer <= 0:\n            return False",
+          "new": "        if False:\n            return False"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermLinkOnceTest.test_failed_query_keeps_links"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C3",
+      "title": "書く口が子の生死と pid を確かめない（挟み撃ちの後ろ側を外す）",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "            if self._closed or not self.alive or self.proc.pid != pid or self.proc.poll() is not None:\n                return False",
+          "new": "            if self._closed:\n                return False"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermRelinkTest.test_relink_writes_only_a_positive_observation_of_the_same_live_child"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C4",
+      "title": "照会の失敗を「行なし」と同じく kept にせず、失敗の回に session を消す",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "            if self._linked and self.alive:\n                self._link_state = \"kept\" if self._link_at is not None else \"unseen\"",
+          "new": "            if self._linked and self.alive:\n                self._link_state = \"kept\" if self._link_at is not None else \"unseen\"\n                self.session = None"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_rules.IdentityRulesTest.test_session_is_written_only_by_relink",
+            "tests.test_term_link.TermLinkOnceTest.test_failed_query_keeps_links"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C5",
+      "title": "端末の中の子の行を pid の完全一致の行より先に採る",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    exact = [r for r in rows if r.pid == view.pid]\n    if exact:\n        return exact[0] if len(exact) == 1 else None\n    owned = frozenset(view.owned or ())\n",
+          "new": "    owned = frozenset(view.owned or ())\n    inner = [r for r in rows if r.pid != view.pid and r.pid in owned]\n    if len(inner) == 1:\n        return inner[0]\n    exact = [r for r in rows if r.pid == view.pid]\n    if exact:\n        return exact[0] if len(exact) == 1 else None\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.LinkForTermTest.test_link_prefers_exact_pid_over_children"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C6",
+      "title": "結んだことのある端末（書き手あり）でも、書き手の行が無い回に中のほかの子の行で結ぶ（claude -p の会話へ付け替える）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if view.writer is not None:\n        mine = [r for r in rows if r.pid == view.writer and r.pid in owned]\n        return mine[0] if len(mine) == 1 else None\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.LinkForTermTest.test_unique_child_row_links_only_until_the_term_is_linked",
+            "tests.test_term_link.LinkForTermTest.test_linked_writer_is_kept_and_never_moves_to_another_child",
+            "tests.test_term_link.TermLinkOnceTest.test_wrapped_writer_is_remembered_across_queries"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C7",
+      "title": "中の子の行を起動の時刻で 1 本に絞る（時刻で持ち主を決める＝I1）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    inner = [r for r in rows if r.pid != view.pid and r.pid in owned and r.sid == view.session]\n    return inner[0] if len(inner) == 1 else None",
+          "new": "    inner = sorted((r for r in rows if r.pid != view.pid and r.pid in owned and r.sid == view.session), key=lambda r: r.startedAt)[:1]\n    return inner[0] if len(inner) == 1 else None"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_identity_rules.IdentityRulesTest.test_owner_decisions_use_no_time_cwd_or_name",
+            "tests.test_term_link.LinkForTermTest.test_unique_child_row_links_only_until_the_term_is_linked"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C8",
+      "title": "シェルの端末も一覧の行で結ぶ",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "        if term_view.kind not in LINK_KINDS or not term_view.alive or not _live_ok(live):",
+          "new": "        if not term_view.alive or not _live_ok(live):"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.LinkForTermTest.test_shell_and_codex_terms_are_not_linked"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C9",
+      "title": "端末の公開形に pid を載せる",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "                \"linkState\": state, \"identityAgeSec\": age}",
+          "new": "                \"linkState\": state, \"identityAgeSec\": age, \"pid\": self.proc.pid}"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermRelinkTest.test_public_adds_only_link_state_and_age",
+            "tests.test_office_pty.PtyTest.test_public_link_fields_are_closed_and_carry_no_pid"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C10",
+      "title": "端末の公開形に argv を載せる",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "                \"linkState\": state, \"identityAgeSec\": age}",
+          "new": "                \"linkState\": state, \"identityAgeSec\": age, \"argv\": list(self.proc.args)}"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermRelinkTest.test_public_adds_only_link_state_and_age"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C11",
+      "title": "結びの状態を office_json（中継へ行く元）にも載せる",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        \"roster\": roster,\n        \"history\": hist,",
+          "new": "        \"roster\": roster,\n        \"termLinks\": office_pty.list_public(),\n        \"history\": hist,"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermLinkOnceTest.test_link_state_never_reaches_office_json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C12",
+      "title": "生きた Claude 端末が 0 本でも照会する",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if not views:\n        return 0\n    reader = _agents_reader()",
+          "new": "    reader = _agents_reader()"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermLinkOnceTest.test_no_claude_terms_means_no_query"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C13",
+      "title": "結びの照会に古い値の使い回し（max_age 60 秒）を許す",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    live = source_claude_bg.read_live(reader[\"bin_\"], reader[\"env\"], timeout=TERM_LINK_TIMEOUT)",
+          "new": "    live = source_claude_bg.read_live(reader[\"bin_\"], reader[\"env\"], timeout=TERM_LINK_TIMEOUT, max_age=60)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermLinkOnceTest.test_clear_follows_on_a_positive_observation"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C14",
+      "title": "シェルの端末の中の claude を here と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "            if v.kind in OWNER_KINDS and v.kind == kind and v.alive:",
+          "new": "            if v.alive:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictTest.test_shell_term_child_is_app_shell"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C16",
+      "title": "前に結んだ生きた端末の書き手の行が消えた照会でも判定する（一覧が欠けている疑いを見ない）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    for v in views:                                   # ② 前に結んだ生きた端末の書き手の行が無い＝一覧が欠けている疑い\n        if v.kind in LINK_KINDS and v.alive and v.writer is not None and v.writer not in pids:\n            return _unknown(\"query\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictTest.test_here_through_the_unique_child_row_until_the_term_is_linked",
+            "tests.test_session_identity.VerdictTest.test_preconditions_are_query_or_shape",
+            "tests.test_session_identity.VerdictTest.test_here_follows_the_remembered_writer_only"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C17",
+      "title": "書く口が pid へシグナル 0 を送って生死を確かめる（許可リストの外の os.kill）",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "            self.session = sid\n            self._link_state = \"ok\"",
+          "new": "            os.kill(pid, 0)\n            self.session = sid\n            self._link_state = \"ok\""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_signal_sites.SignalSitesTest.test_signal_sites_match_the_allow_list"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C19",
+      "title": "cockpit: 葉を端末に結ばない（表示の結びを作らない＝端末の会話が替わると葉が端末を見失う）",
+      "edits": [
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "      if (live && !heldElsewhere(leaf, live)) leafKeys.set(leaf.id, { term: live.id, sel: leaf.sel });",
+          "new": "      if (false) leafKeys.set(leaf.id, { term: live.id, sel: leaf.sel });"
+        },
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "    if (!leaf.sel.startsWith(TERM_PREFIX)) leafKeys.set(leafId, { term: info.id, sel: leaf.sel });",
+          "new": "    if (false) leafKeys.set(leafId, { term: info.id, sel: leaf.sel });"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/cockpit_term_smoke.py",
+            "--only-session-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "葉の sel と選びは古い会話のまま",
+      "timeout": 900
+    },
+    {
+      "id": "S1C21",
+      "title": "明るい画面: 書きかけを古い sessionId でなく新しい相手の下書きとして保存する",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "    if (state.selected && !termIdOfKey(state.selected)) drafts.set(state.selected, input.value);",
+          "new": "    if (sid && !termIdOfKey(sid)) drafts.set(sid, input.value);"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-term-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "古い会話の下書きとして残っていない",
+      "timeout": 900
+    },
+    {
+      "id": "S1C22",
+      "title": "明るい画面: 新しい相手の入力欄を新しい下書きに切り替えない（前の書きかけが付いて来る）",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "    input.value = state.selected && !termIdOfKey(state.selected) ? drafts.get(state.selected) || \"\" : \"\";",
+          "new": "    input.value = (state.selected && !termIdOfKey(state.selected) ? drafts.get(state.selected) : \"\") || input.value;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-term-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "新しい下書きでない",
+      "timeout": 900
+    },
+    {
+      "id": "S1C24",
+      "title": "見直し 1 回目 high（結び）: 書き手の行が今もこの端末の中かを確かめない（書き手が終わった後の pid の使い回しでよその会話へ結ぶ）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "        mine = [r for r in rows if r.pid == view.writer and r.pid in owned]",
+          "new": "        mine = [r for r in rows if r.pid == view.writer]"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.LinkForTermTest.test_linked_writer_is_kept_and_never_moves_to_another_child"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C25",
+      "title": "見直し 1 回目 high（結び）: 結んだ行の pid でなく端末の子の pid を書き手として覚える（包みの中の claude を次の照会で見失う）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        wrote += bool(office_pty.relink(view.id, view.pid, row.sid if row else None, stamp, row.pid if row else None))",
+          "new": "        wrote += bool(office_pty.relink(view.id, view.pid, row.sid if row else None, stamp, view.pid if row else None))"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermLinkOnceTest.test_wrapped_writer_is_remembered_across_queries"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C29",
+      "title": "cockpit: まだ効いている葉の結びを sel の先頭一致で上書きする（同じ会話の 2 本目の端末へ移る）",
+      "edits": [
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "      else if (bound && termUi?.get(bound.term)?.alive) continue;\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/cockpit_term_smoke.py",
+            "--only-session-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "同じ会話を 2 本の端末が見せる間",
+      "timeout": 900
+    },
+    {
+      "id": "S1C33",
+      "title": "明るい画面: 選んでいた会話が一覧から先に消えたら一覧の先頭へ移る（結んだ端末を手放す）",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "      if (kept?.alive) switchSelected(termKey(kept.id), { terminal: true });\n      else switchSelected(",
+          "new": "      switchSelected("
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-term-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "結んだ端末の鍵（pty:<id>）を選ばない",
+      "timeout": 900
+    },
+    {
+      "id": "S1C34",
+      "title": "cockpit: 葉の会話が台帳から消えたら、結んだ端末が生きていても term:<id> にしない（1 枚の埋め直しが台帳の先頭へ移す）",
+      "edits": [
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "      gone.add(leaf.sel);\n      next = panes.assign(next, leaf.id, TERM_PREFIX + info.id);",
+          "new": "      gone.add(leaf.sel);"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/cockpit_term_smoke.py",
+            "--only-session-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "台帳から先に消えても",
+      "timeout": 900
+    },
+    {
+      "id": "S1C36",
+      "title": "見直し 1 回目 medium（ロック）: 端末の中の pid の名簿（ps）を入力のロックの中で待つ（打鍵・大きさの変更が ps の間止まる）",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "                return frozenset()\n        pids = _tty_pids(self.tty)                   # ps は入力のロックの外で待つ（打鍵・大きさの変更を止めない）",
+          "new": "                return frozenset()\n            pids = _tty_pids(self.tty)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermRelinkTest.test_owned_pids_waits_for_ps_outside_the_input_lock"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C37",
+      "title": "見直し 1 回目 medium（ロック）: ps を待った後に master と子を確かめ直さない（待つ間に子が終わった端末の名簿を使う）",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "        with self._fdlock:                           # 待つ間に master を手放した・子が終わった＝その名簿は信じない\n            if not self._fd_open or self.proc.poll() is not None:\n                return frozenset()\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermRelinkTest.test_owned_pids_is_empty_when_the_child_ends_during_ps"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C38",
+      "title": "見直し 1 回目 low（公開形）: 公開形の session・生死を結びの状態と別の時点（ロックの外）で読む（実在しなかった組を返す）",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "            session, alive, exit_code = self.session, self.alive, self.exit_code\n            state, age = self._link_locked(now)",
+          "new": "            state, age = self._link_locked(now)\n        session, alive, exit_code = self.session, self.alive, self.exit_code"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.TermRelinkTest.test_public_snapshots_the_link_under_one_lock"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C40",
+      "title": "見直し 2 回目 high（初回の結び）: まだ結んでいない端末が、起動時の会話でない中の子の行（claude -p）で結ぶ（書き手にする）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    inner = [r for r in rows if r.pid != view.pid and r.pid in owned and r.sid == view.session]",
+          "new": "    inner = [r for r in rows if r.pid != view.pid and r.pid in owned]"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_link.LinkForTermTest.test_first_link_through_a_child_needs_the_launch_session",
+            "tests.test_term_link.TermLinkOnceTest.test_wrapped_writer_is_remembered_across_queries",
+            "tests.test_session_identity.VerdictTest.test_first_child_row_is_here_only_for_the_launch_session"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S1C41",
+      "title": "本人の裁定（自動で替えない）: 明るい画面が端末の会話の替わりに選び・入力欄の宛先を自動で付いて行かせる",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "  const termUi = activity.bindTerminal({ onTerms: () => bindKey() });",
+          "new": "  const termUi = activity.bindTerminal({ onTerms: () => { bindKey(); const t = activity.movedTerm(); if (t) switchSelected(state.all.some((a) => a.session === t.session) ? t.session : termKey(t.id), { terminal: true }); } });"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-term-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "端末の会話が替わった",
+      "timeout": 900
+    },
+    {
+      "id": "S1C42",
+      "title": "本人の裁定（［切り替える］で替わる）: 明るい画面の［切り替える］を押しても新しい会話へ替わらない",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "    const moved = activity.movedTerm();\n    if (!moved) return false;",
+          "new": "    const moved = null;\n    if (!moved) return false;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-term-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "［切り替える］で端末の鍵",
+      "timeout": 900
+    },
+    {
+      "id": "S1C43",
+      "title": "本人の裁定（表示は端末に付いて行く）: 明るい画面の作業ビューが端末を会話の sid だけで引く（端末の会話が替わると端末が消える）",
+      "edits": [
+        {
+          "file": "ui/app/activity.js",
+          "old": "  const liveTerm = () => boundTerm() || termUi?.forSession(state.selected) || keyedTerm(termUi, state.selected);",
+          "new": "  const liveTerm = () => termUi?.forSession(state.selected) || keyedTerm(termUi, state.selected);"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-term-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "端末が引っ込んだ",
+      "timeout": 900
+    },
+    {
+      "id": "S1C44",
+      "title": "明るい画面: 結んだ端末が別の会話へ移ったら、その会話を見せる別の端末へ先頭一致で結び直す",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "    if (kept?.alive) return;                               // 結んだ端末が生きている",
+          "new": "    if (kept?.alive && kept.session === sid) return;      // 結んだ端末が生きている"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-term-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "見ていた端末が別の会話へ移った",
+      "timeout": 900
+    },
+    {
+      "id": "S1C45",
+      "title": "明るい画面: ［切り替える］が見ていた端末に結ばない（新しい会話を見せる先に開いた端末へ先頭一致で結ぶ）",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "    if (state.all.some((a) => a.session === moved.session)) return select(moved.session, { term: moved.id });",
+          "new": "    if (state.all.some((a) => a.session === moved.session)) return select(moved.session);"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-term-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "先に開いた端末へ結んだ",
+      "timeout": 900
+    },
+    {
+      "id": "S1C46",
+      "title": "本人の裁定（自動で替えない）: cockpit の葉の sel を端末の会話の替わりに付いて行かせる",
+      "edits": [
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "      if (!leaf.sel || leaf.sel.startsWith(TERM_PREFIX) || known.has(leaf.sel)) continue;",
+          "new": "      if (!leaf.sel || leaf.sel.startsWith(TERM_PREFIX)) continue;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/cockpit_term_smoke.py",
+            "--only-session-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "葉の sel と選びは古い会話のまま",
+      "timeout": 900
+    },
+    {
+      "id": "S1C47",
+      "title": "本人の裁定（［切り替える］で替わる）: cockpit の［切り替える］を押しても葉の相手が替わらない",
+      "edits": [
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "    const info = movedTerm(panes.leafOf(tree, leafId));\n    if (!info) return false;",
+          "new": "    const info = null;\n    if (!info) return false;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/cockpit_term_smoke.py",
+            "--only-session-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "［切り替える］で本人の選び",
+      "timeout": 900
+    },
+    {
+      "id": "S1C48",
+      "title": "見直し 2 回目 medium（1 端末 1 ペイン）: 本人の選びで端末を出す葉ができても、鍵で同じ端末を出していた別の葉の結びを外さない",
+      "edits": [
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "      else leafKeys.delete(other.id);",
+          "new": "      else continue;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/cockpit_term_smoke.py",
+            "--only-session-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "1 端末 1 ペイン",
+      "timeout": 900
+    },
+    {
+      "id": "S1C49",
+      "title": "自動の替え（会話が台帳から消えた）で、その会話を宛先にした指示シートを開いたまま残す",
+      "edits": [
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "    if (gone.size) closeSheetFor(gone);",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/cockpit_term_smoke.py",
+            "--only-session-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "その会話の指示シートは閉じて知らせる",
+      "timeout": 900
+    },
+    {
+      "id": "S1C50",
+      "title": "cockpit: ［切り替える］が見ていた端末に結ばない（新しい会話を見せる先に開いた端末へ先頭一致で結ぶ）",
+      "edits": [
+        {
+          "file": "ui/cockpit/index.js",
+          "old": "    const info = want?.alive && want.session === leaf.sel ? want : heldTerm(leaf) || liveFor(leaf.sel);",
+          "new": "    const info = heldTerm(leaf) || liveFor(leaf.sel);"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/cockpit_term_smoke.py",
+            "--only-session-follow"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "見ていた端末に結ぶ",
+      "timeout": 900
+    }
+  ]
+}

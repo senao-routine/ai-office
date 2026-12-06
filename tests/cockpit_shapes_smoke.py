@@ -52,10 +52,10 @@
   ③ 部屋の中に横スクロールが無い（canvas から .cpstage までの容れ物）。canvas が画面にも、切り抜く祖先にも切られていない
   ③' ページ（文書・body・#app）に横スクロールが無い。部屋の外の原因（閉じたゲージの詳細が translateX で右へ漏れる等）は
      ③ に混ぜない＝はみ出している要素を名指しして別に赤にする
-  ④ 部屋の canvas の CSS 寸法が、その形の期待の倍率 k で 184k×160k。期待は門に書いた値（実装の式を写さない）:
-     コックピットは丈の上限 480 ＝ 390 幅は ×2、834・1112・890・1194 以上は ×3。
+  ④ 部屋の canvas の CSS 寸法が、その形の期待の倍率 k で 512k×288k。期待は門に書いた値（実装の式を写さない）:
+     1列は丈の上限432px。390幅と幅440px以下の2カラムの部屋は ×0.5、834・890幅は ×1.5。
      canvas の画素数は CSS 寸法の整数倍で、pixelated
-  ④' 部屋の箱（.cpstage）の丈: 1 列（.main の列が 1 本）では canvas の丈と同じ（×2 に ×3 の 480 を課すと下に 160px の空き）。
+  ④' 部屋の箱（.cpstage）の丈: 1 列（.main の列が 1 本）では canvas の丈と同じ（×1 に ×1.5 の 432 を課すと下に 144px の空き）。
      3 カラムは canvas の丈以下（低い画面では中でスクロールしてよい）。段は .main の列の数で見る（形の幅から決めない）
   ⑤ 台帳の行（見えている .pxrow）の丈が全部 100px 以下（R110 の 2 段の行の最大 97px＋3・配達の札の段は引く・ROW_MAX の注記）で、
      1 行以上見えている。
@@ -246,20 +246,20 @@ STATUS_BOARD = ROOT / "tests" / "fixtures" / "status_board" / "basic.json"
 DEMO_WORLD = ROOT / "ui" / "demo" / "world.json"
 
 # (名前, 幅, 丈, タッチ, dsf, 部屋の期待の倍率 k)。タッチの形は is_mobile も立てる（meta viewport を効かせる＝実機と同じ段で組む）。
-# k は統括の裁定の値を書く（コックピットは丈の上限 480 ＝ 390 幅は ×2、834・1112・890・1194 以上は ×3）
+# k は統括の裁定の値を書く（1列は丈の上限432px。390幅と幅440px以下の2カラムの部屋は ×0.5、834・890幅は ×1.5）
 SHAPES = [
-    ("iPad 縦", 834, 1112, True, 2, 3),
-    ("iPad 横・2 カラム", 1112, 834, True, 2, 2),   # R105: 2 カラムの左の列 440px＝×2
-    ("折りたたみ", 890, 626, True, 2, 3),
-    ("スマホ", 390, 844, True, 3, 2),
+    ("iPad 縦", 834, 1112, True, 2, 1.5),
+    ("iPad 横・2 カラム", 1112, 834, True, 2, 0.5),   # R105: 2 カラムの左の列 440px＝×0.5
+    ("折りたたみ", 890, 626, True, 2, 1.5),
+    ("スマホ", 390, 844, True, 3, 0.5),
     # iPad の Split View の半分＝1 列の段の一番狭い形（2 段のヘッダー＋6 列の台帳）。スマホの段の境はヘッダー（.cpshell）も
     # 台帳（.cptable）も画面 600 の 1 本（第 C 波で揃えた。前はヘッダーだけ中身の幅 ≤600＝画面 ≤624 で、601〜624 が混ざった）。
     # 揃っているかは ⑭ が実描画で見る（29a は文字列だけ）
-    ("iPad 分割", 612, 900, True, 2, 3),
-    ("対照（マウス）", 1440, 900, False, 1, 3),
-    ("対照（マウス・細い窓）", 390, 844, False, 2, 2),   # Mac の細い窓＝幅で端末を畳む実装はここで赤
+    ("iPad 分割", 612, 900, True, 2, 1),
+    ("対照（マウス）", 1440, 900, False, 1, 1),
+    ("対照（マウス・細い窓）", 390, 844, False, 2, 0.5),   # Mac の細い窓＝幅で端末を畳む実装はここで赤
     # 3 カラムの下端（1181〜1279）かつ低い画面: hud の max-width:1279 の指示欄の則が効く帯（1440 には写らない）
-    ("対照（マウス・2 カラム）", 1194, 834, False, 1, 2),
+    ("対照（マウス・2 カラム）", 1194, 834, False, 1, 0.5),
 ]
 # デモ（?demo=1）: (名前, 幅, 丈, dsf, 言語)。日本語は同梱の world に lang だけ替えて入れ直す（設定で言語を替えたのと同じ）
 DEMO_SHAPES = [
@@ -274,8 +274,8 @@ TOUCH_MIN = 44             # 指で押せる最小の寸法（CSS px）
 # 余白を札の丈ぶん広げる）を引いて測る（札は届かない間だけ出る 3 段目＝列の潰れではない）
 ROW_MAX = 100
 TERM_MIN = 80              # 端末を「出す」なら、見えている xterm に要る寸法（cockpit_smoke の TERM_MIN と同じ値）
-ROOM_W, ROOM_H = 184, 160  # 部屋の論理寸法
-K_MIN, K_MAX = 1, 4        # R105-A: 狭い 2 カラムでは ×1 も使う（整数だけ）
+ROOM_W, ROOM_H = 512, 288  # 部屋の論理寸法
+K_MIN, K_MAX = 0.5, 2      # R105-A: 狭い 2 カラムでは ×0.5 も使う（整数だけ）
 GRID = 5                   # ⑥ の命中を数える格子（5×5 点・元の矩形全体へ打つ）
 GRID_MIN = 24              # ⑥ 開いた詳細の格子の命中の下限（25 点中）
 OPACITY_MIN = 0.9          # ⑥ #gauges と祖先の opacity の積の下限
@@ -695,9 +695,9 @@ NARROW_MAX = 600           # ⑤ 台帳を畳む形（統括の裁定の「ス�
 # ⑤ いま（c-detail）の見えている幅の下限＝max(DETAIL_MIN, 行の中身の幅 × DETAIL_FRAC)。2026-09-25 の実測（第 C 波の CSS）:
 #   834 は 268/806（0.33）・1112 は 434/1084（0.40）・890 は 301/862（0.35）・390 は 168/362（0.46）・612 は 134/584（0.23）・
 #   1440 と 1194（3 カラムの左の列）は 122/555（0.22）。裁定の例の 1/4 では 612 と 3 カラムが今の木で赤になる
-#   （どちらも 2 行で読めている）＝比は 1/5（612 は 117・3 カラムは 111 を要る）。96px は 11px の字で全角 8 字 ×2 行。
+#   （どちらも 2 行で読めている）＝比は 1/5（612 は 117・3 カラムは 111 を要る）。96px は 11px の字で全角 8 字 ×1 行。
 #   R110（2 段の行）で見直した: いまは下段で 記号の列（24）の右から 証拠（✓ 14分前）・経過の列の左まで＝3 カラムの名簿の最小の幅
-#   280 で 256 − 24 − 段の溝 8×3 − 証拠 ≈ 55 − 経過 ≈ 45 ≈ 108px（12px の字で全角 9 字 ×2 行）。2026-10-06 の実測でいつもの行は
+#   280 で 256 − 24 − 段の溝 8×3 − 証拠 ≈ 55 − 経過 ≈ 45 ≈ 108px（12px の字で全角 9 字 ×1 行）。2026-10-06 の実測でいつもの行は
 #   1112・1194（2 カラムの左の列 440）で 187・390 で 137・834 で 581＝下限 96・比 1/5 のまま足りる（下げない）
 DETAIL_MIN = 96
 DETAIL_FRAC = 1 / 5
@@ -876,8 +876,8 @@ FINGER_PLAN = "([out, clear]) => {" + VIS_JS + """
   const c = document.querySelector('.cproom');
   const d = window.__office.debug;
   if (!c || !d.roomActors) return { ok: false, why: '部屋（.cproom）か debug.roomActors が無い' };
-  const S = c.getBoundingClientRect().width / 184;
-  const RW = 12, RH = 16;
+  const S = c.getBoundingClientRect().width / 512;
+  const RW = 24, RH = 32;
   const agents = d.world()?.agents || [];
   const asked = new Set(agents.filter((a) => a.attention || a.question || a.ask).map((a) => a.session));
   const sel = d.selected();
@@ -888,7 +888,7 @@ FINGER_PLAN = "([out, clear]) => {" + VIS_JS + """
     if (!a.session || asked.has(a.session) || a.session === sel || a.walking || a.entering) continue;
     for (const [dir, px, py] of [['右', a.x + RW + o, a.y + RH / 2], ['左', a.x - o, a.y + RH / 2],
                                  ['上', a.x + RW / 2, a.y - o], ['下', a.x + RW / 2, a.y + RH + o]]) {
-      if (px < 1 || py < 1 || px > 183 || py > 159) continue;
+      if (px < 2 || py < 2 || px > 366 || py > 318) continue;
       const near = Math.min(Infinity, ...all.filter((b) => b !== a).map((b) => edge(b, px, py)));
       if (near < out + clear) continue;
       const g = agents.find((x) => x.session === a.session);
@@ -904,7 +904,7 @@ FINGER_PLAN = "([out, clear]) => {" + VIS_JS + """
 FINGER_AT = "([lx, ly]) => {" + VIS_JS + """
   const c = document.querySelector('.cproom');
   let r = c.getBoundingClientRect();
-  const S = r.width / 184;
+  const S = r.width / 512;
   const stage = document.querySelector('.cpstage');
   if (stage) {
     const s = stage.getBoundingClientRect(), x = r.left + lx * S;
@@ -1961,7 +1961,7 @@ def run_shape(browser, port, shape, world, check, after_load=None):
             check(ok, f"③ {tag}: 部屋の中に横スクロールが無い（部屋全体が見える）",
                   " / ".join(why) + f" → 倍率を形で選ぶ（roomScale(availW, availH)・×{K_MIN}〜×{K_MAX}の整数）")
             k = r["cssW"] / ROOM_W
-            kk = round(k)
+            kk = round(2 * k) / 2
             integral = abs(k - kk) < 0.01 and abs(r["cssH"] - ROOM_H * kk) < 0.01 and K_MIN <= kk <= K_MAX
             backing = (r["cssW"] > 0 and r["attrW"] % round(r["cssW"]) == 0 and r["cssH"] > 0
                        and r["attrH"] % round(r["cssH"]) == 0 and r["attrW"] // round(r["cssW"]) == r["attrH"] // round(r["cssH"]))
@@ -1971,7 +1971,7 @@ def run_shape(browser, port, shape, world, check, after_load=None):
                 why += f"・倍率が ×{kk}（この形の期待は ×{want_k}）"
             check(ok, f"④ {tag}: 部屋の canvas が ×{want_k}（{ROOM_W * want_k}×{ROOM_H * want_k}・今 k={k:.2f}）",
                   why + " → 割合で縮めず、形で選んだ整数倍（roomScale）で描く")
-            # ④' 部屋の箱の丈: 1 列（ページがスクロールする段）では canvas の丈と同じ（×2 に ×3 の 480 を課すと下に 160px の
+            # ④' 部屋の箱の丈: 1 列（ページがスクロールする段）では canvas の丈と同じ（×1 に ×1.5 の 480 を課すと下に 160px の
             # 空きが出た）。3 カラムは低い画面で箱が canvas より低くなってよい（中でスクロール）が、canvas より高くはしない
             one = r["cols"] == 1
             gap = r["stageH"] - r["cssH"]

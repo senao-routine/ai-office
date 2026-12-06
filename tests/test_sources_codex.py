@@ -198,6 +198,47 @@ class ParseTest(unittest.TestCase):
         self.assertEqual((self.threads, self.turns, self.items), original)
 
 
+class SettingsCacheTest(unittest.TestCase):
+    def test_large_roster_reuses_updates_and_prunes_rollouts(self):
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / ".codex" / "sessions"
+            folder.mkdir(parents=True)
+            threads = []
+            for i in range(257):
+                path = folder / f"rollout-{i}.jsonl"
+                path.write_bytes(b'{"type":"turn_context","payload":{"model":"model-1"}}\n')
+                threads.append({"id": f"thread-{i}", "updated_at": NOW, "rollout_path": str(path)})
+            rows = {"threads": threads, "edges": [], "turns": {}, "last_item_type": {}}
+
+            with mock.patch.object(source, "read_rows", return_value=(rows, {"connected": True})), \
+                    mock.patch.object(source.office_common, "tail_lines_exact",
+                                      wraps=source.office_common.tail_lines_exact) as read:
+                def scan():
+                    return source.codex_employees(home, NOW)[0]
+
+                self.assertEqual(len(scan()), 257)
+                self.assertEqual(read.call_count, 257)
+                read.reset_mock()
+                self.assertEqual(len(scan()), 257)
+                read.assert_not_called()
+
+                changed = Path(threads[0]["rollout_path"])
+                with changed.open("ab") as f:
+                    f.write(b'{"type":"turn_context","payload":{"model":"model-2"}}\n')
+                self.assertEqual(scan()[0]["model"], "model-2")
+                read.assert_called_once()
+                self.assertEqual(read.call_args.args[0], changed.resolve())
+
+                read.reset_mock()
+                retired = threads.pop()
+                self.assertEqual(len(scan()), 256)
+                read.assert_not_called()
+                threads.append(retired)
+                self.assertEqual(len(scan()), 257)
+                read.assert_called_once()
+                self.assertEqual(read.call_args.args[0], Path(retired["rollout_path"]).resolve())
+
+
 class DatabaseTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -241,6 +282,78 @@ class DatabaseTest(unittest.TestCase):
         self.assertEqual([e["minions"] for e in employees], [1, 0])
         self.assertEqual(employees[0]["verb"], "実行中")
         self.assertEqual(self.employees("en")[0][0]["verb"], "running")
+
+    def test_rollout_settings_follow_each_threads_latest_values(self):
+        folder = self.home / ".codex" / "sessions"
+        folder.mkdir()
+        path = folder / "rollout-1.jsonl"
+        self.execute(source.STATE_FILE, "UPDATE threads SET rollout_path = ? WHERE id = ?",
+                     (str(path), PARENT_A))
+        lines = (TESTS / "fixtures" / "codex_model_switch.jsonl").read_bytes().splitlines()
+        expected = [("model-1", "low"), ("model-2", "high"), ("model-2", "xhigh")]
+        self.assertEqual(len(lines), len(expected))
+        for line, settings in zip(lines, expected):
+            with path.open("ab") as f:
+                f.write(line + b"\n")
+            first, second = self.employees()[0]
+            self.assertEqual((first["model"], first["effort"]), settings)
+            self.assertNotIn("model", second)
+            self.assertNotIn("effort", second)
+
+    def test_rollout_cache_survives_db_lock_and_is_pruned_after_empty_scan(self):
+        path = self.home / ".codex" / "sessions" / "rollout-1.jsonl"
+        path.parent.mkdir()
+        shutil.copyfile(TESTS / "fixtures" / "codex_model_switch.jsonl", path)
+        self.execute(source.STATE_FILE, "UPDATE threads SET rollout_path = ? WHERE id = ?",
+                     (str(path), PARENT_A))
+        with mock.patch.object(source.office_common, "tail_lines_exact",
+                               wraps=source.office_common.tail_lines_exact) as read:
+            self.assertEqual(self.employees()[0][0]["model"], "model-2")
+            read.assert_called_once()
+            read.reset_mock()
+            with closing(sqlite3.connect(self.home / source.STATE_FILE)) as db:
+                db.execute("BEGIN EXCLUSIVE")
+                self.assertEqual(self.employees(), ([], {"connected": False, "reason": "locked-or-schema"}))
+            self.assertEqual(self.employees()[0][0]["model"], "model-2")
+            read.assert_not_called()
+
+            self.execute(source.STATE_FILE, "UPDATE threads SET archived = 1")
+            employees, meta = self.employees()
+            self.assertTrue(meta["connected"])
+            self.assertEqual(employees, [])
+            self.execute(source.STATE_FILE, "UPDATE threads SET archived = 0 WHERE id = ?", (PARENT_A,))
+            self.assertEqual(self.employees()[0][0]["model"], "model-2")
+            read.assert_called_once()
+
+    def test_missing_rollout_column_keeps_employees(self):
+        self.execute(source.STATE_FILE, "ALTER TABLE threads RENAME COLUMN rollout_path TO old_path")
+        employees, meta = self.employees()
+        self.assertTrue(meta["connected"])
+        self.assertEqual(len(employees), 2)
+        for employee in employees:
+            self.assertNotIn("model", employee)
+            self.assertNotIn("effort", employee)
+
+    def test_settings_reuse_unchanged_tail_and_stay_inside_rollout_root(self):
+        path = self.home / ".codex" / "sessions" / "rollout-1.jsonl"
+        path.parent.mkdir()
+        path.write_bytes(b'{"type":"turn_context","payload":{"model":"model-1"}}\n'
+                         + b'{"padding":"' + b'0' * source.SETTINGS_TAIL_BYTES + b'"}\n'
+                         + b'{"type":"turn_context","payload":{"effort":"high"}}\n')
+        outside = self.home / "rollout-2.jsonl"
+        shutil.copyfile(TESTS / "fixtures" / "codex_model_switch.jsonl", outside)
+        for tid, rollout in ((PARENT_A, path), (PARENT_B, outside)):
+            self.execute(source.STATE_FILE, "UPDATE threads SET rollout_path = ? WHERE id = ?",
+                         (str(rollout), tid))
+        with mock.patch.object(source.office_common, "tail_lines_exact",
+                               wraps=source.office_common.tail_lines_exact) as read:
+            for _ in range(2):
+                first, second = self.employees()[0]
+                self.assertEqual(first["effort"], "high")
+                self.assertNotIn("model", first)
+                self.assertNotIn("model", second)
+                self.assertNotIn("effort", second)
+            read.assert_called_once_with(path.resolve(), source.SETTINGS_TAIL_BYTES, boundary_in_window=True)
 
     def test_stale_inprogress_db_is_resting_despite_fresh_updated_at(self):
         self.execute(source.HISTORY_FILE, "UPDATE thread_turns SET started_at = ? WHERE thread_id = ?",

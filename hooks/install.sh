@@ -60,11 +60,18 @@ if not isinstance(data, dict):
     sys.exit(1)
 
 
+_BACKED_UP = []   # この実行で取ったバックアップ（1 回だけ）
+
+
 def save(d):
-    """バックアップ→tmp+rename の原子書込（--wire/--statusline 共通）。"""
-    if p.exists():
+    """バックアップ→tmp+rename の原子書込（--wire/--statusline 共通）。
+    バックアップは 1 回の実行で最初の 1 回だけ＝実行前の元の設定（2026-11-15: --wire は Stop・PermissionRequest・
+    イベントで 3 回書く。秒の境目をまたぐと 2 つ目のバックアップが「途中まで配線した後」の写しになり、
+    負荷の高い Mac で test_hook_wire が 2 != 1 で落ちた）。"""
+    if p.exists() and not _BACKED_UP:
         backup = p.with_name(p.name + ".bak-" + time.strftime("%Y%m%d%H%M%S"))
         shutil.copy2(p, backup)
+        _BACKED_UP.append(backup)
         print(f"  バックアップ: {backup}")
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_name(p.name + ".tmp")

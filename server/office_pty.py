@@ -37,6 +37,12 @@ import しない＝循環させない・単体で試せる）。
      openpty に再利用され、まだ select していたポンプが**別の端末の出力を読んで配る**
      （＝他人の端末の中身が混ざる）。閉じる役を 1 人にして、書き込み・大きさ変更とは
      同じロック（_fdlock）で排他する。
+  9. R144-M3-S1c **会話の結びは正の観測だけで書く**（docs/session-identity.md 13 節）。`session` を書き換えるのは relink だけ＝
+     呼び手（office_server の term_link_once）が一覧の pid の行で結んだ sid と、その行の pid（書き手）を渡し、子が生きていて pid が
+     控えと同じとき（挟み撃ちの後ろ側）だけ。照会の失敗・行なし・形違いでは link_missed＝何も書かない（最後の正の観測を保つ・None から
+     組み直さない）。書き手の pid はメモリだけ（public に載せない）。public() に足すのは linkState（閉じた語）と identityAgeSec（数）だけ
+     ＝pid・argv・cwd は載せない。session・生死・結びの状態は 1 回のロックで写す（間の relink で実在しなかった組を返さない）。
+     中の pid の名簿（owned_pids の ps）は入力のロック（_fdlock）の外で待つ（打鍵・大きさの変更を ps の間止めない）。
 """
 import atexit
 import base64
@@ -67,6 +73,10 @@ VIEWER_QUEUE = 512               # 視聴者 1 人のキュー。溢れたら切
 COLS_RANGE = (20, 400)
 ROWS_RANGE = (5, 200)
 JANITOR_SEC = 30
+# R144-M3-S1c: 端末の結びの状態（public の linkState・閉じた語）。none＝結びを持たない（シェル・Codex〔S2b-1 まで〕・終わった端末）／
+# unseen＝まだ一覧でこの端末の行を見ていない（session は起こしたときの値）／ok＝最後の照会でこの端末の行を見た／
+# kept＝前に見たが最後の照会では見られなかった（照会の失敗・行が無い）＝session は最後に見た値のまま
+LINK_STATES = ("none", "unseen", "ok", "kept")
 
 # 子の中で動く 1 行。start_new_session=True で setsid 済みのセッションリーダーが、fd 0（pty の
 # slave）を**制御端末**として掴んでから本体へ exec する（pid はそのまま＝本体がリーダーになる）。
@@ -76,6 +86,7 @@ _CTTY_SHIM = ("import fcntl,os,sys,termios;"
 
 _LOCK = threading.Lock()
 _TERMS = {}
+_STOPPING = {}                   # R144-M3-S2b-1: 本人が閉じた（一覧から外した）端末で、子をまだ回収していない物（id → Term）
 _janitor = {"started": False}
 
 
@@ -202,7 +213,7 @@ def mux_viewer(shared, tid):
 class Term:
     """1 本の pty。master を読み続け、リングへ積み、視聴者へ配る。"""
 
-    def __init__(self, argv, cwd=None, env=None, cols=100, rows=30, kind="", session=None, project_id=None):
+    def __init__(self, argv, cwd=None, env=None, cols=100, rows=30, kind="", session=None, project_id=None, linked=False):
         if not argv or not all(isinstance(a, str) and a for a in argv):
             raise ValueError("argv が不正")
         cols, rows = clamp_size(cols, rows)
@@ -242,6 +253,12 @@ class Term:
         self._fdlock = threading.Lock()      # fd を閉じる（ポンプ）と使う（write/resize）の排他（掟 6）
         self._fd_open = True
         self._closed = False
+        # R144-M3-S1c（掟 9）: 結び（linked＝一覧の pid の行で会話を結ぶ端末か）・状態・最後の正の観測の時刻（monotonic）・
+        # 最後に結んだ行の pid（書き手・None＝まだ結んでいない＝この後は「中の子で一意の行」で結ばない＝session_identity._term_row）
+        self._linked = bool(linked)
+        self._link_state = "unseen" if self._linked else "none"
+        self._link_at = None
+        self._link_writer = None
         threading.Thread(target=self._pump, daemon=True, name=f"pty-{self.id}").start()
 
     # ── 出力 ────────────────────────────────────────────────────────
@@ -485,17 +502,87 @@ class Term:
                     pass
             self._viewers.clear()
 
-    def public(self):
-        """UI へ渡す形。**出力・argv・cwd・env は載せない**（出力は stream でだけ流す）。"""
-        return {"id": self.id, "kind": self.kind, "session": self.session,
+    # ── 会話の結び（R144-M3-S1c・掟 9）──────────────────────────────────
+    def owned_pids(self):
+        """この端末の中の pid＝{子の pid} ∪ この端末を制御端末に持つ pid（ジョブ制御で別グループへ移ったジョブも）。
+        master を握っていて子が生きている間だけ引く（掟 8＝手放した後の端末名は別の端末に再利用されうる）＝それ以外は空。
+        ps は入力のロック（_fdlock）の外で待ち、待った後に同じロックで「master をまだ握っている（_fd_open は False から True に
+        戻らない＝待つ間ずっと握っていた）・子が生きている」を確かめ直す＝崩れていたらその名簿は使わない（空）。
+        判定は here の根拠を claude／codex の端末の子の pid（無ければこの中で一意の行）だけにする＝シェルの端末の中の claude は
+        ここに入っても here にならない（session_identity が決める）。"""
+        with self._fdlock:
+            if not self._fd_open or self.proc.poll() is not None:
+                return frozenset()
+        pids = _tty_pids(self.tty)                   # ps は入力のロックの外で待つ（打鍵・大きさの変更を止めない）
+        with self._fdlock:                           # 待つ間に master を手放した・子が終わった＝その名簿は信じない
+            if not self._fd_open or self.proc.poll() is not None:
+                return frozenset()
+        return frozenset([self.proc.pid, *pids])
+
+    def link_view(self):
+        """結びの照会の前の控え（id・種類・子の pid・照会の前に子が生きていたか・今の session・最後に結んだ行の pid＝書き手）。
+        office_server が session_identity.TermView に詰める（pid はメモリの中だけ＝public には載せない）。"""
+        with self._lock:
+            alive = self.alive and not self._closed and self.proc.poll() is None
+            return {"id": self.id, "kind": self.kind, "pid": self.proc.pid, "alive": alive,
+                    "session": self.session, "linked": self._linked, "writer": self._link_writer}
+
+    def relink(self, pid, sid, now, writer):
+        """正の観測（一覧のこの端末の行）だけで session を書く（掟 9・I3）。子が生きていて pid が照会の前の控えと同じとき＝
+        挟み撃ちの後ろ側だけ。書けたら True。writer＝結んだ行の pid（端末の子そのもの か 包みの中の claude）＝次の照会で
+        端末の子の pid の行が無いときは、この pid の行だけで結ぶ（中のほかの子へ付け替えない＝session_identity._term_row）。"""
+        if not self._linked or not isinstance(sid, str) or not sid:
+            return False
+        if not isinstance(writer, int) or isinstance(writer, bool) or writer <= 0:
+            return False
+        with self._lock:
+            if self._closed or not self.alive or self.proc.pid != pid or self.proc.poll() is not None:
+                return False
+            self.session = sid
+            self._link_state = "ok"
+            self._link_at = now
+            self._link_writer = writer
+        return True
+
+    def link_missed(self):
+        """この回は正の観測が無かった（照会の失敗・行なし・形違い）: **何も書き換えない**（session は最後に見た値のまま）。
+        状態だけ kept（前に見た）か unseen（まだ見ていない）に。"""
+        with self._lock:
+            if self._linked and self.alive:
+                self._link_state = "kept" if self._link_at is not None else "unseen"
+
+    def _link_locked(self, now):
+        """(linkState, identityAgeSec)＝呼び手が self._lock を持っている間だけ呼ぶ（取り直さない）。"""
+        if not self._linked or not self.alive:
+            return "none", None
+        age = None if self._link_at is None else max(0, int(now - self._link_at))
+        return self._link_state, age
+
+    def link_public(self, now):
+        """(linkState, identityAgeSec): 結びの状態（LINK_STATES）と、最後の正の観測からの秒（整数・一度も無ければ None）。"""
+        with self._lock:
+            return self._link_locked(now)
+
+    def public(self, now=None):
+        """UI へ渡す形。**出力・argv・cwd・env・pid は載せない**（出力は stream でだけ流す）。R144-M3-S1c: 結びの状態
+        linkState（閉じた語）と、最後の正の観測からの秒 identityAgeSec（数・まだ無ければ null）だけを足す（掟 9）。
+        session・生死・終了コード・結びの状態と観測の時刻は 1 回のロックで写す（間に relink が入っても「新しい sid・unseen・null」の
+        ような実在しなかった組を返さない）。同じロックを取る viewers() はロックの外で呼ぶ。"""
+        now = time.monotonic() if now is None else now
+        with self._lock:                             # 1 回のロックで写す（掟 9）
+            session, alive, exit_code = self.session, self.alive, self.exit_code
+            state, age = self._link_locked(now)
+        return {"id": self.id, "kind": self.kind, "session": session,
                 "projectId": self.project_id, "cols": self.cols, "rows": self.rows,
-                "alive": self.alive, "exitCode": self.exit_code,
-                "startedAt": int(self.started_at), "viewers": self.viewers()}
+                "alive": alive, "exitCode": exit_code,
+                "startedAt": int(self.started_at), "viewers": self.viewers(),
+                "linkState": state, "identityAgeSec": age}
 
 
 # ── 一覧 ────────────────────────────────────────────────────────────
-def open_term(argv, cwd=None, env=None, cols=100, rows=30, kind="", session=None, project_id=None):
-    """(Term, "") か (None, 理由) を返す。理由= "too_many" / "spawn_failed"。"""
+def open_term(argv, cwd=None, env=None, cols=100, rows=30, kind="", session=None, project_id=None, linked=False):
+    """(Term, "") か (None, 理由) を返す。理由= "too_many" / "spawn_failed"。
+    linked＝一覧の pid の行で会話を結ぶ端末（R144-M3-S1c・office_server が Claude の端末に付ける）。"""
     _start_janitor()
     with _LOCK:
         _sweep_locked(time.time())
@@ -503,7 +590,7 @@ def open_term(argv, cwd=None, env=None, cols=100, rows=30, kind="", session=None
             return None, "too_many"
         try:
             t = Term(argv, cwd=cwd, env=env, cols=cols, rows=rows,
-                     kind=kind, session=session, project_id=project_id)
+                     kind=kind, session=session, project_id=project_id, linked=linked)
         except (OSError, ValueError, subprocess.SubprocessError):
             return None, "spawn_failed"
         _TERMS[t.id] = t
@@ -517,12 +604,20 @@ def get(term_id):
 
 def close(term_id):
     """本人が閉じた端末は**一覧からすぐ外す**。自分で終わった端末（exit を打った等）だけが
-    EXITED_KEEP_SEC のあいだ残り、終了コードを見せる（閉じたのに死んだタブが 5 分居座らない）。"""
+    EXITED_KEEP_SEC のあいだ残り、終了コードを見せる（閉じたのに死んだタブが 5 分居座らない）。
+    R144-M3-S2b-1: 一覧から外した後、子を回収するまでは _STOPPING に置く（判定の stopping＝閉じたばかりの会話を free と言わない）。"""
     with _LOCK:
         t = _TERMS.pop(term_id, None) if isinstance(term_id, str) else None
+        if t is not None:
+            _STOPPING[t.id] = t
     if t is None:
         return False
-    t.close()
+    try:
+        t.close()
+    finally:
+        with _LOCK:
+            if t.proc.poll() is not None:
+                _STOPPING.pop(t.id, None)
     return True
 
 
@@ -536,7 +631,64 @@ def list_public(touch=False):
         if touch:
             for t in terms:
                 t.last_viewed = now
-    return [t.public() for t in sorted(terms, key=lambda x: x.started_at)]
+    mono = time.monotonic()
+    return [t.public(mono) for t in sorted(terms, key=lambda x: x.started_at)]
+
+
+# ── R144-M3-S1c: 会話の結び（掟 9）＝office_server の term_link_once が使う口 ─────────────────────
+def link_views():
+    """結ぶ端末（linked）の照会の前の控え（Term.link_view の辞書）の一覧。子が生きている端末だけ。"""
+    with _LOCK:
+        terms = [t for t in _TERMS.values() if t._linked]
+    views = [t.link_view() for t in terms]
+    return [v for v in views if v["alive"]]
+
+
+def owned_pids(term_id):
+    """端末の中の pid（Term.owned_pids）。無い端末は空。"""
+    t = get(term_id)
+    return t.owned_pids() if t is not None else frozenset()
+
+
+# ── R144-M3-S2b-1: 判定（GET /api/term/verdict）の控え ─────────────────────────────────────────────
+def term_views():
+    """判定の照会の前の控え（Term.link_view の辞書）の一覧。**種類を問わず**子が生きている端末（here は claude・codex の端末・
+    app_shell はシェルの端末の中も見る＝session_identity.verdict が決める）。pid と書き手はメモリの中だけ（API に載せない）。"""
+    with _LOCK:
+        terms = list(_TERMS.values())
+    views = [t.link_view() for t in terms]
+    return [v for v in views if v["alive"]]
+
+
+def stopping_sessions():
+    """自分が閉じた（閉じている途中の）端末のうち、子がまだ終わっていない物の会話の集合（判定の stopping＝3.1.8）。
+    本人が閉じた端末（close＝一覧から外して _STOPPING へ）と、見張りが閉じている途中の端末（_closed が立った・子が生きている）。
+    回収の済んだ物は _STOPPING から外す。外のプロセスへは何も送らない（生死は自分の Popen の poll だけ）。"""
+    with _LOCK:
+        closing = list(_STOPPING.values()) + [t for t in _TERMS.values() if t._closed]
+    out = set()
+    for t in closing:
+        if t.proc.poll() is None:
+            with t._lock:
+                session = t.session
+            if isinstance(session, str) and session:
+                out.add(session)
+    with _LOCK:
+        for tid, t in list(_STOPPING.items()):
+            if t.proc.poll() is not None:
+                _STOPPING.pop(tid, None)
+    return frozenset(out)
+
+
+def relink(term_id, pid, sid, now, writer=None):
+    """正の観測で端末の会話を書く（Term.relink・writer＝結んだ行の pid）。sid が無い回は link_missed（何も書き換えない）。書けたら True。"""
+    t = get(term_id)
+    if t is None:
+        return False
+    if not isinstance(sid, str) or not sid:
+        t.link_missed()
+        return False
+    return t.relink(pid, sid, now, writer)
 
 
 def close_all():

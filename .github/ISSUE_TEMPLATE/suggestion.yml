@@ -1,0 +1,24 @@
+name: Suggestion / 提案
+description: An idea, or something that was hard to understand. こうなると良い・分かりにくかった所。
+labels: ["suggestion"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Write in English or Japanese. 日本語で構いません。
+        There is no individual installation help or Q&A here.
+        Suggestions are read, and what fits goes into a later release; a reply isn't promised.
+        導入の個別サポートと質問への回答は、ここでは行っていません。
+        提案は読んで、合う物は後の版に取り入れます（返事は約束できません）。
+  - type: textarea
+    id: suggestion
+    attributes:
+      label: Your suggestion
+      description: Which screen, what you were trying to do, and what would have helped. どの画面で・何をしようとして・どうなると良いか。
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version (optional)
+      description: "`python3 server/office_version.py`"

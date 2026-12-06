@@ -2,10 +2,11 @@
 // 主= 台帳（1 画面で全員を読める密度）。従= 上のフロア帯（W2: ui/pixel/strip.js・W1 は畳む）。
 // 操作系（❗トレイ・シート・送信・管理・ゲージ・雇う・初回体験・ダイジェスト）は ui/hud を iso と共有する。
 // 3D は持たない＝scene は「何もしないシーン」。数値は全部 world（実データ）から。
-import { buildWorld, summarizeWorld } from "/ui/core/world.js";
+import { buildWorld, deskViewWorld, summarizeWorld } from "/ui/core/world.js";
 import { frozen, loop, now, setTime } from "/ui/platform/clock.js";
 import { createArrivals } from "/ui/platform/arrivals.js";
 import { installProbe } from "/ui/platform/probe.js";
+import { readRobotColor } from "/ui/platform/robot_color.js";
 import { STYLES } from "/ui/platform/style.js";
 import { init as initSend } from "/ui/hud/send.js";
 import { init as initSheet } from "/ui/hud/sheet.js";
@@ -108,7 +109,7 @@ export async function mount(root) {
   };
   const apply = (office) => {
     world = office;
-    built = buildWorld(office);
+    built = deskViewWorld(buildWorld(office));
     built.muted = mutedSessions(office);   // R128 #4: 消音の Bot（画面の通知＝tray で鳴らさない）
     arrivals.update(office);
     if (built.lang !== lang()) { setLang(built.lang); strings(); }
@@ -130,6 +131,7 @@ export async function mount(root) {
   const liveKeys = () => new Map(hud.board.flatMap(
     (g) => g.sessions.map((s) => [s.session, {
       key: g.key, name: g.name, sessionName: s.name, vendor: s.vendor,
+      roomVendor: s.roomVendor, model: s.model,
       // イベントの無いセッションを再生の台帳へ戻すときの素（状態と経過だけ・本文は持たない）
       // 本人の ❗は保つ（代表の質問文は配らないが、非代表自身の待ちは消さない）
       // 配達の状態（📨 pending）は「いまの事実」＝過去の行には運ばない（他の再生行と揃える）
@@ -169,7 +171,7 @@ export async function mount(root) {
   });
   // `debug.step()` で時計を手送りしているあいだは「止まっている」扱いをやめる（歩行を写すため）
   let stepping = false;
-  const strip = initStrip({ host: shell.querySelector("#viewport"), frozen: () => frozen && !stepping });
+  const strip = initStrip({ colorMode: readRobotColor(), host: shell.querySelector("#viewport"), frozen: () => frozen && !stepping });
   const scene = nullScene(table, strip);
   // 行 ↔ 帯の対応（行に乗せると帯の足元が光る）
   shell.querySelector("#agents").addEventListener("mouseover", (e) => {
@@ -202,6 +204,7 @@ export async function mount(root) {
     if (a && !a.external) jumpTerminal(row.dataset.session || a.session, a.name);
   });
   const admin = initAdmin({
+    onSettingChange: (key, value) => { if (key === "robotColor") strip.setColorMode(value); },
     demo: DEMO,
     reapplyWorld: () => { if (world) apply({ ...world, lang: lang() }); },
     ...common, root, lang, setLang, modals, billingOf, fmtTok,

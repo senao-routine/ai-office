@@ -9,16 +9,21 @@
 // 部屋の形に合わせて app.js が読む値: plateW（名札の幅）・pinCalls（受付の 2 人目以降の ❗ はピン）・rescuePx。
 //
 // 部屋の掟（room.js・design/README.md・.claude/rules/ui-cockpit.md が正本）をここでも守る:
-//   - 倍率は整数だけ（ui/core/pxroom.js の roomScale・×1〜×4＝R102-1 で PWA だけ ×1 まで）。ピンチは 1 段ずつ整数倍を上げ下げする
-//     （割合の縮小・非整数のズームをしない＝ドットがにじまない）。canvas は実寸で置く。
+//   - R135（本人 2026-11-15「オフィスの様子は余白がすごい。ウィンドウいっぱいに」）: 倍率は窓を埋める roomFit（ui/core/pxroom.js・
+//     人と机の範囲が窓に収まる最大＝非整数）。canvas は ×1（512×288＝1 ドット 1 画素）で描いて CSS で拡大する（image-rendering: pixelated＝にじまない・
+//     端末の画素で整数倍に近ければ揃える）。以前の整数倍だけ（roomScale・×1〜×4）は、開いた Duo の窓で ×1 の小さな部屋に落ちていた。
+//     ピンチは窓を埋める倍率 → その上の 0.5 刻み（上限 ×2）を 1 段ずつ。全景より引かない（引いても余白が増えるだけ）。
 //   - 名前も数字も canvas には描かない。名札は app.js の paintPlates（DOM）が anchor の位置に置く。
 // R102-10: 部品は**相対パス**で import する。app.js はこれを版つきの道（/u/<BUILD>/pwa/bootpx.js）で読み、相対の import は全部その下で
 // 解決される＝版が変わると全部品の URL が変わる。本人の iPhone は 8 月の 1 年キャッシュ（immutable）の頃の /ui/core/world.js・
 // /ui/platform/clock.js を今も手元から使い（cache:"reload" で取り直しても置き換わらなかった＝実機のログ）、新しい部品と結合できなかった。
 // 絶対の /ui/... に戻すと、その古い写しに当たる。
+import { readSeasonalDecor, roomCalendar } from "../platform/room_calendar.js";
 import { createRoomLighting, frozen as clockFrozen, loop } from "../platform/clock.js";
-import { buildWorld, needsAttention } from "../core/world.js";
-import { ROOM, ROOM_SCALE_FLOOR, ROOM_SCALE_MAX, ROOM_SCALE_MIN, SLOTS, roomLayout, roomScale, roomWorldFields, tintHash, tintIndex } from "../core/pxroom.js";
+import { buildWorld } from "../core/world.js";
+import { occupiedIslandProjects } from "../core/labels.js";
+import { roomOffice } from "./projects.js";
+import { DESKS, ROOM, ROOM_SCALE_MAX, ROOM_SCALE_MIN, ROOM_USED, roomFit, roomPlace, roomWorldFields, tintHash, tintIndex } from "../core/pxroom.js";
 import { init as initRoom } from "../cockpit/room.js";
 import { SESSION_COLORS, UI_COLORS } from "../cockpit/palette.js";
 import { createActivityView } from "../hud/activity.js";
@@ -44,8 +49,6 @@ const W = ROOM.w;
 const H = ROOM.h;
 const ROBOT_W = ROOM.robot.w;
 const ROBOT_H = ROOM.robot.h;
-// 受付の列の縦の中ほど（論理 px）。❗ の人はここに立つ（pxroom の SLOTS.queue の y ＋ロボの半分）
-const QUEUE_MID = Math.round(SLOTS.queue.reduce((m, s) => m + s.y, 0) / SLOTS.queue.length + ROBOT_H / 2);
 const reducedMq = typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null;
 // ロボの動き（設定シートの 3 択・端末ごとの好み＝localStorage `aioffice.motion`）: auto＝OS の「視差効果を減らす」に従う（既定）／
 // on＝動かす（OS の設定が ON でも動かす）／off＝止める（電池の退路）。R99-P4-L1: iPhone で「視差効果を減らす」が ON だと
@@ -59,6 +62,9 @@ const motionPref = () => {
 let pref = motionPref();
 const still = () => clockFrozen || pref === "off" || (pref === "auto" && Boolean(reducedMq && reducedMq.matches));
 const roomLighting = createRoomLighting();
+let seasonalLive = null;   // 設定の画面がこの頁で選んだ値（保存できない端末でも効かせる）。無ければ保存した値
+const seasonalNow = () => (seasonalLive === null ? readSeasonalDecor() : seasonalLive);
+let seasonal = seasonalNow();
 
 // 個体色: 表示中のキーの衝突を tintIndex で解く（コックピットと同じ規則・前回の割り当てを持ち越して色を変えない）
 let tints = new Map();
@@ -72,7 +78,7 @@ let room = null;
 if (host) {
   try {
     room = initRoom({
-      host,
+      host, waitLabels: true,
       // 固定時刻（?t=）と「視差効果を減らす」の端末では歩かせず ✓ も出さない（コックピットと同じ扱い）
       frozen: still,
       keepPrev: !clockFrozen,
@@ -90,21 +96,26 @@ if (host) {
 
 if (host && room) {
   const canvas = host.querySelector("canvas");
-  if (wrap) wrap.style.background = UI_COLORS.stage;   // 部屋の外周も部屋の地（色の正本は palette.js・どのテーマでも暗い窓）
+  if (wrap) wrap.style.background = UI_COLORS.room;   // ドット絵の周囲を石床の色に合わせる
   host.style.position = "relative";
   canvas.style.position = "absolute";
   canvas.style.imageRendering = "pixelated";
+  // R135: canvas は ×1 で描き、CSS で窓を埋める倍率へ拡大する（非整数でも近傍補間＝にじまない。×1 から拡大するのが
+  // 1 論理 px あたりの端末の画素の数が一番揃う＝高い倍率で描いてから拡大すると 1 論理 px の中で丸めが重なって不揃いが増える）
+  room.setScale(1);   // R148: ×0.5 で描くとドットを 1 つおきに捨てる＝描き込みが見えない。裏は必ず 1 ドット 1 画素以上
 
   let world = null;        // app.js に渡す world（session は本物）
+  let roomBoard = [];
   let roomWorld = null;    // 部屋に渡す world（人のキーを社員 ID に固定）
   let dirty = true;
-  let S = ROOM_SCALE_MIN;  // 今の倍率
-  let fit = ROOM_SCALE_MIN;// 形から決めた倍率（リセットで戻る先）
+  let S = ROOM_SCALE_MIN;  // 今の倍率（CSS px / 論理 px・非整数あり）
+  let fit = ROOM_SCALE_MIN;// 窓を埋める倍率（roomFit・リセットで戻る先）
   let needFit = true;      // 部屋が隠れていて（寸法 0）全景の倍率を決められていない
   let panX = 0;
   let panY = 0;
   let left = 0;            // canvas の左上（host 基準の CSS px）
   let top = 0;
+  let fitsAll = true;      // 人と机の範囲（ROOM_USED）が帯に収まっているか（スモークが読む）
 
   const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
   /** 描かれている要素の矩形（position: fixed でも取れる・非表示や寸法 0 は null）。 */
@@ -124,7 +135,10 @@ if (host && room) {
     const hr = host.getBoundingClientRect();
     let y0 = 0;
     let y1 = hr.height;
-    // R134: 広い画面（開いた Duo・iPad）では見出しは左の列＝部屋と横に重ならない面は引かない（引くと右の列の部屋が ×2 に届かず ×1 に落ちた）
+    // R134: 広い画面（開いた Duo・iPad）では見出しは左の列＝部屋と横に重ならない面は引かない（引くと右の列の部屋が ×2 に届かず ×1 に落ちた）。
+    // R135: 広い画面の部屋の窓に重なる面は無い（右の列・重ねたオフィス・大きく開いた形はどれも見出しより前）＝引くのはスマホの形だけ
+    //（2 列で全幅に開いたとき、下に隠れた左の列の見出しを引いて部屋が 31px ずれていた）
+    if (document.body.classList.contains("wide")) return { hr, y0, y1 };
     const across = (r) => r.right > hr.left + 0.5 && r.left < hr.right - 0.5;
     const header = shownRect(document.querySelector(".topbar"));
     if (header && across(header)) y0 = Math.max(y0, header.bottom - hr.top);
@@ -135,83 +149,54 @@ if (host && room) {
     return { hr, y0, y1 };
   };
 
-  // 部屋が見える帯に入らないときの縦の置き方（R99-P4-L4・本人「アバターが表示されなくなっている」2026-09-28）:
-  //   1. 居る人全員（頭上の印から足元の名札まで）が帯に収まるなら、その範囲を帯の中央へ
-  //   2. 収まらず ❗ の人が居るなら、受付の列（部屋のいちばん下）を帯の中ほどへ（❗ドックの裏に隠さない＝R86-H の教訓）
-  //   3. それ以外は部屋の中央
-  // 以前は ❗ の間いつも 2 にしていた＝机で作業中の人が上のロスター帯の裏に隠れ、左下の ❗ の 2 体しか見えなかった。
-  // 範囲は「直前に描いた位置」と「データから出る行き先」の和（着く前の新しい人も入れる）。求め直すのはデータの到着と
-  // 形の変化のときだけ（指でパンしている間に置き方が揺れない）。
-  let span = null;                                  // [上, 下]（論理 px）
-  let fitsAll = true;                               // 居る人全員が帯に収まる置き方か（スモークが読む）
-  const MARK_ROOM = 12;                             // 頭上の印（高さ 8＋間 1＋ぴょこっ 2）＋余白 1
-  const PLATE_ROOM_PX = 26;                         // 足元の名札（高さ 20＋間 4）＋余白 2（CSS px）
-  const measureSpan = () => {
-    const ys = [];
-    try { for (const a of room.actors()) if (!a.leaving) ys.push(a.y); } catch (_) { /* 描く前 */ }
-    try { if (roomWorld) for (const a of roomLayout(roomWorld, [], null).actors) ys.push(a.y); } catch (_) { /* 壊れた world */ }
-    span = ys.length ? [Math.min(...ys) - MARK_ROOM, Math.max(...ys) + ROBOT_H] : null;
-  };
-  let callMode = false;
-  const calling = () => (world?.agents || []).some((a) => {
-    try { return needsAttention(a); } catch (_) { return false; }
-  });
+  const dpr = () => (typeof devicePixelRatio === "number" && devicePixelRatio > 0 ? devicePixelRatio : 1);
 
-  /** 倍率と位置を今の形から決め直して canvas を置く。パンは「基準の位置からのずれ」で、部屋が帯の外へ抜けない範囲に収める。 */
+  /**
+   * 倍率 S で canvas を置く（R135・ui/core/pxroom.js の roomPlace）。部屋が窓より小さい向きは中央、大きい向きは人と机の範囲を
+   * 窓の中に置いて部屋の外（空き）を窓に入れない。パン（指でずらした分）も同じ範囲に収める。窓を埋める倍率では、居る人は
+   * どこに居ても（ソファ・会議室・受付・ラックの前・散歩先・用事の行き先）窓に入る＝R99-P4-L4 の「❗ の間は受付を見せる」
+   * 置き方は要らなくなった（受付も範囲の中）。
+   */
   const place = () => {
     const { hr, y0, y1 } = band();
-    const cw = W * S;
-    const ch = H * S;
-    const call = calling();
-    if (call !== callMode) { callMode = call; panY = 0; }   // ❗ が出た・消えたら縦の基準へ戻す
-    // 横: 入るなら中央・入らなければ中央を基準に左右の端まで
-    const baseLeft = Math.round((hr.width - cw) / 2);
-    const [xMin, xMax] = cw > hr.width ? [Math.round(hr.width - cw), 0] : [baseLeft, baseLeft];
-    // 縦: 入るなら帯の中央。入らなければ上の 1〜3（居る人全員が収まるなら全員・❗ の間は受付の列・それ以外は部屋の中央）
-    const bandH = y1 - y0;
-    // 入るときは「部屋＋足元の名札の分」を帯の中央へ（下の段の名札が窓の下端で切れない）
-    const centerTop = Math.round(y0 + Math.max(0, (bandH - ch - PLATE_ROOM_PX) / 2));
-    const fits = ch <= bandH;
-    let baseTop = centerTop;
-    fitsAll = fits;
-    if (!fits) {
-      const spanH = span ? (span[1] - span[0]) * S + PLATE_ROOM_PX : Infinity;
-      fitsAll = Boolean(span) && spanH <= bandH;
-      if (fitsAll) baseTop = Math.round(y0 + (bandH - spanH) / 2 - span[0] * S);
-      else if (call) baseTop = Math.round((y0 + y1) / 2 - QUEUE_MID * S);
-    }
-    const [yMin, yMax] = fits ? [centerTop, centerTop] : [Math.round(y1 - ch), Math.round(y0)];
-    left = Math.round(clamp(baseLeft + panX, xMin, xMax));
-    top = Math.round(clamp(baseTop + panY, yMin, yMax));
-    panX = left - baseLeft;
-    panY = top - baseTop;
+    const p = roomPlace(hr.width, y1 - y0, S, panX, panY);
+    left = p.left;
+    top = Math.round(y0 + p.top);
+    panX = p.panX;
+    panY = p.panY;
+    fitsAll = ROOM_USED[2] * S <= hr.width + 1 && ROOM_USED[3] * S <= y1 - y0 + 1;
     canvas.style.left = `${left}px`;
     canvas.style.top = `${top}px`;
-    canvas.style.width = `${cw}px`;
-    canvas.style.height = `${ch}px`;
-    api.plateW = Math.min(128, 40 * S - 4);   // 名札は机の横の間隔（論理 40）に収める＝隣の机の人に掛からない（×1 は 36＝印だけ）
+    canvas.style.width = `${W * S}px`;
+    canvas.style.height = `${H * S}px`;
+    api.plateW = Math.min(128, Math.round(ROOM.desk.pitchX * S - 4));   // 名札は机の横の間隔（論理 72）に収める＝隣の机の人に掛からない
     const plates = document.getElementById("plates");
-    if (plates) plates.classList.toggle("tiny", S < 2);
+    if (plates) plates.classList.toggle("tiny", S < 1);
+    syncLabels();
     api.rescuePx = 2 * ROBOT_H * S;           // 選択中の人の近くの空振り＝2 度目のタップとみなす範囲
   };
 
-  // 窓に部屋全体が入る最大の整数倍（×2〜×4）。×2 が入らない窓だけ ×1（R102-1・全員を見せる＝パンで探させない）。
-  // あなた待ちのカードが出て窓が縮めば倍率も下がる（ResizeObserver → resize）。指で拡大している間は奪わない。
+  // 窓を埋める倍率（R135・roomFit＝人と机の範囲が窓に収まる最大・非整数）。あなた待ちのカードが出て窓が縮めば倍率も下がる
+  //（ResizeObserver → resize）。指で拡大している間は奪わない。
   const fitScale = () => {
     const { hr, y0, y1 } = band();
-    // 横向きの分割では端末を開いても部屋の窓は縮まない。左の窓に入る整数倍を保つ。
-    if (document.body.classList.contains("term-open") && !document.body.classList.contains("split-office")) return ROOM_SCALE_FLOOR;
-    return roomScale(hr.width - 6, y1 - y0, ROOM_SCALE_FLOOR);    // 左の 6px だけ引く（pxroom の roomScale の約束・375 幅で ×2 が入る）
+    return roomFit(hr.width, y1 - y0, dpr());
   };
 
+  // ピンチの段: 窓を埋める倍率 → その上の 0.5 刻み（×ROOM_SCALE_MAX まで）。最初の段から 15% に満たない段は飛ばす
+  //（指を開いてもほとんど大きくならない段を作らない）。全景（fit）より引かない。
+  const levels = () => {
+    const out = [fit];
+    for (let k = Math.floor(2 * fit) / 2 + 0.5; k <= ROOM_SCALE_MAX; k += 0.5) if (k >= fit * 1.15) out.push(k);
+    return out;
+  };
   const setScale = (k, px, py) => {
-    const next = clamp(Math.round(k), ROOM_SCALE_FLOOR, ROOM_SCALE_MAX);
-    if (next === S) return false;
+    const next = Math.max(fit, k);
+    if (Math.abs(next - S) < 1e-9) return false;
     // 指の下の点（論理 px）を動かさない: 替えた後の左上をその点から逆算してパンに戻す
     const lx = (px - left) / S;
     const ly = (py - top) / S;
     S = next;
-    room.setScale(S);
     panX = 0; panY = 0;
     place();
     panX += (px - lx * S) - left;
@@ -219,6 +204,12 @@ if (host && room) {
     place();
     dirty = true;
     return true;
+  };
+  /** 1 段上げる（dir > 0）・下げる（dir < 0）。段の端なら何もしない。 */
+  const stepScale = (dir, px, py) => {
+    const ls = levels();
+    const next = dir > 0 ? ls.find((v) => v > S + 1e-9) : ls.slice().reverse().find((v) => v < S - 1e-9);
+    return next === undefined ? false : setScale(next, px, py);
   };
 
   /** 全景へ（形から倍率を決め直す）。部屋が隠れている（寸法 0）ときは決めずに印だけ立て、見えたときに決める。 */
@@ -228,7 +219,6 @@ if (host && room) {
     needFit = false;
     fit = fitScale();
     S = fit;
-    room.setScale(S);
     place();
     dirty = true;
   };
@@ -244,9 +234,9 @@ if (host && room) {
   };
   /** app.js の選択（SEL＝社員）→ 部屋の人のキー（社員 ID）。❗カード・一覧・ティッカーから開いた人にも角かっこを合わせる */
   const selectedId = () => {
-    const sel = window.SEL;
-    if (!sel || !sel.session) return null;
-    const a = (world?.agents || []).find((x) => x.session === sel.session);
+    const session = window.roomSelection();
+    if (!session) return null;
+    const a = (world?.agents || []).find((x) => x.session === session);
     return a ? a.id : null;
   };
 
@@ -254,6 +244,7 @@ if (host && room) {
   const api = {
     ready: true,
     mode: "pixel",
+    waitLabelBoxes: room.waitLabelBoxes,
     dispose() {
       if (!api.ready) return;
       api.ready = false;
@@ -263,7 +254,7 @@ if (host && room) {
       room.dispose(); api.ready = false;
       if (window.__scene3d === api) window.__scene3d = null;
     },
-    // 部屋の論理寸法（app.js の fitAttnDock が「×2 の部屋が入る窓の丈」を決めるのに使う＝カードの丈では倍率を決めない）
+    // 部屋の論理寸法（app.js の fitAttnDock が「等倍の部屋が入る窓の丈」を決めるのに使う＝カードの丈では倍率を決めない）
     roomW: W,
     roomH: H,
     plateW: 128,
@@ -272,14 +263,20 @@ if (host && room) {
     /** /status で来た office_json を反映（app.js から毎ポーリング呼ばれる）。 */
     apply(office) {
       try {
-        world = buildWorld(office || {});
+        seasonal = seasonalNow();
+        world = buildWorld(roomOffice(office || {}));
         // 部屋の人のキーは社員 ID に固定する（avatarMode=project では代表の session が入れ替わる＝キーが session だと
         // ロボが扉から出入りし直し、名札と角かっこが飛ぶ）。session モードでは ID と session が 1 対 1 なので同じ絵。
         const withRoomFields = roomWorldFields(world, office || {});
         roomWorld = { ...withRoomFields, agents: (withRoomFields.agents || []).map((a) => ({ ...a, session: a.id })) };
+        const projects = new Map();
+        for (const a of roomWorld.agents) {
+          if (!projects.has(a.projectKey)) projects.set(a.projectKey, { key: a.projectKey, sessions: [] });
+          projects.get(a.projectKey).sessions.push(a);
+        }
+        roomBoard = [...projects.values()];
         tints = tintIndex(roomWorld.agents.map((a) => a.id), SESSION_COLORS.length, clockFrozen ? null : tints);
-        measureSpan();
-        place();                                 // 居る人の範囲・❗ の出入りで置き方を決め直す（パンは持ち越す）
+        place();                                 // 帯の形が変わっていれば置き直す（パンは持ち越す）
         dirty = true;
         if (clockFrozen) draw(0);                // 固定時刻はループが 1 回しか回らない＝データが来たら描く
       } catch (_) { /* 壊れた office で画面を落とさない＝前の絵のまま */ }
@@ -297,7 +294,7 @@ if (host && room) {
     project(id) {
       const a = actorOf(id);
       if (!a) return null;
-      return { left: left + (a.x + ROBOT_W / 2) * S, top: top + (a.y + 4) * S };
+      return { left: left + (a.x + ROBOT_W / 2) * S, top: top + (a.y + 8) * S };
     },
     /** 名札アンカー（足元・host 基準 px）。3D と同じく名札はロボの下に置く＝頭上の札で部屋を隠さない。 */
     anchor(id) {
@@ -308,15 +305,26 @@ if (host && room) {
     agents() {
       return world ? world.agents || [] : [];
     },
+    islandSigns() {
+      const actors = new Map(room.actors().map((actor) => [actor.id, actor]));
+      const occupants = (world?.agents || []).map(({ id, projectKey, zone }) => {
+        const actor = actors.get(id), seat = actor?.seat, chair = DESKS[seat]?.robot;
+        return { projectKey, zone, seat,
+          atSeat: actor?.zone === "desk" && chair && actor.x === chair.x && actor.y === chair.y,
+          moving: actor?.walking || actor?.entering || actor?.leaving || actor?.kind === "settle" };
+      });
+      return [...occupiedIslandProjects(occupants, 1, true)].map(([island, keys]) => {
+        const desk = DESKS[island];
+        return { island, keys, left: left + (desk.x + desk.w / 2) * S, top: top + (desk.y + desk.h) * S };
+      });
+    },
     resize() {
       try {
         if (!hasSize()) { needFit = true; return; }
-        const was = fit;
-        const zoomed = (!document.body.classList.contains("term-open") || document.body.classList.contains("split-office")) && !needFit && S !== was;   // 指で拡大・縮小している間は倍率を奪わない
+        const zoomed = !needFit && Math.abs(S - fit) > 1e-9;   // 指で拡大している間は倍率を奪わない（全景より引いた状態は無い）
         needFit = false;
         fit = fitScale();
-        if (!zoomed) { S = fit; room.setScale(S); panX = 0; panY = 0; }
-        measureSpan();
+        if (!zoomed) { S = fit; panX = 0; panY = 0; } else S = Math.max(S, fit);
         place();
         dirty = true;
       } catch (_) { /* 回転直後などは黙って次のフレームへ */ }
@@ -352,16 +360,26 @@ if (host && room) {
       try {
         const s = room.stats();
         const hr = host.getBoundingClientRect();
-        return { ...s, robots: s.actors, fit, panX, panY, still: still(), pref, fitsAll,
+        // scale は canvas に描く倍率（×1）・cssScale は画面の上の倍率（窓を埋める roomFit・拡大中はその上の段）・
+        // usedPx は人と机の範囲（ROOM_USED）の画面の上の寸法（窓の幅か高さいっぱいか＝スモークの R135 の門）
+        return { ...s, robots: s.actors, fit, cssScale: S, usedPx: [ROOM_USED[2] * S, ROOM_USED[3] * S], panX, panY, still: still(), pref, seasonal, fitsAll,
           pane: { w: Math.round(hr.width), h: Math.round(hr.height) } };
       } catch (_) { return null; }
     },
   };
 
+  function syncLabels() {
+    const { hr, y0, y1 } = band();
+    room.syncWaitLabels([
+      { left: hr.left, right: hr.right, top: hr.top, bottom: hr.top + y0 },
+      { left: hr.left, right: hr.right, top: hr.top + y1, bottom: hr.bottom },
+    ]);
+    if (typeof window.__paintPlates === "function") window.__paintPlates();
+  }
   const draw = (t) => {
     room.setSelected(selectedId());
-    room.draw(roomWorld, [], t, { lightStage: roomLighting(still()) });
-    if (typeof window.__paintPlates === "function") window.__paintPlates();
+    room.draw(roomWorld, roomBoard, t, roomCalendar(seasonal, roomLighting(still())));
+    syncLabels();
   };
 
   // 描くのは部屋の刻み（歩いている人が居れば 12fps・居なければ 6fps＝pxwalk.roomFps）とデータの到着だけ。
@@ -397,6 +415,8 @@ if (host && room) {
     dirty = true;
   });
   listen(reducedMq, "change", () => { dirty = true; });
+  // 設定の「季節と時刻の小物」が変わった → 次のコマから従う。値はイベントに載る（保存できない端末は、その頁を開いている間だけ効く）
+  listen(document, "aioffice-seasonal", (e) => { seasonalLive = typeof e?.detail === "boolean" ? e.detail : null; seasonal = seasonalNow(); dirty = true; });
 
   // タッチ操作（R80.6 の型を保つ）: 1 本指ドラッグ＝パン・ピンチ＝倍率を 1 段ずつ・空きのダブルタップ＝全景。
   // 8px 未満の揺れはタップ扱い＝選択を殺さない。gestureMoved() は app.js の click が読む（ドラッグ後の誤爆防止）。
@@ -449,8 +469,8 @@ if (host && room) {
       // 基準を取り直す（端で取り直さないと、逆向きに動かしても段が変わらない）
       if (gs.dist0 > 0 && d > 0) {
         const r = d / gs.dist0;
-        if (r >= 1.35) { setScale(S + 1, mx - hr.left, my - hr.top); gs.dist0 = d; }
-        else if (r <= 0.74) { setScale(S - 1, mx - hr.left, my - hr.top); gs.dist0 = d; }
+        if (r >= 1.35) { stepScale(1, mx - hr.left, my - hr.top); gs.dist0 = d; }
+        else if (r <= 0.74) { stepScale(-1, mx - hr.left, my - hr.top); gs.dist0 = d; }
       }
       gs.midX = mx; gs.midY = my;
       gs.lastX = a.clientX; gs.lastY = a.clientY;   // 片方を離したとき、残った指の最初の動きで跳ばない
@@ -471,19 +491,19 @@ if (host && room) {
   listen(host, "touchcancel", touchEnd, { passive: true });
   api.gestureMoved = () => gs.moved > 8;
   api.view = {
-    /** f > 1 で 1 段上げ・f < 1 で 1 段下げ（整数倍だけ）。x, y は host 基準の支点。 */
+    /** f > 1 で 1 段上げ・f < 1 で 1 段下げ（段＝窓を埋める倍率とその上の 0.5 刻み）。x, y は host 基準の支点。 */
     zoomBy: (f, x, y) => {
       try {
         const hr = host.getBoundingClientRect();
         const px = Number.isFinite(x) ? x : hr.width / 2;
         const py = Number.isFinite(y) ? y : hr.height / 2;
-        if (f > 1) setScale(S + 1, px, py);
-        else if (f < 1) setScale(S - 1, px, py);
+        if (f > 1) stepScale(1, px, py);
+        else if (f < 1) stepScale(-1, px, py);
       } catch (_) { /* 非対応でも続行 */ }
     },
     panBy: (dx, dy) => { try { panX += dx; panY += dy; place(); dirty = true; } catch (_) { /* 続行 */ } },
     reset: () => { try { resetView(); } catch (_) { /* 続行 */ } },
-    /** scale は全景からの拡大率（S / fit＝全景で 1・1 段上げて 1.5 など）。roomScale は部屋の整数倍そのもの。 */
+    /** scale は全景からの拡大率（S / fit＝全景で 1・1 段上げて 1.3 など）。roomScale は画面の上の倍率（CSS px / 論理 px・非整数あり）。 */
     state: () => ({ scale: S / fit, roomScale: S, fit, panX, panY }),
   };
 

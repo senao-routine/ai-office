@@ -8,10 +8,13 @@ import { registerHooks } from "node:module";
 
 const root = new URL("../", import.meta.url);
 const calls = [];
+const funnel = [];
 globalThis.__hudSendCalls = calls;
+globalThis.__hudFunnel = funnel;
 const API_STUB = "data:text/javascript," + encodeURIComponent(
   "export const approvalReply = async (...a) => { globalThis.__hudSendCalls.push(['reply', ...a]); return {ok:true}; };"
-  + "export const postInstruction = async (...a) => { globalThis.__hudSendCalls.push(['post', ...a]); return {ok:true}; };");
+  + "export const postInstruction = async (...a) => { globalThis.__hudSendCalls.push(['post', ...a]); return {ok:true}; };"
+  + "export const postFunnel = (...a) => { globalThis.__hudFunnel.push(a); return Promise.resolve(null); };");
 registerHooks({ resolve(specifier, context, next) {
   if (specifier === "/ui/platform/api.js") return { url: API_STUB, shortCircuit: true };
   return next(specifier.startsWith("/ui/") ? new URL(specifier.slice(1), root).href : specifier, context);
@@ -73,6 +76,50 @@ test("表示の番号を渡さない呼び出し（履歴の再送など）は�
   assert.deepEqual(calls, [["reply", "sess-1", "deny", "続けて", "c".repeat(32)]]);
 });
 
+test("R142-S1-A2 入口の記号 via: withVia の間に呼ばれた許可・答えだけに付く（外では付かない・許可の所要を計器へ）", async () => {
+  calls.length = 0;
+  funnel.length = 0;
+  const id = "c".repeat(32);
+  world = { agents: [askAgent(id)] };
+  const pending = s.withVia("app-key", () => s.allow(askAgent(id)));
+  assert.equal(await pending, true);
+  assert.deepEqual(calls, [["reply", "sess-1", "allow", "", id, "app-key"]], "数字キーの許可に via が付かない");
+  assert.deepEqual(funnel.map((f) => f[0]), ["delay_reply"], "画面のカードの許可で所要を計器へ送らない");
+  assert.ok(Number.isFinite(funnel[0][1]) && funnel[0][1] >= 0, "所要の ms が数でない");
+  calls.length = 0;
+  funnel.length = 0;
+  assert.equal(await s.withVia("app-click", () => s.send("sess-1", "p", "やめて", "", id)), true);
+  assert.deepEqual(calls, [["reply", "sess-1", "deny", "やめて", id, "app-click"]]);
+  assert.deepEqual(funnel, [], "文章の答えで許可の所要を送った");
+  calls.length = 0;
+  assert.equal(await s.allow(askAgent(id)), true);          // withVia の外（シート・トレイ）は今までどおり印なし
+  assert.deepEqual(calls, [["reply", "sess-1", "allow", "", id]]);
+  assert.deepEqual(funnel, [], "印の無い許可で計器へ送った");
+  const thrown = new Error("押す途中で落ちた");
+  assert.throws(() => s.withVia("app-key", () => { throw thrown; }), thrown);
+  calls.length = 0;
+  assert.equal(await s.allow(askAgent(id)), true);
+  assert.deepEqual(calls, [["reply", "sess-1", "allow", "", id]], "例外の後も印が残った");
+});
+
+test("R142-S1-A2 押せる知らせ（取り違えた）は続く知らせに押し出されない・新しい押せる知らせが前のを置き換える・busy は送信中だけ真", async () => {
+  const toast = shell.querySelector("#toast");
+  toast.children = [];
+  s.showToast("1 で許可しました", true, "", { label: "取り違えた", run() {}, ms: 5 });
+  for (const text of ["a", "b", "c"]) s.showToast(text, true, "", null);
+  assert.deepEqual(toast.children.map((c) => c.textContent), ["1 で許可しました", "b", "c"], "押せる知らせが 2 件の上限で消えた");
+  s.showToast("次の許可", true, "", { label: "取り違えた", run() {}, ms: 5 });
+  assert.deepEqual(toast.children.filter((c) => c.dataset.act).map((c) => c.textContent), ["次の許可"], "押せる知らせが 2 件残った");
+  toast.children = [];
+  assert.equal(s.busy(), false);
+  const id = "c".repeat(32);
+  world = { agents: [askAgent(id)] };
+  const pending = s.allow(askAgent(id));
+  assert.equal(s.busy(), true, "送信中なのに busy が偽");
+  await pending;
+  assert.equal(s.busy(), false, "送信が終わっても busy が真");
+});
+
 test("❗ の内容キーは要求ごとに違う（1 件目に答えた後の 2 件目を「回答済み」にしない）", () => {
   assert.notEqual(attnKeyFor(askAgent("a".repeat(32))), attnKeyFor(askAgent("b".repeat(32))));
   assert.equal(attnKeyFor({ session: "sess-1" }), "approval:sess-1", "掲示の無い❗（推測）は従来のキー");
@@ -92,6 +139,13 @@ test("answerActs: 許可待ちは 許可する(allow)／許可しない／自由
   assert.equal(acts[0].allow, true);
   assert.equal(acts[1].text, "opt_refuse_text");
   assert.ok(!acts.some((a) => a.text === "opt_approve_text"), "許可待ちへ「はい、そのまま」を deny で送る");
+});
+
+test("R142-S1-A2 answerActs: 許可待ちのキーは 1＝許可・n＝許可しない・w＝自由に書く・計画の承認とほかの ❗ には付けない", () => {
+  assert.deepEqual(answerActs({ ask: { tool: "Bash", kind: "permission" } }, T).map((a) => a.key), ["1", "n", "w"]);
+  assert.deepEqual(answerActs({ ask: { tool: "ExitPlanMode", kind: "permission" } }, T).map((a) => a.key), [null, null]);
+  assert.deepEqual(answerActs({ ask: { tool: "ExitPlanMode", kind: "question" } }, T).map((a) => a.key), [null, null]);
+  assert.deepEqual(answerActs({ approvalMin: 3 }, T).map((a) => a.key), [null, null, null, null]);
 });
 
 test("answerActs: 計画（ExitPlanMode）は 承認(allow)／差し戻す（コメント）", () => {
@@ -200,4 +254,62 @@ test("トレイ・最近の指示: 同じ中身で描き直してもノードを
   assert.equal(hist.children[0], row, "同じ履歴で ↻ の行が作り直された");
   renderHistory(hshell, { ...w, history: [{ ...w.history[0], pending: true }] }, T);
   assert.notEqual(hist.children[0], row, "状態が変わったのに描き直さない");
+});
+
+// ── R142-S1-A1a: トレイ（cockpit・3D・台帳）も押しっぱなし（event.repeat）を受けない・次の ❗ へ進む長さは ui/core/turnnav.js と同じ値 ──
+const { ANSWER_ADVANCE_MS } = await import("../ui/core/turnnav.js");
+const perm = (session, name, approvalMin) => ({ id: session, session, name, attention: true, approvalMin,
+  ask: { tool: "Bash", kind: "permission", askId: session.slice(-1).repeat(32) } });
+/** 自分の DOM と鍵の受け口を持つトレイ（答えた印を覚える・描き直しは本物と同じく render から）。見出しは「名前|番号|件数」で読む */
+function makeTray(world) {
+  const nodes = new Map(), answered = new Map(), sent = [], landed = [];
+  const shell = { querySelector: (q) => nodes.get(q) || nodes.set(q, Object.assign(new N("div"), { hidden: q !== "#attn" })).get(q),
+    closest: () => null };
+  const T2 = (k, ...args) => [k, ...args].join("|");
+  const start = keyHandlers.length;
+  let t = null;
+  t = initTray({ shell, T: T2, el, attnKeyFor, getWorld: () => world, render: () => t.render(world),
+    onAnswered: (session, key) => landed.push([session, key]),
+    delivery: { send: async () => true,
+      allow: async (agent) => { sent.push(agent.session); answered.set(agent.session, attnKeyFor(agent)); return true; },
+      answeredKey: (s) => answered.get(s) || "", answeredAt: () => null, retryAnswer() {}, isStalled: () => false },
+    sheet: { openCompose() {}, closeCompose() {} }, modals: { closeModal() {} } });
+  const handlers = keyHandlers.slice(start);
+  const key = (k, extra = {}) => handlers.forEach((f) => f({ key: k, target: { closest: () => null }, ...extra }));
+  const head = () => nodes.get("#attn").children.find((c) => c.className === "trayhead")?.textContent.split("|").slice(1, 3).join("|");
+  t.render(world);
+  return { sent, landed, key, head };
+}
+
+test("R142-S1-A1a トレイ: 押しっぱなし（repeat）を 10 回送っても許可は 1 件・J も 1 歩だけ", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { sent, key, head } = makeTray({ agents: [perm("sess-a", "a", 3), perm("sess-b", "b", 2), perm("sess-c", "c", 1)] });
+  assert.equal(head(), "a|1");
+  key("1");
+  for (let i = 0; i < 10; i++) key("1", { repeat: true });
+  assert.deepEqual(sent, ["sess-a"], "押しっぱなしで同じ許可を重ねた");
+  key("j");
+  for (let i = 0; i < 10; i++) key("j", { repeat: true });
+  assert.equal(head(), "b|2", "J の押しっぱなしで 2 歩以上進んだ");
+  key("k", { repeat: true });
+  assert.equal(head(), "b|2", "押しっぱなしの K で戻った");
+});
+
+test("R142-S1-A1a トレイ: 答えが届いてから ANSWER_ADVANCE_MS で次の ❗ へ・届いたことを onAnswered で知らせる・その前の K は奪われない", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+  const { sent, landed, key, head } = makeTray({ agents: [perm("sess-a", "a", 3), perm("sess-b", "b", 2), perm("sess-c", "c", 1)] });
+  key("1");
+  await flush();
+  assert.deepEqual(landed, [["sess-a", attnKeyFor(perm("sess-a", "a", 3))]], "届いた答えを知らせない");
+  t.mock.timers.tick(ANSWER_ADVANCE_MS - 1);
+  assert.equal(head(), "a|1", "ANSWER_ADVANCE_MS より前に進んだ");
+  t.mock.timers.tick(1);
+  assert.equal(head(), "b|2", "ANSWER_ADVANCE_MS で次の ❗ へ進まない");
+  key("1");
+  await flush();
+  key("k");                                   // 進む前に本人が戻した
+  t.mock.timers.tick(ANSWER_ADVANCE_MS);
+  assert.equal(head(), "a|1", "本人が K で戻したのに自動で進んだ");
+  assert.deepEqual(sent, ["sess-a", "sess-b"]);
 });

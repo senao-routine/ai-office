@@ -6,7 +6,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location(
@@ -109,6 +109,42 @@ class OfficeCommonTest(unittest.TestCase):
         self.path.write_bytes(b"abcdef")
         self.assertEqual(common.tail_lines(self.path, 3), ["def"])
         self.assertEqual(common.tail_lines_exact(self.path, 3), [])
+
+    def test_model_setting_length_limits_are_per_field_and_in_characters(self):
+        model, effort = "名" * 128, "強" * 32
+        self.assertEqual(common.model_settings(model, effort), {"model": model, "effort": effort})
+        settings = {"model": "old", "effort": "low"}
+        settings.update(common.model_settings("x" * 129, effort))
+        self.assertEqual(settings, {"model": "old", "effort": effort})
+        settings.update(common.model_settings(model, "x" * 33))
+        self.assertEqual(settings, {"model": model, "effort": effort})
+
+    def test_tail_read_stops_at_observed_end_during_append(self):
+        window = 64 * 1024
+        self.path.write_bytes(b"0" * window + b"\nlast\n")
+        fstat = common.os.fstat
+
+        def append_after_stat(fd):
+            observed = fstat(fd)
+            with open(self.path, "ab") as writer:
+                writer.write(b"new\n" * window)
+            return observed
+
+        with self.path.open("rb", buffering=0) as file:
+            reader = MagicMock(wraps=file)
+            reader.__enter__.return_value = reader
+            with patch.object(Path, "open", return_value=reader), \
+                    patch.object(common.os, "fstat", side_effect=append_after_stat) as stat:
+                self.assertEqual(common.tail_lines_exact(self.path, window, boundary_in_window=True), [b"last"])
+                stat.assert_called_once_with(file.fileno())
+            sizes = [call.args[0] for call in reader.read.call_args_list]
+            self.assertTrue(all(size >= 0 for size in sizes))
+            self.assertLessEqual(sum(sizes), window)
+
+    def test_preserving_invalid_bytes_keeps_the_single_line_tail(self):
+        self.path.write_bytes(b"old\nline\n\xff")
+        self.assertEqual(common.tail_lines(self.path, 6), ["line"])
+        self.assertEqual(common.tail_lines(self.path, 6, preserve_invalid=True), ["line", "\udcff"])
 
     def test_missing_file_error_contracts(self):
         self.assertEqual(common.tail_lines(self.path, 8), [])

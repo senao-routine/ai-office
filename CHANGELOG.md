@@ -7,6 +7,118 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The version you are running is printed
 by `python3 server/office_version.py` and returned by `GET /api/office` as `app.version`.
 
+## [3.1.0] — AI Office 3.1, 2026-12-06
+
+*Everything since 3.0.0. The pixel-art office was redrawn at twice the detail and widened to 16:9, with twelve desks and
+a waiting area that shows why each session is waiting. The phone's home screen was rebuilt around the room and a strip
+of cards, and the Mac now shows which tool and model each session runs, and where.*
+
+Updating from 3.0: `git pull`, re-run `bash setup.sh` (new hooks and app) and, if you use the phone, `bash relay/setup.sh`
+— it keeps your relay's token, so paired phones carry on. Re-running `setup.sh` restarts AI Office, and that closes the
+terminals opened inside it: finish what is running in them first (sessions in your own terminal or tmux are not touched).
+If you started 3.0 with `bash setup.sh --no-daemon`, stop it (Ctrl-C) before updating — left running, the old one keeps
+the port and keeps answering; afterwards the Cockpit's footer should say v3.1.0.
+
+### Changed — the room
+- **Pixel art at twice the detail, same size on screen.** Robots are 24×32 dots instead of 12×16, each of the four kinds
+  redrawn with 30 frames, and the furniture, floor and walls were redrawn with light and shadow.
+- **A wide, brighter room, 512×288 (16:9)**: twelve desks (4×3) on the left, a meeting room, rack, sofa and benches
+  on the right, reception at the front left; the windows show the sky for your local time. The room fills its window
+  in 3D and pixel art on the Mac and the phone, and on the Mac *Expand* (or a double-click) opens it over the middle
+  and right columns.
+- **Colour tells you the AI.** In the pixel art, Claude, Codex, OpenClaw and your bots each have a body colour, the
+  lamps on a robot's head show the model's tier, and a legend under the Mac's room names the kinds present.
+  ⚙ Display → *Robot color* switches back to colour by project.
+- **In 3D, robots move more like people** — rounded corners, easing, a sway in the walk — and gestures come only from real
+  events: a nod when answered, a wave on arriving and leaving, a celebration when a project levels up, folded arms when stuck.
+
+### Added — why a session is waiting
+- **In the pixel room, where someone stands says why.** Sessions waiting their turn in a queue, for a usage limit to
+  reset, or for your next instruction leave their desks for the waiting area, with a mark over their heads ("In line 2",
+  "Quota" for the first two). Reception is only for sessions waiting on your confirmation; their "!" doubles after two
+  minutes and turns to the warning colour after five. The phone's cards say the same, and the Cockpit counts
+  "Desks 4/12 · waiting 2".
+- **Your own tools can say a session is queued** by keeping a small JSON ticket in `~/.claude/office_waits/` —
+  `{"v": 1, "pid": …, "lane": "…", "since": …, "ahead": …}`: the waiting process's id, a lane name, when it started
+  waiting and how many are ahead, all five required — refreshed every 30 seconds. AI Office ties it to the Claude Code
+  session that started the process (Codex and OpenClaw sessions can't be matched yet) and shows "In line N". A ticket
+  only changes what is shown, and the phone gets the kind and the position, never the lane name. Contract:
+  [docs/waits.md](docs/waits.md) (Japanese).
+
+### Changed — the phone, rebuilt around the room
+- **Home**, in portrait, puts the room across the full width, then a row of faces — "your turn" first, then by project,
+  each session's name under its face — and a strip of cards you swipe one at a time: your turn, working, waiting in
+  line, waiting for a limit, waiting for instructions, resting. Tap a face or a robot to jump to that card.
+- **A card opens into its conversation**: the window grows out of the card; pull it down to close, or swipe sideways to
+  the next person with the window still open. Whether it shows the conversation itself or a summary still follows the
+  Mac's *Show conversations on the phone* (off by default; OpenClaw sessions are always a summary).
+- **Tabs are Home, List and Settings**; List groups conversations under project headings you can fold and search.
+  *Full screen* at the top right of the room opens the whole office. In landscape the faces and cards sit beside the
+  room, without the names on a very short screen; a screen at least 860 px wide and 600 px tall — an iPad in landscape,
+  an unfolded Duo — keeps the Mac's columns.
+
+### Changed — the Mac's default screen
+- **Projects in frames, numbered tags.** Each project's sessions sit in a frame whose heading is a tab that folds, and
+  what's waiting on you is no longer listed twice. In the room, tags for those waiting on you carry their number from the
+  list, the person you point at gets one too, and hovering a row lights up that person. ⚙ Display → *Name labels*.
+- **Office floor**, next to *Expand*: the pixel room filling the window with a card on every seat — name, AI and model,
+  what they're doing, project, elapsed time. Click a card to open that conversation; *Full screen* for a second monitor.
+- **Keys.** J/K step through what's waiting on you, `/` searches and 1–4 answer a single-choice question; after an
+  answer the next one comes up in 0.7 seconds. Multi-question and multi-select prompts are one card, sent once.
+- **Which tool, which model, where.** The header shows each session's tool, model and effort and, for Claude sessions,
+  where it runs — an AI Office terminal, a tmux window, an editor such as Zed, the background — with what to do when it
+  runs elsewhere. A Claude session that has ended and dropped out of the list is marked closed, its input box hidden.
+- **Start a new session** from *New session* with a tool and, for that launch only, a model and effort (by default neither is
+  set); it opens in an AI Office terminal under *App terminals*, where *End terminal* closes it. A Claude Code terminal
+  becomes a row in the list like any other once its conversation appears there; a Codex terminal stays under
+  *App terminals*.
+- **Terminals follow their conversation**: when `/clear` or `/resume` moves a terminal you opened in AI Office to a new
+  conversation, the view follows and a line offers *Switch*; while the old conversation is still in the list, where
+  your next message goes changes only when you press it (once the old one is gone, the new one is selected for you).
+- **This week's usage** shows Claude's and Codex's 5-hour and weekly limits, where they can be read; from 80% a limit
+  turns to the warning colour and, when its reset time is known, says when it resets (Claude's come from Claude Code's
+  status line: `bash hooks/install.sh --statusline`, once).
+- **Approval notifications are grouped**: the first routine approval given on the Mac is announced at once, the rest
+  within 60 seconds become one "+N more" at the end, and risky ones still arrive one by one with sound. ⚙ Notifications
+  turns grouping off.
+- **Off by default, experimental** (⚙ Controls): *Allow with number keys* (1 allows, N denies) and *Bring Terminal
+  Forward also switches the tmux window*.
+
+### Added — the boss's report (Mac)
+A *Boss* line above "Your turn" — *stopped 2 · finished 6* — opens one page: who is waiting on you, who stopped, who
+finished (failed, no proof, proof), with proposals picked from finished replies by plain pattern matching, on this Mac
+only. Under "Your turn", *Boss drafts* turn a reply's recommended option into an instruction that *Insert* puts in that
+session's input box — you send it; the boss never sends or approves anything, and no AI runs (⚙ Display → *Show boss
+drafts*). A morning notice gives only the counts, at a time learned from when you usually start (07:00 until five days
+are on record); it stays silent on a morning with nothing to report, or when the Mac sleeps through the four hours
+after that time. After *Allow notifications* in the report, the notice is handed to AI Office's default screen when it
+is open in the browser, and clicking it opens the report; when no page takes it, it arrives as a plain macOS
+notification.
+
+### Added — small touches
+- **A little cheer** (pixel room): when a robot's commit or test run lands, it raises both hands once, with a sparkle.
+- **The month and the morning** (pixel room): an object for each month by the plant — kagami mochi in January, a carp
+  streamer in May, a pumpkin in October — and coffee on occupied desks in the morning. ⚙ Display → *Seasonal and
+  time-of-day objects*, or the phone's Settings.
+- **Today's card** adds the robot that worked the most (face and hours, never a name) and how many test runs passed.
+- **Project marks**: one of eight shapes per project — a flag on its desks, a badge on anyone away from their desk, and
+  the same shape in the roster and the legend.
+
+### Changed — lighter on your Mac
+- The recording hook that runs before and after every tool call takes about 41 ms in most calls instead of 115–130 ms.
+
+### Fixed — what you could run into in 3.0
+- A second instruction sent to a Claude Code session before it picked up the first replaced the first. They now queue
+  and arrive in order; when queued ones add up to more than 4,000 characters (the limit for a single instruction, as
+  before), the rest arrive after the session's next reply.
+- On the Mac, the notice after an answer covered the next card's buttons for a few seconds; notices now sit at the top
+  of the conversation column.
+- Sessions could still show as working after Claude Code's own session list said they were waiting.
+- A damaged timeline database could not be rebuilt on the stock macOS Python 3.9.
+- Re-running the hook wiring could leave a backup of a half-wired `~/.claude/settings.json` instead of your original.
+- The phone app flashed a dark background when started from the home screen; the Cockpit's room jumped down a line when
+  you picked someone with a long name.
+
 ## [3.0.0] — AI Office 3.0, 2026-11-14
 
 *The first public release of 3.0 — everything since the third members' beta. Two requests drove most of it: "I can't tell what changed — change

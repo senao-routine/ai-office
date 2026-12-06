@@ -20,13 +20,13 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 // 写しの部屋（後半の門）: `room.js?<印>` から読む 1 モジュールだけを、中身を差し替えた写しにすり替える
 //（本物の生成物・core は触らない）。すり替えの字面が見つからなければ赤（元の形が変わったら、この門も直す）。
-//   ?missing: cells.js から codex の idle0 / idle1 を抜く（描けないコマの門）
+//   ?missing: cells.js から codex の待機4枚を抜く（描けないコマの門）
 //   ?notile : tiles.js から markThink と footstep を抜く（描けないタイルの門＝missingTiles）
 //   ?nopath : pxwalk.js の planPath を、globalThis.__cockpitNoPath が真の間だけ null（届かない）にする（unreachable の門）
 const VARIANTS = {
   missing: { spec: "./cells.js", file: "cells.js", from: "export const PX_CELLS = Object.freeze({",
     to: "const REAL_CELLS = Object.freeze({",
-    tail: "\nconst { idle0, idle1, ...codexRest } = REAL_CELLS.codex;"
+    tail: "\nconst { idle0, idle1, idle2, idle3, ...codexRest } = REAL_CELLS.codex;"
       + "\nexport const PX_CELLS = Object.freeze({ ...REAL_CELLS, codex: Object.freeze(codexRest) });\n" },
   notile: { spec: "./tiles.js", file: "tiles.js", from: "export const PX_TILES = Object.freeze({",
     to: "const REAL_TILES = Object.freeze({",
@@ -59,7 +59,7 @@ registerHooks({
 const { assignBook, init, footprints, HOVER_LINE, PRINT_STEP, PRINTS_PER_WALKER } =
   await import("../ui/cockpit/room.js");
 const { FRONT_BANDS, LIFE_SPOTS, roomLayout, tintHash, tintIndex } = await import("../ui/core/pxroom.js");
-const { FOOT_CENTER, RISE_SEC, WALK_SPEED, WALK_STRIDE, planPath, posAt } = await import("../ui/core/pxwalk.js");
+const { DOOR_XY, FOOT_CENTER, RISE_SEC, WALK_SPEED, WALK_STRIDE, planPath, pointAtDistance, posAt } = await import("../ui/core/pxwalk.js");
 const { SETTLE_SEC } = await import("../ui/core/pxtop.js");
 const { PX_CELLS, PX_CELL_W, PX_CELL_H } = await import("../ui/cockpit/cells.js");
 const { RAMP, SESSION_COLORS } = await import("../ui/cockpit/palette.js");
@@ -213,13 +213,13 @@ function assertSprites(room, main, label) {
   const imgs = main.ctx.log.filter((e) => e[0] === "img");
   for (const a of room.actors()) {
     // 挨拶の跳ね・歩き出す前の立ち上がり（a.lift）は描く y だけを上げる（R110-S4）
-    const hit = imgs.filter((e) => e[2] === a.x * S && e[3] === (a.y - (a.lift || 0)) * S && e[1].width === 12 * S && e[1].height === 16 * S);
+    const hit = imgs.filter((e) => e[2] === (a.x + a.sway) * S && e[3] === (a.y - (a.lift || 0)) * S && e[1].width === PX_CELL_W * S && e[1].height === PX_CELL_H * S);
     assert.equal(hit.length, 1, `${label}: ${a.key} の左上に貼ったロボが ${hit.length} 枚`);
-    const got = new Set(hit[0][1].ctx.log.filter((e) => e[0] === "fill").map((e) => `${e[1] / S},${e[2] / S}`));
+    const got = new Set(hit[0][1].ctx.log.filter((e) => e[0] === "fill").map((e) => `${e[1]},${e[2]}`));
     const rows = PX_CELLS[a.vendor][a.cell];
     const want = new Set();
     rows.forEach((row, y) => [...row].forEach((ch, x) => {
-      if (ch !== ".") want.add(`${a.flip ? row.length - 1 - x : x},${y}`);
+      if (ch !== ".") want.add(`${Math.round((a.flip ? row.length - 1 - x : x) * S)},${Math.round(y * S)}`);
     }));
     assert.deepEqual([...got].sort(), [...want].sort(), `${label}: ${a.key} に ${a.vendor}.${a.cell}${a.flip ? "（鏡）" : ""} と違う絵を貼った`);
   }
@@ -232,10 +232,10 @@ function assertSprites(room, main, label) {
  */
 function pastedKeys(room) {
   const actors = room.actors();
-  const keys = new Set(actors.map((a) => `robot|${a.vendor}|${a.cell}|${a.tint}|${a.flip ? 1 : 0}`));
+  const keys = new Set(actors.map((a) => `robot|${a.vendor}|${a.cell}|${a.tint}|${a.flip ? 1 : 0}|${a.blink ? 1 : 0}`));
   const pasted = new Set(actors.map((a) => a.key));
   // 印は実際に貼ったタイル（R110-S5: 考え中の雲は live で点の付いた写し markThink1/2 に替わる）
-  for (const m of room.marks()) if (m.markAt && pasted.has(m.key)) keys.add(`mark|${m.markTile}|${m.mark}`);
+  for (const m of room.marks()) if (m.markAt && pasted.has(m.key)) keys.add(`mark|${m.markTile}|${m.mark}|${m.markAt.copies || 1}|${Boolean(m.markAt.urgent)}`);
   // 職業の小道具（R110-S2）: タイルと左右（W の鏡は別の焼き置き）
   for (const m of room.marks()) if (m.propAt && pasted.has(m.key)) keys.add(`prop|${m.propAt.tile}|${m.propAt.flip ? 1 : 0}`);
   if (room.layers().some((l) => l.startsWith("print:"))) keys.add("tile|footstep");
@@ -263,10 +263,11 @@ test("部屋の draw（C3）: 扉から机まで歩く人は、足元の y で�
     assert.ok(colors(markImg("s3")).has(RAMP.signal[3]) && colors(markImg("s3")).has(RAMP.signal[2]), "❗ が確認待ちの色でない");
     assert.ok(![...colors(markImg("s1"))].some((c) => RAMP.signal.includes(c)), "💭 に確認待ちの色");
     const seen = new Set();
+    let distance = 0;
     let prev = null;
     let arrivedAt = null;
     // 手前の段は在席の集合が変わったときだけ焼き直す（C3 の裁定）: s2 が加わった刻み（k=0＝机が 1 つ埋まる）で 1 回だけ。
-    // 歩いている間（12fps）に毎フレーム焼き直す退行は drawCalls（メインの canvas）にも layers にも写らない＝ここで数える
+    // 歩いている間（24fps）に毎フレーム焼き直す退行は drawCalls（メインの canvas）にも layers にも写らない＝ここで数える
     const fgStart = room.stats().fgBakes;
     let fgWalk = null;
     let walkedFrames = 0;
@@ -279,8 +280,8 @@ test("部屋の draw（C3）: 扉から机まで歩く人は、足元の y で�
     const walkKeys = new Set();
     let settleTicks = 0;
     // R110-S4: 24px/秒＝扉から机まで最長 11 秒＋着いた後の一拍（SETTLE_SEC）を見る分
-    for (let k = 0; k <= 12 * 14; k += 1) {
-      const t = 1 + k / 12;
+    for (let k = 0; k <= 24 * 14; k += 1) {
+      const t = 1 + k / 24;
       room.draw({ agents: [...base, who(2, { vendor: "codex" })] }, [], t);
       assertC3(room, `t=${t.toFixed(3)}`);
       assertSprites(room, main, `t=${t.toFixed(3)}`);
@@ -296,13 +297,19 @@ test("部屋の draw（C3）: 扉から机まで歩く人は、足元の y で�
       }
       if (s2.walk) walkedFrames += 1;
       if (s2.walk) {
-        assert.equal(st.fps, 12, "歩いている人が居る間は 12fps");
+        assert.equal(st.fps, 24, "歩いている人が居る間は 24fps");
         assert.equal(s2.kind, "walk");
         assert.equal(s2.mirror, s2.dir === "W", "左へ歩くときだけ E のコマを鏡に");
-        // 12fps の描画 1 回で歩行コマがちょうど 1 つ進む（room が walk を topPose へ渡していないと止まる）
+        // 2px ごとに歩行コマが 1 つ進む（room が walk を topPose へ渡していないと止まる）
         const n = Number(s2.cell.slice(-1));
-        if (prev !== null) assert.equal(n, (prev + 1) % 4, `t=${t.toFixed(3)}: 歩行コマが ${prev}→${n}`);
-        prev = n;
+        if (prev) {
+          const step = Math.abs(s2.x - prev.x) + Math.abs(s2.y - prev.y);
+          assert.ok(step <= 2);
+          distance += step;
+        }
+        // 両端の半速区間は画面上の整数位置と位相に最大0.5pxの丸め差がある。
+        if (Number.isInteger(s2.walk.phase * WALK_STRIDE / 2)) assert.equal(n, Math.floor(distance / 4) % 4);
+        prev = s2;
         seen.add(s2.y + FOOT_CENTER[1]);
       } else if (arrivedAt === null && k > 0) {
         arrivedAt = t;
@@ -321,7 +328,7 @@ test("部屋の draw（C3）: 扉から机まで歩く人は、足元の y で�
       }
     }
     assert.ok(arrivedAt !== null, "14 秒で机に着かない");
-    assert.equal(settleTicks, Math.round(SETTLE_SEC * 12) - 1, "一拍が 12fps の格子で SETTLE_SEC ぶん続かない");
+    assert.equal(settleTicks, Math.round(SETTLE_SEC * 24) - 1, "一拍が 24fps の格子で SETTLE_SEC ぶん続かない");
     assert.ok(walkedFrames >= 12, `前提: 歩いている刻みが少ない（${walkedFrames}）＝焼き直しの門が空振り`);
     const fresh = [...walkKeys].filter((key) => !before.has(key));
     const baked = room.stats().spriteBakes - spriteStart;
@@ -353,7 +360,7 @@ test("部屋の draw: 歩いている人の足跡は床の上に数個だけ（�
 });
 
 test("footprints（純関数）: 足元より 1 歩以上後ろ・床の上で滑らない・左右交互・巻き戻しや壊れた経路は空", () => {
-  const path = planPath([153, 141], [101, 45]);
+  const path = planPath(DOOR_XY, [174, 64]);
   assert.ok(path && path.length > 2, "前提: 扉から机 2 への経路");
   assert.deepEqual(footprints(path, 10, 10), []);
   assert.deepEqual(footprints(path, 10, 9), [], "巻き戻し（t < t0）");
@@ -365,15 +372,15 @@ test("footprints（純関数）: 足元より 1 歩以上後ろ・床の上で�
     const t = 10 + k / 12;
     const prints = footprints(path, 10, t);
     assert.ok(prints.length <= PRINTS_PER_WALKER);
-    const dist = (t - 10) * WALK_SPEED;
+    const dist = (t - 10) * WALK_SPEED - 2;
     assert.equal(prints.length, Math.min(PRINTS_PER_WALKER, Math.max(0, Math.floor(Math.round(dist * 1e6) / 1e6 / PRINT_STEP))),
       `t=${t}: 足跡の数`);
     const here = posAt(path, 10, t);
     for (const [x, y] of prints) {
       assert.ok(Number.isInteger(x) && Number.isInteger(y), "整数");
       // 足跡のタイル（2×2）は今の足元の中心から 1 歩（PRINT_STEP）以上離れている（足の下に隠れない）
-      const d = Math.abs(x + 1 - (here.x + FOOT_CENTER[0])) + Math.abs(y + 1 - (here.y + FOOT_CENTER[1]));
-      assert.ok(d >= PRINT_STEP - 3, `t=${t}: 足跡 ${[x, y]} が足元に近すぎる（${d}）`);
+      const d = Math.abs(x + 2 - (here.x + FOOT_CENTER[0])) + Math.abs(y + 2 - (here.y + FOOT_CENTER[1]));
+      assert.ok(d >= PRINT_STEP - 6, `t=${t}: 足跡 ${[x, y]} が足元に近すぎる（${d}）`);
     }
     // 床の上で滑らない: 前の刻みの足跡のうち新しい方から 2 つは、今の刻みにも同じ座標で残る（新しいのが先頭に足されるだけ）
     if (before && before.length === PRINTS_PER_WALKER && prints.length === PRINTS_PER_WALKER) {
@@ -384,7 +391,7 @@ test("footprints（純関数）: 足元より 1 歩以上後ろ・床の上で�
     before = prints;
   }
   // 左右交互（縦に歩く区間: 扉から上へ）
-  const up = footprints(path, 0, 1);                    // 24px 進んだ＝全部 x 153 の縦の区間
+  const up = footprints(path, 0, 50 / WALK_SPEED);                    // 24px 進んだ＝全部 x 153 の縦の区間
   assert.equal(up.length, PRINTS_PER_WALKER);
   assert.notEqual(up[0][0], up[1][0], "縦に歩く足跡が左右に振れていない");
   assert.equal(up[0][0], up[2][0]);
@@ -556,13 +563,13 @@ test("部屋の draw: 退場中の人は歩くだけ（印・挙手・選択な�
       // R110-S4: 受付に立っていた人は立ち上がって（rise・最初の 2 刻み）から歩く。どちらも挙手ではない
       assert.ok(s2.kind === "walk" || (s2.kind === "rise" && k <= 2), `退場中に挙手した（k=${k}: ${s2.kind}）`);
       assert.equal(room.stats().leaving, 1);
-      assert.equal(room.stats().fps, 12);
+      assert.equal(room.stats().fps, 24);
       assert.ok(!room.layers().includes("select:s2"), "台帳に居ない退場中の人に選択の印");
       assert.ok(!room.layers().includes("hover:s2"), "台帳に居ない退場中の人にホバーの線");
       assert.equal(room.stats().marks.call, 0);
       assert.ok(room.actors().some((a) => a.key === "s2" && a.leaving), "退場中の人を貼っていない");
       const S = room.stats().scale;
-      assert.notEqual(room.pick((s2.x + 6) * S, (s2.y + 8) * S)?.session, "s2", "退場中の人がクリックで当たった");
+      assert.notEqual(room.pick((s2.x + 12) * S, (s2.y + 16) * S)?.session, "s2", "退場中の人がクリックで当たった");
       assert.equal(room.point("s2"), null, "退場中の人を照準（point・スモークの狙い）に入れた");
       assert.equal(room.point("p2"), null, "退場中の人を id で照準に入れた");
     }
@@ -715,7 +722,7 @@ test("部屋の draw: 退場中のロボは直近の個体色のまま（衝突�
   assert.ok(moved && other, "前提: 片方が衝突でずらされていない");
   const M = who(0, { id: moved, session: "sM" });
   const O = who(1, { id: other, session: "sO" });
-  await withRoom({ colorOf }, (room, main) => {
+  await withRoom({ colorOf, colorMode: "project" }, (room, main) => {
     room.draw({ agents: [M, O] }, [], 1);
     room.draw({ agents: [M, O] }, [], 1.5);
     const tintM = room.actors().find((a) => a.key === "sM").tint;
@@ -848,8 +855,8 @@ test("部屋の draw（C3 の画素）: 扉 ↔ 全部の枠で、手前の天�
     }));
     return { id: f.id, bottom: Math.max(...footRects(f).map(([, y, , h]) => y + h)), mask };
   });
-  assert.ok(tops.filter((f) => f.id.startsWith("desk")).length === 9 && tops.some((f) => f.id === "counter"),
-    `前提: 天板（机 9・カウンター…）を配置表から拾えていない（${tops.map((f) => f.id)}）`);
+  assert.ok(tops.filter((f) => f.id.startsWith("desk")).length === 12 && tops.some((f) => f.id === "counter"),
+    `前提: 天板（机 12・カウンター…）を配置表から拾えていない（${tops.map((f) => f.id)}）`);
   // 足元の y＝人の足（ROBOT_FOOT・左上からの矩形）の縦の中心
   const footDY = ROBOT_FOOT[1] + ROBOT_FOOT[3] / 2;
   const slots = Object.values(SLOTS).reduce((n, list) => n + list.length, 0);
@@ -857,6 +864,7 @@ test("部屋の draw（C3 の画素）: 扉 ↔ 全部の枠で、手前の天�
   const kinds = [
     ...Array.from({ length: SLOTS.desk.length }, () => ({ zone: "desk" })),
     ...Array.from({ length: SLOTS.queue.length }, () => ({ zone: "queue", attention: true, state: "waiting" })),
+    ...Array.from({ length: SLOTS.wait.length + SLOTS.standby.length }, () => ({ zone: "wait", wait: { k: "idle" } })),
     ...Array.from({ length: SLOTS.lounge.length }, () => ({ zone: "lounge", state: "resting" })),
     ...Array.from({ length: SLOTS.meeting.length }, () => ({ zone: "meeting", minions: 1 })),
     ...Array.from({ length: SLOTS.external.length }, () => ({ zone: "external" })),
@@ -864,7 +872,7 @@ test("部屋の draw（C3 の画素）: 扉 ↔ 全部の枠で、手前の天�
   assert.equal(kinds.length, slots, "前提: 全部の枠を 1 人ずつ埋める");
   const people = kinds.map((k, i) => who(i, { ...k, vendor: ["claude", "codex", "openclaw"][i % 3] }));
 
-  await withRoom({}, (room, main) => {
+  await withRoom({ scale: 1 }, (room, main) => {
     const S = room.stats().scale;
     const cache = new Map();                   // img → {bakes, dots}（段は焼き直すたびに読み直す）
     const dotsOf = (img, band) => {
@@ -947,11 +955,11 @@ test("部屋の draw（C3 の画素）: 扉 ↔ 全部の枠で、手前の天�
 });
 
 // ── R99 Phase 4（P4-2a）: 倍率を形で選ぶ（init の scale・setScale）と、ロボの当たりは最寄り ─────────────
-// 倍率の正本は ui/core/pxroom.js の roomScale（単体テストは pxroom.test.js）。ここが見るのは「受け取った整数倍で塗る」配線:
-//   - どの倍率でも**同じ論理の絵**（塗った矩形を倍率で割ると ×3 と 1 ドットも違わない）＝倍率で絵が変わらない
+// 倍率の正本は ui/core/pxroom.js の roomScale（単体テストは pxroom.test.js）。ここが見るのは「受け取った倍率で塗る」配線:
+//   - どの倍率でも**同じ論理の絵**（塗った矩形を倍率で割ると ×1.5 と 1 ドットも違わない）＝倍率で絵が変わらない
 //   - setScale は焼き置き（背景・手前の段・ロボと印）を作り直すが、帳簿（歩行・印・個体色）は持ち越す
-//     ＝倍率を替えても歩いている人が瞬間移動しない・×3 へ戻せば元と同じ絵（golden の部屋が変わらない）
-//   - 整数でない・範囲外の倍率では描かない（割合の縮小・非整数のズームをしない掟を、呼び手の値に任せない）
+//     ＝倍率を替えても歩いている人が瞬間移動しない・×1.5 へ戻せば元と同じ絵（golden の部屋が変わらない）
+//   - 0.5 刻みを外れる値・範囲外の倍率では描かない（割合の縮小・非整数のズームをしない掟を、呼び手の値に任せない）
 //   - 当たりは描いた矩形の縁から PICK_RADIUS_PX（CSS px）を倍率で割った論理 px まで＝どの倍率でも同じ CSS の距離
 const { ROOM: GRID_P4, PICK_RADIUS_PX, ROOM_SCALE_FLOOR, ROOM_SCALE_MIN, ROOM_SCALE_MAX } = await import("../ui/core/pxroom.js");
 
@@ -959,10 +967,19 @@ const { ROOM: GRID_P4, PICK_RADIUS_PX, ROOM_SCALE_FLOOR, ROOM_SCALE_MIN, ROOM_SC
 const logical = (log, S) => log.map((e) => (e[0] === "fill"
   ? ["fill", e[1] / S, e[2] / S, e[3] / S, e[4] / S, e[5], e[6]]
   : ["img", e[1].width / S, e[1].height / S, JSON.stringify(logical(e[1].ctx.log, S)), e[2] / S, e[3] / S]));
-/** 塗った矩形が全部 S の整数倍の格子に乗っているか（1 つでも外れたらドットが割れる） */
-const onGrid = (log, S) => log.every((e) => (e[0] === "fill"
-  ? [e[1], e[2], e[3], e[4]].every((v) => Number.isInteger(v / S))
-  : Number.isInteger(e[2] / S) && Number.isInteger(e[3] / S) && onGrid(e[1].ctx.log, S)));
+// 基準倍率の格子から比較先のバッファへ、各境界を画素単位に写す。
+function projected(log, from, to) {
+  const edge = (v) => Math.round(Math.round(v / from) * to);
+  return log.map((e) => e[0] === "fill"
+    ? ["fill", edge(e[1]), edge(e[2]), edge(e[1] + e[3]) - edge(e[1]), edge(e[2] + e[4]) - edge(e[2]), e[5], e[6]]
+    : ["img", edge(e[1].width), edge(e[1].height), JSON.stringify(projected(e[1].ctx.log, from, to)), edge(e[2]), edge(e[3])]);
+}
+const onGrid = (log, S) => {
+  const edge = (v) => Math.round(Math.round(v / S) * S) === v;
+  return log.every((e) => e[0] === "fill"
+    ? [e[1], e[2], e[1] + e[3], e[2] + e[4]].every(edge)
+    : edge(e[2]) && edge(e[3]) && onGrid(e[1].ctx.log, S));
+};
 /** 最初に貼った背景（"bg"）が今の倍率の寸法で、床・壁・家具を塗ってある（空の背景・古い倍率の背景を貼らない） */
 function assertBg(main, k, label) {
   const bg = main.ctx.log.find((e) => e[0] === "img");
@@ -976,11 +993,11 @@ function assertBg(main, k, label) {
 const P4_WORLD = { agents: [who(0), who(1, { kind: "think", vendor: "codex" }), who(3, { attention: true, state: "waiting" }),
   who(4, { zone: "lounge", state: "resting", vendor: "openclaw" })] };
 
-test("倍率（P4-2a）: init の scale（×2〜×4）で canvas・焼き置き・貼る座標が k 倍・論理の絵は ×3 と同じ・既定は ROOM.scale", async () => {
-  assert.equal(GRID_P4.scale, 3, "前提: 既定の倍率は ×3（3 カラム・golden cockpit.png）");
+test("倍率（P4-2a）: init の scale（×1〜×2）で canvas・焼き置き・貼る座標が k 倍・論理の絵は ×1.5 と同じ・既定は ROOM.scale", async () => {
+  assert.equal(GRID_P4.scale, 1, "1440 幅の既定倍率");
   const pictures = {};
-  // R102-1: ×1（ROOM_SCALE_FLOOR）はスマホの PWA の狭い窓だけが使う＝同じ絵を倍率で割った形であることもここで見る
-  for (const k of [ROOM_SCALE_FLOOR, ROOM_SCALE_MIN, 3, ROOM_SCALE_MAX]) {
+  // R102-1: ×0.5（ROOM_SCALE_FLOOR）はスマホの PWA の狭い窓だけが使う＝同じ絵を倍率で割った形であることもここで見る
+  for (const k of [ROOM_SCALE_FLOOR, ROOM_SCALE_MIN, 1.5, ROOM_SCALE_MAX]) {
     await withRoom({ scale: k }, (room, main) => {
       assert.equal(room.stats().scale, k, `×${k}: stats().scale`);
       assert.deepEqual([main.width, main.height], [GRID_P4.w * k, GRID_P4.h * k], `×${k}: canvas の画素`);
@@ -993,14 +1010,14 @@ test("倍率（P4-2a）: init の scale（×2〜×4）で canvas・焼き置き�
       assert.ok(onGrid(main.ctx.log, k), `×${k}: 倍率の格子に乗らない矩形がある（ドットが割れる）`);
       assert.ok(room.layers().some((l) => l.startsWith("print:")) && room.layers().includes("select:s1"),
         `×${k}: 前提: 足跡と選択も貼った（門が空振りしない）`);
-      pictures[k] = { log: logical(main.ctx.log, k), layers: room.layers(), actors: room.actors() };
+      pictures[k] = { log: logical(main.ctx.log, 1), at: (target) => projected(main.ctx.log, k, target), layers: room.layers(), actors: room.actors() };
     });
   }
   for (const k of [ROOM_SCALE_FLOOR, ROOM_SCALE_MIN, ROOM_SCALE_MAX]) {
-    assert.deepEqual(pictures[k].layers, pictures[3].layers, `×${k}: 貼った順が ×3 と違う`);
-    assert.deepEqual(pictures[k].actors, pictures[3].actors, `×${k}: 人の論理の位置・コマが ×3 と違う`);
+    assert.deepEqual(pictures[k].layers, pictures[1.5].layers, `×${k}: 貼った順が ×1.5 と違う`);
+    assert.deepEqual(pictures[k].actors, pictures[1.5].actors, `×${k}: 人の論理の位置・コマが ×1.5 と違う`);
     assert.ok(pictures[k].log.length > 20, "前提: 塗った控えがある");
-    assert.deepEqual(pictures[k].log, pictures[3].log, `×${k}: 倍率で割った絵が ×3 と違う（倍率で絵が変わった）`);
+    assert.deepEqual(pictures[k].log, pictures[1.5].at(k), `×${k}: 倍率で割った絵が ×1.5 と違う（倍率で絵が変わった）`);
   }
   await withRoom({}, (room, main) => {
     assert.equal(room.stats().scale, GRID_P4.scale, "scale を渡さなければ ROOM.scale");
@@ -1008,9 +1025,9 @@ test("倍率（P4-2a）: init の scale（×2〜×4）で canvas・焼き置き�
   });
 });
 
-test("倍率（P4-2a）: 整数でない・範囲外の倍率では描かない（init は既定の ROOM.scale・setScale は拒んで今の倍率のまま）", async () => {
-  // ×1 は R102-1 から受ける（PWA の床）・×5〜×6 は R110-S6 の眺めるモード（ROOM_SCALE_WATCH_MAX）から受ける
-  for (const bad of [7, 2.5, 0, -3, NaN, Infinity, "3", null, 0.5]) {
+test("倍率（P4-2a）: 0.5 刻みを外れる値・範囲外の倍率では描かない（init は既定の ROOM.scale・setScale は拒んで今の倍率のまま）", async () => {
+  // ×0.5 は R102-1 から受ける（PWA の床）・×2.5〜×3 は R110-S6 の眺めるモード（ROOM_SCALE_WATCH_MAX）から受ける
+  for (const bad of [3.5, 1.25, 0, -3, NaN, Infinity, "1.5", null, 0.25]) {
     await withRoom({ scale: bad }, (room, main) => {
       assert.equal(room.stats().scale, GRID_P4.scale, `init({ scale: ${String(bad)} }) が ×${room.stats().scale}`);
       assert.equal(main.width, GRID_P4.w * GRID_P4.scale);
@@ -1022,11 +1039,11 @@ test("倍率（P4-2a）: 整数でない・範囲外の倍率では描かない�
   }
 });
 
-test("倍率（R110-S6）: 眺めるモードの ×5・×6 は受ける（canvas が k 倍・論理の絵は ×3 と同じ）・上限の外（×7）は受けない", async () => {
+test("倍率（R110-S6）: 眺めるモードの ×2.5・×3 は受ける（canvas が k 倍・論理の絵は ×1.5 と同じ）・上限の外（×3.5）は受けない", async () => {
   const { ROOM_SCALE_WATCH_MAX } = await import("../ui/core/pxroom.js");
-  assert.equal(ROOM_SCALE_WATCH_MAX, 6, "前提: 眺めるモードの上限は ×6");
+  assert.equal(ROOM_SCALE_WATCH_MAX, 3, "前提: 眺めるモードの上限は ×3");
   const pictures = {};
-  for (const k of [3, 5, ROOM_SCALE_WATCH_MAX]) {
+  for (const k of [1.5, 2.5, ROOM_SCALE_WATCH_MAX]) {
     await withRoom({}, (room, main) => {
       assert.equal(room.setScale(k), k !== GRID_P4.scale, `setScale(${k})`);
       assert.equal(room.stats().scale, k);
@@ -1034,68 +1051,68 @@ test("倍率（R110-S6）: 眺めるモードの ×5・×6 は受ける（canvas
       room.draw(P4_WORLD, [], 0);
       assertBg(main, k, `×${k}`);
       assert.ok(onGrid(main.ctx.log, k), `×${k}: 倍率の格子に乗らない矩形がある`);
-      pictures[k] = { log: logical(main.ctx.log, k), actors: room.actors() };
-      assert.equal(room.setScale(ROOM_SCALE_WATCH_MAX + 1), false, "×7 を受けた");
+      pictures[k] = { log: logical(main.ctx.log, 1), at: (target) => projected(main.ctx.log, k, target), actors: room.actors() };
+      assert.equal(room.setScale(ROOM_SCALE_WATCH_MAX + 1), false, "×3.5 を受けた");
       assert.equal(room.stats().scale, k);
     });
   }
-  for (const k of [5, ROOM_SCALE_WATCH_MAX]) {
-    assert.deepEqual(pictures[k].actors, pictures[3].actors, `×${k}: 人の論理の位置・コマが ×3 と違う`);
-    assert.deepEqual(pictures[k].log, pictures[3].log, `×${k}: 倍率で割った絵が ×3 と違う`);
+  for (const k of [2.5, ROOM_SCALE_WATCH_MAX]) {
+    assert.deepEqual(pictures[k].actors, pictures[1.5].actors, `×${k}: 人の論理の位置・コマが ×1.5 と違う`);
+    assert.deepEqual(pictures[k].log, pictures[1.5].at(k), `×${k}: 倍率で割った絵が ×1.5 と違う`);
   }
 });
 
-test("倍率（P4-2a）: setScale は焼き置きを作り直し帳簿は持ち越す・同じ倍率は何もしない・×3 へ戻すと元と同じ絵", async () => {
+test("倍率（P4-2a）: setScale は焼き置きを作り直し帳簿は持ち越す・同じ倍率は何もしない・×1.5 へ戻すと元と同じ絵", async () => {
   let exact3 = null;
   const walkerWorld = { agents: [...P4_WORLD.agents] };
-  await withRoom({}, (room, main) => {
+  await withRoom({ scale: 1.5 }, (room, main) => {
     room.draw({ agents: P4_WORLD.agents.slice(0, 3) }, [], 0);
     room.setSelected("s3");
     room.draw(walkerWorld, [], 1.5);                    // s4 が扉から歩いている途中
-    const before = { log: logical(main.ctx.log, 3), exact: JSON.stringify(logical(main.ctx.log, 1)),
+    const before = { log: projected(main.ctx.log, 1.5, 1), exact: JSON.stringify(logical(main.ctx.log, 1)),
       layers: room.layers(), actors: room.actors(), walkers: room.walkers(), marks: room.marks() };
     assert.ok(room.stats().walking >= 1, "前提: 歩いている人が居る（帳簿の持ち越しの門が空振りしない）");
     const st0 = room.stats();
-    assert.equal(room.setScale(3), false, "同じ倍率で作り直した");
+    assert.equal(room.setScale(1.5), false, "同じ倍率で作り直した");
     assert.equal(room.stats().bgBakes, st0.bgBakes);
 
-    assert.equal(room.setScale(2), true);
+    assert.equal(room.setScale(1), true);
     const st2 = room.stats();
-    assert.equal(st2.scale, 2);
-    assert.deepEqual([main.width, main.height], [GRID_P4.w * 2, GRID_P4.h * 2], "×2: canvas の画素");
+    assert.equal(st2.scale, 1);
+    assert.deepEqual([main.width, main.height], [GRID_P4.w, GRID_P4.h], "×1: canvas の画素");
     room.draw(walkerWorld, [], 1.5);                    // 同じ t の描き直し（倍率を替えた直後の 1 枚）
     // R104 検収: 背景は最初の draw で焼く（init の時点では光の段が分からない）＝倍率を替えた直後の 1 枚で 1 回だけ焼き直す
-    assert.equal(room.stats().bgBakes, st0.bgBakes + 1, "×2: 背景を焼き直していない（×3 の背景を貼ると絵が 1.5 倍に割れる）");
-    assert.equal(room.stats().fgBakes, st0.fgBakes + 1, "×2: 手前の段を焼き直していない");
-    assertSprites(room, main, "×2 に替えた直後");
-    assertBg(main, 2, "×2 に替えた直後");
-    assert.ok(onGrid(main.ctx.log, 2), "×2 に替えた直後: 格子に乗らない矩形（古い倍率の焼き置きを貼った）");
+    assert.equal(room.stats().bgBakes, st0.bgBakes + 1, "×1: 背景を焼き直していない（×1.5 の背景を貼ると絵が 1.5 倍に割れる）");
+    assert.equal(room.stats().fgBakes, st0.fgBakes + 1, "×1: 手前の段を焼き直していない");
+    assertSprites(room, main, "×1 に替えた直後");
+    assertBg(main, 1, "×1 に替えた直後");
+    assert.ok(onGrid(main.ctx.log, 1), "×1 に替えた直後: 格子に乗らない矩形（古い倍率の焼き置きを貼った）");
     assert.deepEqual(room.actors(), before.actors, "倍率を替えたら人が動いた（帳簿を捨てた＝瞬間移動・入場のやり直し）");
     assert.deepEqual(room.walkers(), before.walkers, "倍率を替えたら歩行の帳簿が変わった");
     assert.deepEqual(room.marks(), before.marks, "倍率を替えたら印・コマが変わった");
-    assert.deepEqual(logical(main.ctx.log, 2), before.log, "×2 の絵を倍率で割ると ×3 の絵と違う");
-    room.draw(walkerWorld, [], 1.5 + 1 / 12);            // 次の刻みも歩き続ける（×2 のまま）
-    assert.ok(room.stats().walking >= 1 && onGrid(main.ctx.log, 2), "×2: 次の刻みで歩行が止まった／格子から外れた");
+    assert.deepEqual(logical(main.ctx.log, 1), before.log, "×1 の絵を倍率で割ると ×1.5 の絵と違う");
+    room.draw(walkerWorld, [], 1.5 + 1 / 12);            // 次の刻みも歩き続ける（×1 のまま）
+    assert.ok(room.stats().walking >= 1 && onGrid(main.ctx.log, 1), "×1: 次の刻みで歩行が止まった／格子から外れた");
     exact3 = before.exact;
   });
-  // ×4 を経て ×3 へ戻し、同じ t（1.5）の絵を描き直す: 画素（倍率で割らない控え）まで最初から ×3 の絵と同じ
-  await withRoom({}, (again, main2) => {
+  // ×2 を経て ×1.5 へ戻し、同じ t（1.5）の絵を描き直す: 画素（倍率で割らない控え）まで最初から ×1.5 の絵と同じ
+  await withRoom({ scale: 1.5 }, (again, main2) => {
     again.draw({ agents: P4_WORLD.agents.slice(0, 3) }, [], 0);
     again.setSelected("s3");
     again.draw(walkerWorld, [], 1.5);
-    assert.equal(again.setScale(4), true);
+    assert.equal(again.setScale(2), true);
     again.draw(walkerWorld, [], 1.5);
-    assert.equal(again.setScale(3), true);
+    assert.equal(again.setScale(1.5), true);
     again.draw(walkerWorld, [], 1.5);
     assert.equal(JSON.stringify(logical(main2.ctx.log, 1)), exact3,
-      "×4 を経て ×3 へ戻した絵が、最初から ×3 の絵と画素で違う（golden の部屋が変わる）");
+      "×2 を経て ×1.5 へ戻した絵が、最初から ×1.5 の絵と画素で違う（golden の部屋が変わる）");
     assert.equal(again.stats().bgBakes, 3, "背景は倍率を替えたときだけ焼く（1 + 2 回）");
   });
 });
 
 test("当たり（P4-2a）: 最寄りのロボ・半径は PICK_RADIUS_PX（CSS px）を倍率で割る・退場中は当てない・point も今の倍率", async () => {
   assert.ok(PICK_RADIUS_PX >= 22, "前提: 当たりの半径は 22 CSS px 以上（統括の裁定）");
-  for (const k of [ROOM_SCALE_MIN, 3, ROOM_SCALE_MAX]) {
+  for (const k of [ROOM_SCALE_MIN, 1.5, ROOM_SCALE_MAX]) {
     await withRoom({ scale: k }, (room) => {
       room.draw({ agents: [who(0)] }, [], 0);
       const a = room.actors().find((x) => x.key === "s0");
@@ -1110,30 +1127,30 @@ test("当たり（P4-2a）: 最寄りのロボ・半径は PICK_RADIUS_PX（CSS 
       assert.equal(hit(L - PICK_RADIUS_PX - 1, cy), null, `×${k}: 左の縁から ${PICK_RADIUS_PX + 1}px でも当たった`);
       assert.equal(hit(cx, B + inR), "s0", `×${k}: 下の縁から ${inR}px で当たらない`);
       assert.equal(hit(cx, B + PICK_RADIUS_PX + 1), null, `×${k}: 下の縁から ${PICK_RADIUS_PX + 1}px でも当たった`);
-      // ひとりの当たりは縦横とも 44 CSS px 以上（×2 の矩形 24×32 は届かない＝矩形だけの当たりに戻すと赤）
+      // ひとりの当たりは縦横とも 44 CSS px 以上（×1 の矩形 24×32 は届かない＝矩形だけの当たりに戻すと赤）
       assert.ok(R - L + 2 * PICK_RADIUS_PX >= 44 && B - T0 + 2 * PICK_RADIUS_PX >= 44);
       assert.equal(hit(L - 8, cy), "s0", `×${k}: 矩形の 8px 外（矩形だけの当たりなら外れる）で当たらない`);
       const p = room.point("s0");
-      assert.deepEqual([p.left, p.top], [(a.x + PX_CELL_W / 2) * k, (a.y + 4) * k], `×${k}: point が今の倍率でない`);
+      assert.deepEqual([p.left, p.top], [(a.x + PX_CELL_W / 2) * k, (a.y + 8) * k], `×${k}: point が今の倍率でない`);
     });
   }
   // 倍率を替えた後も、当たりと照準は新しい倍率で読む（古い S を握ったままだと 1.5 倍ずれる）
   await withRoom({}, (room) => {
     room.draw({ agents: [who(0)] }, [], 0);
-    room.setScale(2);
+    room.setScale(1);
     room.draw({ agents: [who(0)] }, [], 0);
     const a = room.actors()[0];
-    assert.equal(room.pick((a.x + 6) * 2, (a.y + 8) * 2)?.session, "s0", "setScale(2) の後の当たりが ×2 でない");
-    assert.equal(room.pick((a.x + 6) * 3 + 40, (a.y + 8) * 3 + 40)?.session ?? null, null, "setScale(2) の後も ×3 の座標で当たる");
-    assert.deepEqual(room.point("s0"), { left: (a.x + 6) * 2, top: (a.y + 4) * 2 });
+    assert.equal(room.pick((a.x + 12) * 1, (a.y + 16) * 1)?.session, "s0", "setScale(1) の後の当たりが ×1 でない");
+    assert.equal(room.pick((a.x + 12) * 1.5 + 40, (a.y + 16) * 1.5 + 40)?.session ?? null, null, "setScale(1) の後も ×1.5 の座標で当たる");
+    assert.deepEqual(room.point("s0"), { left: (a.x + 12) * 1, top: (a.y + 8) * 1 });
   });
   // 近い人が勝つ（隣り合う机の 2 人の間を押す）・退場中の人は半径の中でも当てない
-  await withRoom({}, (room) => {
+  await withRoom({ scale: 1.5 }, (room) => {
     room.draw({ agents: [who(0), who(1)] }, [], 0);
     const [s0, s1] = ["s0", "s1"].map((key) => room.actors().find((x) => x.key === key));
     assert.equal(s0.y, s1.y, "前提: 同じ段の机に並んでいる");
     const [l, r] = s0.x < s1.x ? [s0, s1] : [s1, s0];
-    const gapL = (l.x + PX_CELL_W) * 3, gapR = r.x * 3, y = (l.y + 8) * 3;
+    const gapL = (l.x + PX_CELL_W) * 1.5, gapR = r.x * 1.5, y = (l.y + 16) * 1.5;
     assert.ok(gapR - gapL > 4, "前提: 2 人の間に隙間がある");
     assert.equal(room.pick(gapL + 1, y)?.session, l.session, "左の人の縁の近くで右の人が当たった");
     assert.equal(room.pick(gapR - 1, y)?.session, r.session, "右の人の縁の近くで左の人が当たった");
@@ -1141,7 +1158,7 @@ test("当たり（P4-2a）: 最寄りのロボ・半径は PICK_RADIUS_PX（CSS 
     const leaving = room.actors().find((x) => x.key === "s1");
     if (leaving) {
       assert.equal(leaving.leaving, true);
-      assert.notEqual(room.pick((leaving.x + 6) * 3, (leaving.y + 8) * 3)?.session, "s1", "退場中の人が当たった");
+      assert.notEqual(room.pick((leaving.x + 12) * 1.5, (leaving.y + 16) * 1.5)?.session, "s1", "退場中の人が当たった");
     }
   });
 });
@@ -1203,7 +1220,7 @@ test("部屋の draw: 挨拶は受けた次の描画から 0.9 秒・万歳と�
     assert.equal(room.setGreet("nobody"), false, "居ない人の挨拶を受けた");
     assert.equal(room.setGreet("s0"), true);
     const S = room.stats().scale;
-    const spriteY = () => main.ctx.log.filter((e) => e[0] === "img" && e[2] === before.x * S && e[1].height === 16 * S)
+    const spriteY = () => main.ctx.log.filter((e) => e[0] === "img" && e[2] === before.x * S && e[1].height === PX_CELL_H * S)
       .map((e) => e[3] / S);
     room.draw(w, [], 41);
     assert.equal(room1(room, "s0").kind, "greet");
@@ -1212,7 +1229,7 @@ test("部屋の draw: 挨拶は受けた次の描画から 0.9 秒・万歳と�
     assert.equal(room.stats().greeting, 1);
     room.draw(w, [], 41 + 2 / 6);                        // 0.33 秒: 待機のコマ・1px 跳ねる
     assert.equal(room1(room, "s0").cell, "idle0");
-    assert.deepEqual(spriteY(), [before.y - 1], "跳ねの間に 1px 上へ貼っていない");
+    assert.deepEqual(spriteY(), [before.y - 2], "跳ねの間に 1px 上へ貼っていない");
     const now = room.actors().find((a) => a.key === "s0");
     assert.deepEqual([now.x, now.y], [before.x, before.y], "挨拶で drawn の座標が動いた（当たり・名札がずれる）");
     room.draw(w, [], 41 + 2 / 6);                        // 同じ t の描き直しは冪等
@@ -1343,8 +1360,8 @@ test("部屋の draw: 席に座って打鍵・考え中の人の画面は live �
     const S = room.stats().scale;
     const a0 = room.actors().find((a) => a.key === "s0");
     const desk = DESKS[a0.seat];
-    const imgs = main.ctx.log.filter((e) => e[0] === "img" && e[1].width === 10 * S && e[1].height === 4 * S);
-    assert.ok(imgs.every((e) => DESKS.some((d) => e[2] === (d.x + 19) * S && e[3] === (d.y - 8) * S)), "画面のタイルがモニタの画面の外に貼られた");
+    const imgs = main.ctx.log.filter((e) => e[0] === "img" && e[1].width === 20 * S && e[1].height === 8 * S);
+    assert.ok(imgs.every((e) => DESKS.some((d) => e[2] === (d.x + 38) * S && e[3] === (d.y - 16) * S)), "画面のタイルがモニタの画面の外に貼られた");
     assert.ok(desk);
   });
   await withRoom({ frozen: () => true }, (room) => {
@@ -1463,7 +1480,7 @@ test("部屋の draw（R103-6）: 仕事の 3 種の小物と赤い紙を実際�
   const { DESKS } = await import("../ui/core/pxroom.js");
   const { TILE_PALETTE, RAMP: COLORS } = await import("../ui/cockpit/palette.js");
   const red = { ...TILE_PALETTE, r: COLORS.red[1], s: COLORS.red[2], t: COLORS.red[3] };
-  await withRoom({ frozen: () => true, keepPrev: false }, async (room, main) => {
+  await withRoom({ scale: 1, frozen: () => true, keepPrev: false }, async (room, main) => {
     const S = room.stats().scale;
     const plain = { agents: [who(0)] };
     room.draw(plain, [], 0);
@@ -1475,7 +1492,7 @@ test("部屋の draw（R103-6）: 仕事の 3 種の小物と赤い紙を実際�
       room.draw(world, [], 0);
       const copies = await bandTiles(room, main, tile);
       assert.equal(copies.length, 1, `${tile}: 仕事のタイルを机に 1 枚焼いていない`);
-      assert.ok(copies[0].x >= desk.x && copies[0].x < desk.x + 30 && copies[0].y >= desk.y - 9 && copies[0].y <= desk.y,
+      assert.ok(copies[0].x >= desk.x && copies[0].x < desk.x + 60 && copies[0].y >= desk.y - 18 && copies[0].y <= desk.y,
         `${tile}: 小物がその人の机の上にない（${JSON.stringify(copies[0])}）`);
       assert.equal(room.stats().deskItems, 1);
       assert.equal(room.stats().errorNotes, 0);
@@ -1496,7 +1513,7 @@ test("部屋の draw（R103-6）: 仕事の 3 種の小物と赤い紙を実際�
     assert.equal(room.stats().fgBakes, fg + 1, "同じ席で err が届いても段を焼き直さない");
     const papers = await bandTiles(room, main, "errorNote", red);
     assert.equal(papers.length, 1, "赤い紙の生成タイルを 1 枚焼いていない");
-    assert.ok(papers[0].x >= desk.x && papers[0].x < desk.x + 30 && papers[0].y >= desk.y - 3 && papers[0].y < desk.y + 4,
+    assert.ok(papers[0].x >= desk.x && papers[0].x < desk.x + 60 && papers[0].y >= desk.y - 6 && papers[0].y < desk.y + 8,
       "赤い紙がその人の机にない");
     const errorPicture = logical(main.ctx.log, S);
     fg = room.stats().fgBakes;
@@ -1513,9 +1530,9 @@ test("部屋の draw（R103-6）: 仕事の 3 種の小物と赤い紙を実際�
 
 test("部屋の draw（R103-6）: 会議室の本人に助手を 0/1/3/3 体添え、人数・名札・当たりに足さない", async () => {
   const { TILE_PALETTE, RAMP: COLORS } = await import("../ui/cockpit/palette.js");
-  const colors = { ...TILE_PALETTE, e: COLORS.bot[0], f: COLORS.bot[1], g: COLORS.bot[2], h: COLORS.bot[3] };
+  const colors = { ...TILE_PALETTE, e: COLORS.bot[1], f: COLORS.bot[2], g: COLORS.bot[3], h: COLORS.bot[6] };
   const dots = await tileDots("assistant", colors);
-  await withRoom({ frozen: () => true, keepPrev: false }, (room, main) => {
+  await withRoom({ scale: 1, frozen: () => true, keepPrev: false }, (room, main) => {
     const S = room.stats().scale;
     const world = (minionsLive) => ({ agents: [who(0, { zone: "meeting", minionsLive })] });
     room.draw(world(0), [], 0);
@@ -1523,7 +1540,7 @@ test("部屋の draw（R103-6）: 会議室の本人に助手を 0/1/3/3 体添�
     assert.equal(persons[0].zone, "meeting", "前提: 本人が会議室にいない");
     const samplePicks = () => {
       const got = [];
-      for (let y = 0; y < 160; y += 5) for (let x = 0; x < 184; x += 5) got.push(room.pick(x * S, y * S)?.session || null);
+      for (let y = 0; y < GRID_P4.h; y += 10) for (let x = 0; x < GRID_P4.w; x += 10) got.push(room.pick(x * S, y * S)?.session || null);
       return got;
     };
     const picks = samplePicks();
@@ -1545,7 +1562,7 @@ test("部屋の draw（R103-6）: 会議室の本人に助手を 0/1/3/3 体添�
           `${name}: 生成タイルの助手と違うドットを貼った`);
         assert.ok(Number.isInteger(x / S) && Number.isInteger(y / S), `${name}: 整数の位置でない`);
         const a = persons[0];
-        assert.ok(Math.abs(x / S - a.x) <= PX_CELL_W + 5 && Math.abs(y / S - a.y) <= PX_CELL_H,
+        assert.ok(Math.abs(x / S - a.x) <= PX_CELL_W + 10 && Math.abs(y / S - a.y) <= PX_CELL_H,
           `${name}: 会議室の本人の脇にいない`);
         // 12×16 のセルの端は透明。矩形の交差ではなく本人の不透明なドットへの重なりを見る。
         const body = new Set();
@@ -1566,14 +1583,14 @@ test("部屋の draw（R103-6）: 席を予約して会議室へ行った本人�
   const { DESKS } = await import("../ui/core/pxroom.js");
   const { TILE_PALETTE, RAMP: COLORS } = await import("../ui/cockpit/palette.js");
   const red = { ...TILE_PALETTE, r: COLORS.red[1], s: COLORS.red[2], t: COLORS.red[3] };
-  await withRoom({ frozen: () => true }, async (room, main) => {
+  await withRoom({ scale: 1, frozen: () => true }, async (room, main) => {
     room.draw({ agents: [who(0, workProps(0))] }, [], 0);
     const desk = DESKS[room.actors()[0].seat];
     room.draw({ agents: [who(0, { ...workProps(0), zone: "meeting", minionsLive: 1 })] }, [], 1);
     assert.equal(room.actors()[0].zone, "meeting");
     assert.equal(room.stats().deskItems, 1);
     assert.equal(room.stats().assistants, 1);
-    assert.ok((await bandTiles(room, main, "deskScreen")).some((p) => p.x >= desk.x && p.x < desk.x + 30),
+    assert.ok((await bandTiles(room, main, "deskScreen")).some((p) => p.x >= desk.x && p.x < desk.x + 60),
       "会議室へ行くと予約した机の仕事の小物が消える");
     room.draw({ agents: [who(0, { ...workProps(0), zone: "meeting", minionsLive: 1,
       state: "waiting", err: { k: "api", ago: 3 } })] }, [], 2);
@@ -1641,18 +1658,18 @@ test("部屋の draw（R103-6）: 小物・赤い紙・助手を足した入退�
 
 // ── R110-S4: 歩行のテンポ（24px/秒・立ち上がり・到着の一拍・足跡の間隔）───────────────────────────
 test("足跡（R110-S4）: 間隔は歩行の 1 周（PRINT_STEP＝WALK_STRIDE＝8px）・経路の上の 8px ごとの点に置く", () => {
-  assert.equal(WALK_STRIDE, 8);
+  assert.equal(WALK_STRIDE, 16);
   assert.equal(PRINT_STEP, WALK_STRIDE, "歩幅を縮めたのに足跡の間隔を半周のままにした（足跡が詰まって帯になる）");
-  const path = planPath([153, 141], [101, 45]);
+  const path = planPath(DOOR_XY, [174, 64]);
   // 十分に歩いた後の 3 つの足跡は、経路の上で PRINT_STEP ずつ離れた点の脇（足元の中心から 1〜3px）にある
-  const t = 10 + 100 / WALK_SPEED;
+  const t = 10 + 200 / WALK_SPEED;
   const prints = footprints(path, 10, t);
   assert.equal(prints.length, PRINTS_PER_WALKER);
-  const kTop = Math.floor(100 / PRINT_STEP) - 1;
+  const kTop = Math.floor(200 / PRINT_STEP) - 1;
   prints.forEach(([x, y], i) => {
-    const p = posAt(path, 0, (kTop - i) * PRINT_STEP, 1);
+    const p = pointAtDistance(path, (kTop - i) * PRINT_STEP);
     const cx = p.x + FOOT_CENTER[0], cy = p.y + FOOT_CENTER[1];
-    assert.ok(Math.abs(x + 1 - cx) + Math.abs(y + 1 - cy) <= 3, `足跡 ${i} (${x},${y}) が経路の ${(kTop - i) * PRINT_STEP}px の点の脇にない`);
+    assert.ok(Math.abs(x + 2 - cx) + Math.abs(y + 2 - cy) <= 6, `足跡 ${i} (${x},${y}) が経路の ${(kTop - i) * PRINT_STEP}px の点の脇にない`);
   });
 });
 
@@ -1673,16 +1690,16 @@ test("部屋の draw（R110-S4）: 席の人は立ち上がり（2 刻み・1px 
       room.draw(call, [], t);
       const m = room1(room, "s1");
       const a = room.actors().find((x) => x.key === "s1");
-      assert.deepEqual([m.kind, m.cell, m.lift, m.walk], ["rise", "idle0", 1, null], `k=${k}: 立ち上がりのコマ`);
+      assert.deepEqual([m.kind, m.cell, m.lift, m.walk], ["rise", "idle0", 2, null], `k=${k}: 立ち上がりのコマ`);
       assert.deepEqual([a.x, a.y], [home.x, home.y], `k=${k}: 立ち上がりの間に drawn の座標が動いた（当たり・名札がずれる）`);
       assert.ok(a.walking && a.rising, `k=${k}: 立ち上がりの人を歩く人の旗に数えない`);
       const st = room.stats();
       assert.equal(st.walking, 1, `k=${k}: 立ち上がりを stats().walking に数えない`);
-      assert.equal(st.fps, 12, `k=${k}: 立ち上がりの間が 12fps でない`);
+      assert.equal(st.fps, 24, `k=${k}: 立ち上がりの間が 24fps でない`);
       // ロボは 1px 上・影は床（足元の行）のまま
-      const sprite = main.ctx.log.filter((e) => e[0] === "img" && e[2] === home.x * S && e[1].height === 16 * S).map((e) => e[3] / S);
-      assert.deepEqual(sprite, [home.y - 1], `k=${k}: 立ち上がりで 1px 上に貼っていない`);
-      assert.ok(main.ctx.log.some((e) => e[0] === "fill" && e[1] === (home.x + 3) * S && e[2] === (home.y + 16) * S && e[6] === 0.55),
+      const sprite = main.ctx.log.filter((e) => e[0] === "img" && e[2] === home.x * S && e[1].height === PX_CELL_H * S).map((e) => e[3] / S);
+      assert.deepEqual(sprite, [home.y - 2], `k=${k}: 立ち上がりで 1px 上に貼っていない`);
+      assert.ok(main.ctx.log.some((e) => e[0] === "fill" && e[1] === (home.x + 6) * S && e[2] === (home.y + 32) * S && e[6] === 0.55),
         `k=${k}: 影が床（足元の行）に無い`);
       assert.equal(room.setGreet("s1"), false, `k=${k}: 立ち上がっている人の挨拶を受けた（手を振らないのに受けた）`);
       assert.ok(!room.layers().some((l) => l.startsWith("print:s1")), "立ち上がりの間に足跡");
@@ -1860,7 +1877,8 @@ test("用事（R110-S5）: 同時に出るのは 2 人まで・散歩と合わ�
       tooling(0, at ? "Read" : "Edit"), tooling(1, at ? "Read" : "Edit"), tooling(2, at ? "WebFetch" : "Edit"),
       tooling(3, at ? "WebFetch" : "Edit"), tooling(4, at ? "TodoWrite" : "Edit"), tooling(5, at ? "TodoWrite" : "Edit"),
       ...strollIdx.map((i) => who(i, { state: "waiting", kind: "said", age: 300 })),
-      tooling(909, at ? "Read" : "Edit"),                                                        // 10 人目＝standby
+      ...[906, 907, 908].map((i) => tooling(i, "Edit")),
+      tooling(909, at ? "Read" : "Edit"),                                                        // 13 人目＝standby
       tooling(910, at ? "Read" : "Edit", { attention: true, state: "waiting", question: "q" }),  // ❗＝受付
       tooling(911, at ? "Read" : "Edit", { zone: "meeting", minions: 1 }),                       // 会議室
       tooling(912, at ? "Read" : "Edit", { state: "resting" }),                                  // 休憩
@@ -1882,7 +1900,7 @@ test("用事（R110-S5）: 同時に出るのは 2 人まで・散歩と合わ�
       const names = marks.filter((m) => m.errand).map((m) => m.errand);
       assert.equal(new Set(names).size, names.length, `t=${t.toFixed(2)}: 同じ行き先に 2 人（${names}）`);
       for (const m of marks) if (never.has(m.key)) assert.equal(m.errand, null, `t=${t.toFixed(2)}: ${m.key}（${m.zone}）が用事に出た`);
-      assert.ok(marks.some((m) => m.key === "s909" && m.zone === "standby"), "前提: 10 人目が standby");
+      assert.ok(marks.some((m) => m.key === "s909" && m.zone === "standby"), "前提: 13 人目が standby");
     });
     assert.equal(strolledBefore, 3, "前提: 道具を替える前に 3 人が散歩に出ていない（散歩の上限の門が空振り）");
     assert.equal(maxErr, ERRAND.maxAway, "前提: 用事が上限まで出ない（門が空振り）");
@@ -2072,7 +2090,7 @@ test("職業の小道具（R110-S2）: 頭（か胸）に別タイルで重ね�
   const names = { video: "動画編集部", design: "デザイン室", audio: "音声書き起こし", support: "広報", writer: "ブログ",
     research: "リサーチ室", infra: "インフラ構築", finance: "経理", ops: "運用ボット", dev: "開発", generic: "こんにちは" };
   const world = { agents: Object.values(names).map((name, i) => who(i, { name })) };
-  await withRoom({ frozen: () => true, keepPrev: false }, (room, main) => {
+  await withRoom({ scale: 1, frozen: () => true, keepPrev: false }, (room, main) => {
     room.draw(world, [], 0);
     const S = room.stats().scale;
     const L = room.layers();
@@ -2128,25 +2146,25 @@ test("職業の小道具（R110-S2）: 頭（か胸）に別タイルで重ね�
     room.draw(w, [], 21 + 2 / 6);
     room.draw(w, [], 21 + 2 / 6 + 2 / 6);
     const m = room.marks().find((x) => x.key === "s1");
-    assert.equal(m.lift, 1, "前提: 挨拶の跳ねの間");
-    assert.equal(m.propAt.y, topPropAt({ x: m.x, y: m.y }, "video", PX_CELLS[m.vendor][m.cell]).y - 1, "挨拶の跳ねで小道具が上がらない");
+    assert.equal(m.lift, 2, "前提: 挨拶の跳ねの間");
+    assert.equal(m.propAt.y, topPropAt({ x: m.x, y: m.y }, "video", PX_CELLS[m.vendor][m.cell]).y - 2, "挨拶の跳ねで小道具が上がらない");
   });
 });
 
 test("職業の机の小物（R110-S2）: 動画＝タイムライン・書く人と文字起こし＝紙の束・デザイン＝パレットを天板の右に焼く・dev と該当なしは無し", async () => {
-  for (const [name, tile, h] of [["動画編集部", "deskTimeline", 6], ["ブログ", "deskStack", 6], ["音声書き起こし", "deskStack", 6],
-    ["デザイン室", "deskBrush", 3]]) {
-    await withRoom({ frozen: () => true, keepPrev: false }, async (room, main) => {
+  for (const [name, tile, h] of [["動画編集部", "deskTimeline", 12], ["ブログ", "deskStack", 12], ["音声書き起こし", "deskStack", 12],
+    ["デザイン室", "deskBrush", 6]]) {
+    await withRoom({ scale: 1, frozen: () => true, keepPrev: false }, async (room, main) => {
       room.draw({ agents: [who(0, { name })] }, [], 0);
       const desk = DESKS_R[room.actors()[0].seat];
       const copies = await bandTiles(room, main, tile);
       assert.equal(copies.length, 1, `${name}: ${tile} を机に 1 枚焼いていない`);
       // 天板の右・ロボの右隣（机の x+17）・下端は天板の行 3
-      assert.deepEqual([copies[0].x, copies[0].y + h - 1], [desk.x + 17, desk.y + 3], `${name}: ${tile} の置き場所（机 ${desk.x},${desk.y}）`);
+      assert.deepEqual([copies[0].x, copies[0].y + h - 2], [desk.x + 34, desk.y + 6], `${name}: ${tile} の置き場所（机 ${desk.x},${desk.y}）`);
       assert.equal(TOP_DESK_TILES[room.marks()[0].prop], tile);
     });
   }
-  await withRoom({ frozen: () => true, keepPrev: false }, async (room, main) => {
+  await withRoom({ scale: 1, frozen: () => true, keepPrev: false }, async (room, main) => {
     room.draw({ agents: [who(0, { name: "開発" }), who(1, { name: "こんにちは" })] }, [], 0);
     for (const tile of ["deskTimeline", "deskStack", "deskBrush"]) {
       assert.equal((await bandTiles(room, main, tile)).length, 0, `dev・該当なしの机に ${tile}`);
@@ -2238,5 +2256,199 @@ test("drawCalls（R110）: 26 人全員に小道具・助手・机の画面・�
     assert.equal(room.stats().missingTiles, 0);
     assert.equal(room.stats().unreachable, 0);
     console.log(`# R110 drawCalls の山 = ${peak}（上限 ${DRAW_CALL_LIMIT}）`);
+  });
+});
+
+test("R138 まばたきは各ベンダーのバイザー上の両目の上端から2行だけを覆う", async () => {
+  const { PALETTE } = await import("../ui/cockpit/palette.js");
+  await withRoom({ scale: 1 }, (room, main) => {
+    const vendors = ["claude", "codex", "openclaw", "bot"];
+    const world = { agents: vendors.map((vendor, i) => who(i, { vendor })) };
+    const seen = new Set();
+    const S = room.stats().scale;
+    for (let k = 0; k < 8 * 6; k += 1) {
+      room.draw(world, [], k / 6);
+      for (const a of room.actors().filter((p) => p.blink)) {
+        const img = main.ctx.log.find((e) => e[0] === "img" && e[2] === a.x * S && e[3] === a.y * S && e[1].height === PX_CELL_H * S)[1];
+        const rows = PX_CELLS[a.vendor][a.cell];
+        const count = rows.join("").replaceAll(".", "").length;
+        const overlay = img.ctx.log.slice(count);
+        const brow = rows.findIndex((row) => row.split("w").length === 3);
+        assert.ok(brow >= 0 && brow < PX_CELL_H / 2, a.vendor);
+        const eyes = [rows[brow].indexOf("w"), rows[brow].lastIndexOf("w")];
+        assert.deepEqual(overlay.map((e) => e[1] / S), eyes);
+        for (const e of overlay) {
+          const x = e[1] / S, width = e[3] / S;
+          assert.equal(e[2] / S, brow);
+          assert.ok(width >= 3 && width <= 4);
+          assert.equal(rows[brow].slice(x, x + width), "w" + "a".repeat(width - 1));
+          assert.notEqual(rows[brow][x + width], "a");
+          assert.equal(rows[brow + 1].slice(x, x + width), "a".repeat(width));
+          assert.deepEqual(e.slice(4, 6), [2 * S, PALETTE.o]);
+        }
+        seen.add(a.vendor);
+      }
+    }
+    assert.deepEqual([...seen].sort(), vendors.sort());
+  });
+});
+
+test("R138 確認待ちの印・横揺れと停止中の疑問符を描く。固定時刻では従来の印", async () => {
+  const world = { agents: [
+    who(0, { attention: true, question: "q", age: 119 }),
+    who(1, { attention: true, question: "q", age: 120 }),
+    who(2, { attention: true, ask: { kind: "permission", min: 5 }, age: 1 }),
+    who(3, { state: "waiting", kind: "tool" }),
+    who(4, { state: "waiting", approvalMin: 6, stuckTool: "Bash" }),
+  ] };
+  let still = false;
+  await withRoom({ scale: 1, frozen: () => still }, (room, main) => {
+    const S = room.stats().scale;
+    const offsets = new Set();
+    for (let k = 0; k < 12; k += 1) {
+      room.draw(world, [], k / 6);
+      assertSprites(room, main, "長い確認待ち");
+      for (let i = 0; i < 3; i += 1) {
+        const m = room1(room, "s" + i);
+        const a = room.actors().find((p) => p.key === m.key);
+        const at = m.markAt;
+        assert.equal(at.copies || 1, i === 0 ? 1 : 2);
+        const img = main.ctx.log.find((e) => e[0] === "img" && e[2] === at.x * S && e[3] === at.y * S && e[1].height === 14 * S)[1];
+        assert.equal(img.width, (i === 0 ? 6 : 14) * S);
+        const ink = i === 2 ? RAMP.amber[3] : RAMP.signal[3];
+        const strokes = img.ctx.log.filter((e) => e[0] === "fill" && e[2] === 0 && e[5] === ink);
+        assert.deepEqual(strokes.map((e) => e[1] / S), i === 0 ? [2, 3] : [2, 3, 10, 11]);
+        if (i === 2) offsets.add(a.sway);
+        else assert.equal(a.sway, 0);
+      }
+      assert.equal(room1(room, "s3").markTile, "markQuestion");
+      assert.equal(room1(room, "s4").markTile, "markQuestion");
+      assert.equal(room.stats().fps, 6);
+    }
+    assert.deepEqual([...offsets].sort(), [-2, 0, 2]);
+    still = true;
+    room.draw(world, [], 40);
+    assert.equal(room1(room, "s3").markTile, "markWarn");
+    assert.equal(room1(room, "s4").markTile, "markCall");
+    for (const a of room.actors().filter((p) => p.attention)) {
+      assert.equal(a.cell, "raise0");
+      assert.equal(a.sway, 0);
+      assert.equal(room1(room, a.key).markAt.w, 6);
+    }
+  });
+});
+
+test("部屋の色を切り替えると、モデルの灯と殻が同じコマに乗り、プロジェクトの全画素に戻せる", async () => {
+  const { default: tools } = await import("../ui/core/tools.json", { with: { type: "json" } });
+  const { ROBOT_COLORS } = await import("../ui/core/robot.js");
+  const { dimTint, PALETTE } = await import("../ui/cockpit/palette.js");
+  const { headTopRow } = await import("../ui/core/pxtop.js");
+  await withRoom({ scale: 1, frozen: () => true }, (room, main) => {
+    const models = tools.find((t) => t.id === "codex").models;
+    const agents = [who(0, { vendor: "antigravity", model: models[0].id })];
+    const draw = () => {
+      room.draw({ agents }, [], 1);
+      const actor = room.actors()[0], rows = PX_CELLS[actor.vendor][actor.cell];
+      const img = main.ctx.log.filter((e) => e[0] === "img")[room.layers().indexOf("person:s0")][1];
+      const pixels = new Map();
+      for (const [, x, y, w, h, color] of img.ctx.log) {
+        for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) pixels.set(`${x + i},${y + j}`, color);
+      }
+      return { actor, rows, pixels };
+    };
+    const countLights = ({ rows, pixels }) => [...pixels.entries()].filter(([xy, color]) =>
+      xy.endsWith("," + (headTopRow(rows, 2) + 1)) && color === RAMP.amber[3]).length;
+    const first = draw();
+    assert.ok([...first.pixels.values()].includes(ROBOT_COLORS.gemini));
+    assert.equal(countLights(first), 6);
+    agents[0].model = models.at(-1).id;
+    assert.equal(countLights(draw()), 2);
+    room.setColorMode("project");
+    const { actor, rows, pixels } = draw();
+    const palette = { ...PALETTE, a: actor.tint, c: dimTint(actor.tint) };
+    rows.forEach((row, y) => [...row].forEach((ch, x) => {
+      assert.equal(pixels.get(`${actor.flip ? row.length - 1 - x : x},${y}`), palette[ch]);
+    }));
+    room.setColorMode("vendor");
+    agents[0].model = models[0].id;
+    assert.deepEqual(draw().pixels, first.pixels);
+  });
+});
+
+test("成功の仕草を同じ時刻に描き直せる。終えたら同じ証拠の紙を運ぶ", async () => {
+  await withRoom({}, (room) => {
+    const world = { generatedAt: 900, agents: [tooling(0, "Edit")] };
+    room.draw(world, [], 38);
+    room.draw(world, [], 39);
+    const event = { generatedAt: 1000, agents: [tooling(0, "Edit", { evidence: { kind: "committed", ago: 1 } })] };
+    for (const t of [40, 40, 40.5, 41.1]) {
+      room.draw(event, [], t);
+      assert.equal(room.actors()[0].cell, "done0");
+      assert.ok(room.layers().includes("spark:s0"));
+      assert.equal(room.actors()[0].walking, false);
+    }
+    room.draw(event, [], 41.3);
+    assert.ok(!room.layers().includes("spark:s0"));
+    assert.equal(room.actors()[0].errand, "counter");
+  });
+});
+
+test("朝に人が扉から机へ歩いても、手前の段の焼き直しは席が埋まった 1 回だけ（座った時に焼き直さない）・湯気は座ってから", async () => {
+  // 朝のマグを「座った姿」で決めていた間は、人が席に着いた刻みにもう 1 回焼き直していた（朝だけ・cockpit_smoke の
+  // 「歩いている窓でも手前の段を焼き直さない」が朝の全体の検査でだけ赤＝2026-12-06）。時計に頼らずここで数える。
+  const { DESKS } = await import("../ui/core/pxroom.js");
+  await withRoom({}, async (room, main) => {
+    const morning = { month: 12, lightStage: "morning", coffee: true };
+    const base = [who(0), who(1)];
+    room.draw({ agents: base }, [], 0, morning);         // 最初の世界（baseline＝誰も歩かない）
+    const start = room.stats().fgBakes;
+    const deskMugs = async () => (await bandTiles(room, main, "mug")).filter((m) => m.layer.startsWith("band:desk"));
+    const onDesk = (desk) => (m) => m.x >= desk.x && m.x < desk.x + 60 && Math.abs(m.y - desk.y) <= 8;
+    const mugsBefore = await deskMugs();
+    let walked = 0, steamWhileWalking = 0, bakesAfterArrive = null, mugWhileWalking = null;
+    for (let k = 0; k <= 24 * 14; k += 1) {
+      const t = 1 + k / 24;
+      room.draw({ agents: [...base, who(2)] }, [], t, morning);
+      const s2 = room.marks().find((m) => m.key === "s2");
+      const seat = room.actors().find((a) => a.key === "s2")?.seat;
+      if (s2.walk) {
+        walked += 1;
+        if (room.layers().includes(`steam:${seat}`)) steamWhileWalking += 1;
+        if (walked === 12) {   // 歩いている途中の 1 コマ: 割り当て先の机に、もうマグが焼いてある（座ってから焼くと湯気だけが先に出る）
+          assert.ok(!mugsBefore.some(onDesk(DESKS[seat])), "前提: 来る前からその机にマグが在る（別の席で試す）");
+          mugWhileWalking = (await deskMugs()).some(onDesk(DESKS[seat]));
+        }
+      }
+      assert.equal(room.stats().fgBakes, start + 1, `t=${t.toFixed(3)}: 席が埋まった 1 回のほかに手前の段を焼き直した（朝のマグ）`);
+      if (!s2.walk && walked) bakesAfterArrive = room.stats().fgBakes;
+    }
+    assert.ok(walked > 24, `前提: s2 が歩いていない（歩いたコマ ${walked}）`);
+    assert.equal(steamWhileWalking, 0, "歩いている間に、その人の机から湯気が出た");
+    assert.equal(mugWhileWalking, true, "歩いている間に、割り当て先の机へマグが焼いていない（席が埋まった時に置く）");
+    assert.equal(bakesAfterArrive, start + 1, "着いた後に手前の段を焼き直した");
+    const seat = room.actors().find((a) => a.key === "s2").seat;
+    assert.ok(room.layers().includes(`steam:${seat}`), "座った後に湯気が出ない");
+  });
+});
+
+test("22人の朝は着席した机にだけ湯気。固定時刻の見本はマグと飾りを残す", async () => {
+  let stopped = false;
+  await withRoom({ frozen: () => stopped, scale: 1 }, async (room, main) => {
+    const world = { agents: Array.from({ length: 22 }, (_, i) => who(i, i < 12 ? {} : { zone: "wait", wait: { k: "idle" } })) };
+    const morning = { month: 12, lightStage: "morning", coffee: true };
+    room.draw(world, [], 10, morning);
+    const countSteam = () => room.layers().filter((l) => l.startsWith("steam:")).length;
+    assert.equal(countSteam(), 12);
+    const mugs = await bandTiles(room, main, "mug");
+    assert.equal(mugs.filter((m) => m.layer.startsWith("band:desk")).length, 12);
+    assert.ok(room.stats().drawCalls <= 300);
+    const decorated = main.ctx.log.find((e) => e[0] === "img")[1];
+    stopped = true;
+    room.draw(world, [], 20, morning);
+    assert.equal(countSteam(), 0);
+    assert.equal(main.ctx.log.find((e) => e[0] === "img")[1], decorated);
+    room.draw(world, [], 20);
+    assert.notEqual(main.ctx.log.find((e) => e[0] === "img")[1], decorated);
+    assert.equal((await bandTiles(room, main, "mug")).filter((m) => m.layer.startsWith("band:desk")).length, 2);
   });
 });

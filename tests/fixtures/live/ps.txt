@@ -1,0 +1,69 @@
+    1     0 ??       Sun Dec 17 03:01:44 2000     /sbin/launchd
+  100   108 ttys001  Fri Dec 29 18:12:35 2000     /bin/zsh
+  101   100 ttys001  Fri Dec 29 18:12:35 2000     /fixture/bin/claude -n --remote-control
+  102     1 ??       Sun Dec 17 03:02:43 2000     /Applications/Zed.app/Contents/MacOS/zed
+  103   108 ttys002  Sat Dec 30 07:22:02 2000     /bin/zsh
+  104   103 ttys002  Sat Dec 30 07:22:02 2000     /fixture/bin/claude -n --remote-control
+  105   108 ttys003  Fri Dec 29 22:07:29 2000     /bin/zsh
+  106   105 ttys003  Fri Dec 29 22:07:29 2000     /fixture/bin/claude -n --remote-control
+  107   127 ??       Sun Dec 31 05:44:19 2000     /fixture/bin/claude.exe --chrome-native-host
+  108     1 ??       Sat Dec 23 05:13:16 2000     /opt/homebrew/bin/tmux
+  109   102 ttys004  Thu Dec 28 18:12:47 2000     /usr/bin/login
+  110   109 ttys004  Thu Dec 28 18:12:47 2000     -zsh
+  111   110 ttys004  Thu Dec 28 18:12:49 2000     /opt/homebrew/bin/tmux
+  112   108 ttys005  Sun Dec 31 21:51:06 2000     /bin/zsh
+  113   112 ttys005  Sun Dec 31 21:51:06 2000     /fixture/bin/claude -n --remote-control
+  114   108 ttys006  Sun Dec 31 05:55:14 2000     /bin/zsh
+  115   114 ttys006  Sun Dec 31 05:55:14 2000     /fixture/bin/claude -n --remote-control --model --permission-mode
+  116   108 ttys007  Thu Dec 28 18:13:26 2000     /bin/zsh
+  117   116 ttys007  Thu Dec 28 18:13:26 2000     /fixture/bin/claude -n --resume --remote-control
+  118     1 ??       Sun Dec 17 11:02:49 2000     /opt/homebrew/bin/tmux
+  119   158 ??       Sun Dec 31 04:47:27 2000     /fixture/bin/proc1
+  120   119 ??       Sun Dec 31 04:47:27 2000     /fixture/bin/App Support/claude --output-format --verbose --input-format --model --permission-prompt-tool --allowedTools --disallowedTools --setting-sources --permission-mode --include-partial-messages --replay-user-messages --settings
+  121   108 ttys008  Fri Dec 29 09:00:22 2000     /bin/zsh
+  122   121 ttys008  Fri Dec 29 09:00:22 2000     /fixture/bin/claude -n --resume --remote-control
+  123   108 ttys009  Fri Dec 29 20:36:54 2000     /bin/zsh
+  124   123 ttys009  Fri Dec 29 20:36:54 2000     /fixture/bin/claude -n --remote-control
+  125   108 ttys010  Thu Dec 28 18:15:07 2000     /bin/zsh
+  126   125 ttys010  Thu Dec 28 18:15:07 2000     /fixture/bin/claude -n --resume --remote-control
+  127     1 ??       Sat Dec 23 05:16:55 2000     /fixture/bin/proc2
+  128   127 ??       Sat Dec 23 05:16:57 2000     /fixture/bin/claude.exe --chrome-native-host
+  129   127 ??       Sat Dec 23 05:16:57 2000     /fixture/bin/claude.exe --chrome-native-host
+  130   108 ttys011  Sat Dec 30 06:32:37 2000     /bin/zsh
+  131   130 ttys011  Sat Dec 30 06:32:37 2000     /fixture/bin/claude -n --remote-control --model --permission-mode
+  132   108 ttys012  Sun Dec 31 07:59:32 2000     /bin/zsh
+  133   132 ttys012  Sun Dec 31 07:59:32 2000     /fixture/bin/claude -n --remote-control
+  134   108 ttys013  Sun Dec 31 23:58:03 2000     /bin/zsh
+  135   134 ttys013  Sun Dec 31 23:58:03 2000     /fixture/bin/claude -n --remote-control
+  136   108 ttys014  Sun Dec 31 19:28:29 2000     /bin/zsh
+  137   136 ttys014  Sun Dec 31 19:28:29 2000     /fixture/bin/claude -n --remote-control
+  138   108 ttys015  Sat Dec 30 04:03:56 2000     /bin/zsh
+  139   138 ttys015  Sat Dec 30 04:03:57 2000     /fixture/bin/claude -n --remote-control
+  140   158 ??       Sun Dec 31 21:01:34 2000     /fixture/bin/proc1
+  141   140 ??       Sun Dec 31 21:01:34 2000     /fixture/bin/App Support/claude --output-format --verbose --input-format --model --permission-prompt-tool --allowedTools --disallowedTools --setting-sources --permission-mode --include-partial-messages --replay-user-messages --settings
+  142     1 ??       Sat Dec 30 04:33:58 2000     /opt/homebrew/bin/tmux
+  143   108 ttys016  Sun Dec 31 07:24:01 2000     /bin/zsh
+  144   143 ttys016  Sun Dec 31 07:24:01 2000     /fixture/bin/claude -n --remote-control
+  145   108 ttys017  Fri Dec 29 09:18:07 2000     /bin/zsh
+  146   145 ttys017  Fri Dec 29 09:18:08 2000     /fixture/bin/claude -n --remote-control
+  147   118 ttys018  Sun Dec 31 04:41:51 2000     /bin/bash
+  148   147 ttys018  Sun Dec 31 04:41:51 2000     /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  149   118 ttys019  Sun Dec 31 04:41:52 2000     /bin/bash
+  150   149 ttys019  Sun Dec 31 04:41:52 2000     /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  151   118 ttys020  Sun Dec 31 04:41:52 2000     /bin/bash
+  152   151 ttys020  Sun Dec 31 04:41:52 2000     /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  153   118 ttys021  Sun Dec 31 04:41:52 2000     /bin/bash
+  154   153 ttys021  Sun Dec 31 04:41:52 2000     /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  155   118 ttys022  Sun Dec 31 05:38:43 2000     /bin/bash
+  156   155 ttys022  Sun Dec 31 05:38:43 2000     /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  158     1 ??       Fri Dec 29 18:09:53 2000     /Applications/App1.app/Contents/MacOS/app1
+  159   108 ttys023  Sun Dec 31 06:00:03 2000     /bin/zsh
+  160   159 ttys023  Sun Dec 31 06:00:03 2000     /fixture/bin/claude -n --remote-control --model --permission-mode
+  161   108 ttys024  Fri Dec 29 06:39:50 2000     /bin/zsh
+  162   161 ttys024  Fri Dec 29 06:39:50 2000     /fixture/bin/claude -n --remote-control
+  163   108 ttys025  Sat Dec 30 09:07:30 2000     /bin/zsh
+  164   163 ttys025  Sat Dec 30 09:07:30 2000     /fixture/bin/claude -n --remote-control
+  165   108 ttys026  Sun Dec 31 21:48:12 2000     /bin/zsh
+  166   165 ttys026  Sun Dec 31 21:48:12 2000     /fixture/bin/claude -n --remote-control
+  167   108 ttys027  Sun Dec 31 05:43:19 2000     /bin/zsh
+  168   167 ttys027  Sun Dec 31 05:43:19 2000     /fixture/bin/claude -n --remote-control --model --permission-mode

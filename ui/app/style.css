@@ -145,39 +145,67 @@
 .ui-app .app-search input { min-width: 0; width: 100%; padding: 0; border: 0; background: transparent; outline: none; font-size: 14px; }
 .ui-app .app-search input::placeholder { color: var(--a-ink-faint); }
 .ui-app .app-session-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; scrollbar-gutter: stable; }
-.ui-app .app-session-scroll h2 { padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--a-ink-faint); overflow-wrap: anywhere; }
-.ui-app .app-your-turn { margin-bottom: 14px; }
-.ui-app .app-your-turn h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--a-attn); }
-.ui-app #app-your-count { display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--a-attn); color: var(--a-surface); font-size: 12px; font-variant-numeric: tabular-nums; }
-/* R123: 待っている人が 0 のときは注意の色を使わない（0 を朱で叫ばない） */
-.ui-app .app-your-turn.is-empty h2 { color: var(--a-ink-faint); }
-.ui-app .app-your-turn.is-empty #app-your-count { box-sizing: border-box; border: 1px solid var(--a-line); background: transparent; color: var(--a-ink-faint); }
-.ui-app .app-project-group + .app-project-group { margin-top: 14px; }
+.ui-app #app-project-filters { display: flex; align-items: center; gap: 4px; overflow-x: auto; padding: 4px 3px 6px; }
+.ui-app #app-project-filters button { flex: none; max-width: 82%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 28px; padding: 2px 9px; border: 1px solid var(--a-line); border-radius: 8px; background: transparent; color: var(--a-ink-soft); font-size: 12px; }
+.ui-app #app-project-filters button:hover { background: var(--a-bg); }
+.ui-app #app-project-filters button[aria-pressed="true"] { border-color: var(--a-idle); background: var(--a-surface); color: var(--a-ink); font-weight: 600; }
+.ui-app .app-folder { display: flow-root; min-width: 0; margin: 17px 2px 2px; padding: 0 3px 3px; border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-surface); }
+.ui-app .app-folder h2 { width: fit-content; max-width: calc(100% - 8px); margin: -12px 4px 0; font-size: 12px; font-weight: 650; }
+.ui-app .app-folder-tab { display: inline-flex; align-items: center; gap: 7px; max-width: 100%; min-height: 26px; padding: 3px 8px; border: 1px solid var(--a-line); border-bottom: 0; border-radius: 8px 8px 0 0; background: var(--a-surface); color: var(--a-ink); text-align: start; }
+.ui-app .app-folder-tab:hover:not([aria-disabled="true"]) { background: var(--a-bg); }
+.ui-app .app-folder-tab[aria-disabled="true"] { cursor: default; }
+.ui-app .app-folder-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 1px 7px; min-width: 0; }
+.ui-app .app-folder-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.ui-app .app-project-initial { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border: 1px solid var(--a-line); border-radius: 50%; color: var(--a-ink-soft); font-size: 11px; line-height: 1; }
+.ui-app .app-folder-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-app .app-folder-counts, .ui-app #app-your-count { color: var(--a-ink-faint); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ui-app .app-folder-chevron { flex: none; width: 6px; height: 6px; margin-inline: 2px; border: solid var(--a-ink-faint); border-width: 0 1px 1px 0; transform: rotate(-45deg); }
+.ui-app .app-folder-tab[aria-expanded="true"] .app-folder-chevron { transform: translateY(-1px) rotate(45deg); }
+.ui-app .app-your-turn:not(.is-empty) .app-folder-tab, .ui-app .app-your-turn:not(.is-empty) #app-your-count { color: var(--a-attn); }
+.ui-app .app-your-turn.is-empty .app-folder-tab { color: var(--a-ink-faint); }
+.ui-app .app-your-turn.is-empty .app-folder-chevron { visibility: hidden; }
+.ui-app .app-folder.is-turn-link { margin-top: 6px; padding: 0; border: 0; background: transparent; }
+.ui-app .is-turn-link h2 { margin: 0 8px; max-width: calc(100% - 16px); }
+.ui-app .is-turn-link .app-folder-tab { border-bottom: 1px solid var(--a-line); border-radius: 8px; }
+.ui-app .is-turn-link .app-folder-info { flex-wrap: nowrap; align-items: center; }
+.ui-app .is-turn-link .app-folder-counts { flex: none; white-space: nowrap; }
+.ui-app .is-turn-link .app-folder-chevron { display: none; }
 .ui-app .app-session-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 52px; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--a-ink); text-align: start; }
 .ui-app .app-session-row:hover { background: var(--a-bubble); }
 .ui-app .app-sidebar .app-session-row:hover { background: var(--a-line-soft); }
 .ui-app .app-session-row.is-selected, .ui-app .app-sidebar .app-session-row.is-selected { background: var(--a-selected); }
-.ui-app .app-sidebar .app-session-row.is-attention { border-color: var(--a-attn-line); background: var(--a-surface); }
-.ui-app .app-sidebar .app-session-row.is-attention.is-selected { background: var(--a-selected); }
+.ui-app .app-session-row.is-hovered, .ui-app .app-sidebar .app-session-row.is-hovered { background: var(--a-line-soft); border-color: var(--a-idle); }
+.ui-app .app-sidebar .app-session-row { padding-inline: 6px; gap: 6px; }
 .ui-app .app-row-dot { flex: none; width: 8px; height: 8px; border-radius: 999px; background: var(--a-idle); }
 .ui-app .is-working > .app-row-dot { background: var(--a-accent); }
 .ui-app .is-attention > .app-row-dot { background: var(--a-attn); }
+.ui-app .app-row-dot:not(:empty) { display: grid; place-items: center; width: auto; min-width: 18px; height: 18px; padding-inline: 3px; border: 1px solid var(--a-attn-line); background: var(--a-surface); color: var(--a-attn-ink); font-size: 11px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .ui-app .app-row-copy { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ui-app .app-row-heading { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
+.ui-app .app-row-vendor { max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--a-ink-faint); font-size: 10.5px; line-height: 1.3; }
 .ui-app .app-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 500; line-height: 1.5; }
 .ui-app .app-row-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; line-height: 1.5; color: var(--a-ink-faint); }
 .ui-app .is-attention .app-row-line { color: var(--a-attn-ink); }
 .ui-app .app-row-time { flex: none; align-self: flex-start; padding-top: 2px; color: var(--a-ink-faint); font-size: 12px; line-height: 1.5; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ui-app .app-sidebar-bottom { display: flex; flex-direction: column; flex: none; gap: 6px; padding: 12px 8px 0; border-top: 1px solid var(--a-line); }
 .ui-app .app-sidebar-bottom .app-nav-button { padding-inline: 2px; }
-.ui-app .app-usage { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 0; border: 0; background: transparent; color: var(--a-ink-soft); font-size: 12.5px; text-align: start; }
+.ui-app .app-usage { display: block; width: 100%; padding: 0; border: 0; background: transparent; color: var(--a-ink-soft); font-size: 12.5px; text-align: start; }
+.ui-app .app-usage-heading { display: flex; justify-content: space-between; gap: 6px; }
+.ui-app .app-usage-row { display: grid; gap: 2px; margin-top: 5px; font-variant-numeric: tabular-nums; }
+.ui-app .app-usage-summary b { margin-inline-end: 4px; color: var(--a-ink); }
+.ui-app .app-usage-summary > span { white-space: nowrap; }
+.ui-app .app-usage-age { color: var(--a-ink-faint); }
+.ui-app .app-usage-attention, .ui-app #app-tool-badge.app-usage-attention { color: var(--a-attn); }
 .ui-app .app-progress { height: 6px; overflow: hidden; border-radius: 999px; background: var(--a-line-soft); }
 .ui-app .app-progress > i { display: block; height: 100%; width: 0; border-radius: inherit; background: var(--a-accent); }
-.ui-app .app-sidebar .app-progress { margin-bottom: 6px; background: var(--a-line); }
+.ui-app .app-usage .app-progress { height: 3px; background: var(--a-line); }
+.ui-app .app-usage .app-progress > .app-usage-attention { background: var(--a-attn); }
 .ui-app .app-center { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--a-surface); }
 .ui-app .app-header { display: flex; flex-wrap: wrap; align-items: center; flex: none; gap: 8px 12px; min-height: 56px; padding: 10px 24px; border-bottom: 1px solid var(--a-line-soft); }
 .ui-app .app-heading { display: flex; flex: 0 1 auto; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
 .ui-app .app-heading h1 { max-width: 100%; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
 .ui-app #app-project { color: var(--a-ink-faint); font-size: 13px; overflow-wrap: anywhere; }
+.ui-app #app-tool-badge { max-width: 100%; padding: 2px 8px; border: 1px solid var(--a-line); border-radius: 999px; color: var(--a-ink-soft); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 .ui-app .app-state { display: inline-flex; align-items: center; gap: 6px; flex: none; padding: 3px 10px; border-radius: 999px; background: var(--a-bubble); color: var(--a-ink-soft); font-size: 12.5px; white-space: nowrap; }
 .ui-app .app-state::before { content: ""; display: block; width: 7px; height: 7px; border-radius: 999px; background: var(--a-idle); }
 .ui-app .app-state.is-working { background: var(--a-accent-soft); color: var(--a-accent); }
@@ -185,6 +213,18 @@
 .ui-app .app-state.is-attention { background: var(--a-bubble); color: var(--a-attn-ink); }
 .ui-app .app-state.is-attention::before { background: var(--a-attn); }
 .ui-app .app-header-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+/* R144-M3-S1c（本人の裁定 2026-11-27「宛先は本人が替える」）: 結んだ端末が新しい会話へ移った 1 行と［切り替える］（追従の時だけ出る） */
+.ui-app .app-term-moved { display: flex; flex-wrap: wrap; align-items: center; flex: none; gap: 4px 12px; padding: 6px 24px; border-bottom: 1px solid var(--a-line-soft); color: var(--a-ink-soft); font-size: 12.5px; }
+/* R144-M3-S2b-1 場所の札（見出しの札と 1 行の理由・次の一手）。枠は hairline・地の明度差と字の大きさで分ける（アクセントはアプリ自身の置き場だけ） */
+.ui-app .app-place { max-width: 100%; padding: 2px 8px; border: 1px solid var(--a-line); border-radius: 999px; color: var(--a-ink-soft); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.ui-app .app-place:is([data-place="here"], [data-place="hosted"]) { border-color: var(--a-accent-soft); background: var(--a-accent-soft); color: var(--a-accent); }
+.ui-app .app-place[data-place="ended"] { background: var(--a-bg); color: var(--a-ink-faint); }
+.ui-app .app-place-line { display: flex; flex-wrap: wrap; align-items: baseline; flex: none; gap: 2px 10px; padding: 6px 24px; border-bottom: 1px solid var(--a-line-soft); background: var(--a-bg); color: var(--a-ink-soft); font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.ui-app .app-place-lead { color: var(--a-ink); font-weight: 600; }
+.ui-app .app-place-line:is([data-bundle="wait"], [data-bundle="unknown"]) .app-place-lead { color: var(--a-ink-soft); }
+.ui-app .app-place-step { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; color: var(--a-ink); }
+.ui-app .app-place-step-label { color: var(--a-ink-faint); font-size: 11.5px; }
+.ui-app .app-term-moved button { min-height: 30px; padding: 4px 10px; border: 1px solid var(--a-line); border-radius: 10px; background: var(--a-surface); color: var(--a-ink); font-size: 12.5px; }
 .ui-app .app-header-actions button { min-height: 34px; padding: 6px 9px; border: 0; border-radius: 10px; background: transparent; color: var(--a-ink-soft); font-size: 12.5px; }
 .ui-app #app-details-toggle { background: var(--a-bubble); }
 .ui-app #app-menu, .ui-app #app-sidebar-close { display: none; }
@@ -212,10 +252,30 @@
 .ui-app .app-room-toggle button { min-height: 28px; padding: 3px 12px; border: 0; border-radius: 999px; background: transparent; color: var(--a-ink-soft); font-size: 12px; }
 .ui-app .app-room-toggle button[aria-pressed="true"] { background: var(--a-surface); color: var(--a-ink); font-weight: 500; }
 .ui-app .app-room { position: relative; width: 100%; height: 300px; overflow: hidden; background: var(--a-bg); }
+/* R149: ドット絵の部屋は 16:9＝右の列でも窓の丈を絵の比に合わせる（300px のままだと上下が 2 割空く）。3D は 300px のまま */
+.ui-app .app-room[data-room-mode="pixel"] { height: auto; aspect-ratio: 512 / 288; }
 .ui-app .app-room canvas { display: block; }
 .ui-app .app-room-labels { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .ui-app .app-room-label { position: absolute; max-width: calc(100% - 8px); padding: 2px 7px; overflow: hidden; border: 1px solid var(--a-line); border-radius: 999px; background: var(--a-surface); color: var(--a-ink); font-size: 12px; line-height: 1.4; white-space: nowrap; text-overflow: ellipsis; pointer-events: none; }
 .ui-app .app-room-label.is-attention { border-color: var(--a-attn-line); background: var(--a-surface); color: var(--a-attn-ink); }
+.ui-app .app-room-label { top: 0; left: 0; z-index: 2; display: inline-flex; align-items: baseline; gap: 4px; width: max-content; }
+.ui-app .app-room-label.is-hovered { border-color: var(--a-ink); }
+.ui-app .app-room-label.is-attention.is-hovered { border-color: var(--a-attn-ink); }
+.ui-app .app-room-label > :empty { display: none; }
+.ui-app .app-label-number { flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ui-app :is(.app-label-name, .app-label-project, .app-island-name) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-app .app-label-project { color: var(--a-ink-soft); }
+.ui-app .app-label-state { flex: none; font-size: 11px; }
+.ui-app .app-island-sign { position: absolute; top: 0; left: 0; display: grid; width: max-content; max-width: min(112px, 36%); border: 1px solid var(--a-line); border-radius: 5px; background: var(--a-side); color: var(--a-ink-soft); }
+.ui-app .app-island-sign > span { display: flex; align-items: center; min-width: 0; gap: 3px; padding: 1px 4px; font-size: 11px; line-height: 16px; }
+.ui-app .app-island-sign .app-project-initial { width: 15px; height: 15px; font-size: 10px; }
+.ui-app .app-island-sign:has(.is-filtered) { border-color: var(--a-ink-soft); z-index: 1; }
+.ui-app .app-island-sign .is-filtered { background: var(--a-selected); color: var(--a-ink); font-weight: 650; }
+.ui-app #app-room-legend { display: flex; min-width: 0; height: 38px; align-items: center; gap: 4px; padding-inline: 8px; overflow-x: auto; border-top: 1px solid var(--a-line); background: var(--a-surface); }
+.ui-app .app-island-button { display: inline-flex; flex: none; align-items: center; gap: 4px; max-width: 85%; height: 28px; padding: 2px 7px; border: 1px solid var(--a-line); border-radius: 8px; background: var(--a-surface); color: var(--a-ink); font-size: 12px; }
+.ui-app .app-island-button:hover { background: var(--a-bg); }
+.ui-app .app-island-button[aria-pressed="true"] { border-color: var(--a-ink-soft); background: var(--a-selected); }
+.ui-app .app-island-count { flex: none; color: var(--a-ink-faint); font-size: 11px; font-variant-numeric: tabular-nums; }
 .ui-app .app-room-pip { position: absolute; right: 8px; bottom: 8px; z-index: 2; width: 40%; height: 45%; overflow: hidden; border: 1px solid var(--a-line); border-radius: 10px; background: var(--a-surface); }
 .ui-app .app-room-pip-view { position: absolute; inset: 0; overflow: hidden; }
 .ui-app .app-room-pip-swap { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; padding: 0; border: 0; border-radius: 10px; background: transparent; }
@@ -266,15 +326,71 @@
 .hud.ui-app .modalwrap { position: fixed; background: rgb(28 27 25 / 18%); }
 .hud.ui-app .modal { width: min(520px, calc(100% - 32px)); max-height: calc(100dvh - 40px); padding: 20px; border-radius: 16px; }
 .hud.ui-app .modalclose { border-radius: 10px; background: var(--a-surface); }
+.hud.ui-app .settings-group {
+  gap: 8px;
+  border-top: 1px solid var(--a-line);
+  padding-top: 12px;
+}
+.hud.ui-app .settings-group .msubtitle {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--a-ink);
+}
+.hud.ui-app .settings-group .mledform { gap: 4px; }
+.hud.ui-app .settings-group .mledname {
+  flex: 1 1 6em;
+  font-size: 14px;
+  font-weight: 600;
+}
+.hud.ui-app .settings-group [data-setting="style"] .mledname { flex-basis: 100%; }
+.hud.ui-app .settings-group .mkeybtn {
+  min-height: 32px;
+  border-color: var(--a-line);
+  background: var(--a-surface);
+  color: var(--a-ink-soft);
+}
+.hud.ui-app .settings-group .mkeybtn:hover { background: var(--a-bg); }
+.hud.ui-app .settings-group .mkeybtn.on {
+  border-color: var(--a-idle);
+  background: var(--a-selected);
+  color: var(--a-ink);
+}
+.hud.ui-app .settings-group .mnote { font-size: 13px; line-height: 1.5; }
+.hud.ui-app .settings-group .setting-dialog { display: grid; gap: 6px; }
 .hud.ui-app .sheet { position: fixed; top: 16px; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); border-radius: 16px; }
 .hud.ui-app .sheet .compose textarea { flex: 1; width: 100%; min-width: 0; max-height: 144px; padding: 10px 12px; border: 1px solid var(--a-line); border-radius: 10px; background: var(--a-surface); color: var(--a-ink); resize: vertical; }
-.hud.ui-app .toast { position: fixed; width: min(560px, calc(100vw - 32px)); max-width: calc(100vw - 32px); bottom: 112px; pointer-events: none; }
+/* 知らせは会話の列の上（見出しのすぐ下）に出す＝一番下に届く次のカードとそのボタンに重ねない（R142-S1-A2・見直し 3 回目）。
+   以前は入力欄の上（bottom: 112px）で、答えた直後に出る知らせが、次の番のカードを 2.6〜3 秒覆っていた */
+.hud.ui-app .toast { position: fixed; width: min(560px, calc(100vw - 32px)); max-width: calc(100vw - 32px); top: 68px; bottom: auto; pointer-events: none; }
 .hud.ui-app .toast .tmsg { max-width: 100%; white-space: normal; overflow-wrap: anywhere; font-size: 13px; font-weight: 500; border-radius: 10px; }
 .hud.ui-app .offbar { position: fixed; max-width: calc(100vw - 32px); border: 1px solid var(--a-line); border-radius: 10px; background: var(--a-surface); color: var(--a-ink); overflow-wrap: anywhere; }
 .hud.ui-app :is(.mrow, .mitem, .mnote, .sheetline) { overflow-wrap: anywhere; }
 .hud.ui-app .mledrow { flex-wrap: wrap; }
 .hud.ui-app .mqr { max-width: 100%; height: auto; aspect-ratio: 1; }
 .hud.ui-app .dstate { font: 12.5px/1.5 var(--font-ui); border-radius: 999px; }
+/* R144-M3-S2a 新しく始める（選び口）と開いた端末の一覧: hairline の罫・背景の明度差・字の大きさだけで構造を出す（アクセントは題材の 1 色） */
+.hud.ui-app .app-pick { display: grid; gap: 14px; min-width: 0; }
+.hud.ui-app .app-pick-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; min-width: 0; }
+.hud.ui-app .app-pick-field { display: grid; gap: 4px; min-width: 0; }
+.hud.ui-app .app-pick-label { color: var(--a-ink-soft); font-size: 12.5px; font-weight: 600; }
+.hud.ui-app .app-pick-field .minput { width: 100%; min-width: 0; min-height: 38px; padding: 7px 10px; border-color: var(--a-line); border-radius: 10px; background: var(--a-surface); color: var(--a-ink); }
+.hud.ui-app .app-pick-field .minput:disabled { background: var(--a-bg); color: var(--a-ink-faint); }
+.hud.ui-app .app-pick-phone { display: grid; gap: 8px; padding: 10px 12px; border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-bg); }
+.hud.ui-app .app-pick-phone .mopt { color: var(--a-ink); font-size: 13.5px; }
+.hud.ui-app .app-pick-phone input[type="checkbox"] { accent-color: var(--a-accent); }
+.hud.ui-app .app-pick-phone .minput { min-height: 36px; padding: 6px 10px; border-color: var(--a-line); border-radius: 10px; background: var(--a-surface); }
+.hud.ui-app .app-pick-notes { display: grid; gap: 2px; }
+.hud.ui-app .app-pick-notes .mnote, .hud.ui-app .app-pick > .mnote { color: var(--a-ink-faint); font-size: 12.5px; line-height: 1.55; }
+.hud.ui-app .app-pick .app-pick-gate { color: var(--a-attn-ink); }
+.hud.ui-app .app-pick > .mnote:empty { display: none; }
+.hud.ui-app .app-pick-start { width: 100%; min-height: 42px; border-radius: 10px; background: var(--a-accent); color: var(--a-surface); }
+.hud.ui-app .app-pick-acts { display: flex; justify-content: flex-end; gap: 8px; }
+.hud.ui-app .app-pick-acts button { min-height: 38px; padding: 7px 16px; border-radius: 10px; }
+.hud.ui-app .app-pick-acts .abtn { border: 1px solid var(--a-line); background: var(--a-surface); color: var(--a-ink); }
+@media (max-width: 520px) { .hud.ui-app .app-pick-grid { grid-template-columns: minmax(0, 1fr); } }
+.ui-app .app-open-term { display: block; width: 100%; min-height: 36px; padding: 7px 10px; border: 1px solid transparent; border-radius: 10px; background: transparent; color: var(--a-ink); font-size: 13.5px; text-align: start; overflow-wrap: anywhere; }
+.ui-app .app-open-term:hover { background: var(--a-line-soft); }
+.ui-app .app-open-term[aria-current="true"] { background: var(--a-selected); }
 
 /* ACTIVITY_BEGIN (generated: ui/hud/activity.css) */
 /* css-vars-from: ui/cockpit/style.css, ui/pwa/app.css */
@@ -421,6 +537,82 @@
 .hud.ui-app .act .app-answer.is-follow { gap: 10px; padding-block: 12px 14px; }
 .hud.ui-app .act .app-answer-actions .app-rec { margin-left: 8px; padding: 1px 8px; border-radius: 999px; background: var(--a-accent-soft); color: var(--a-accent); font-size: 12px; font-weight: 500; }
 
+/* R142-S1-A1b 質問の数字と番の案内 / Question shortcuts and turn prompts */
+.ui-app .app-keycap {
+  display: inline-block;
+  min-width: 1.5em;
+  margin-inline-end: 7px;
+  border: 1px solid var(--a-line);
+  border-radius: 4px;
+  background: var(--a-bg);
+  color: var(--a-ink-soft);
+  font: 500 12px/1.5 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.hud.ui-app .act .app-next-turn, .ui-app .app-notify-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding-block: 6px;
+  border-top: 1px solid var(--a-line-soft);
+  color: var(--a-ink-soft);
+  font: 400 13px/1.4 var(--font-ui);
+}
+.hud.ui-app .act .app-next-turn-go, .ui-app .app-notify-hint button {
+  padding: 4px 10px;
+  border: 1px solid var(--a-line);
+  border-radius: 10px;
+  background: var(--a-surface);
+  color: var(--a-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* R142-S1-B 複数問の回答カード */
+.ui-app .app-askq { display: grid; gap: 8px; }
+.ui-app .askq-question { display: grid; gap: 6px; padding: 10px; border-top: 1px solid var(--a-line-soft); }
+.ui-app .askq-question[aria-current="step"] { border-radius: 10px; background: var(--a-bg); box-shadow: inset 0 0 0 1px var(--a-line); }
+/* 問いの枠と会話の列はキーの受け口としてフォーカスを受けるだけ＝ブラウザ既定の青い輪を出さない（いまの問いは地の明度差と罫 1 本で示す） */
+.ui-app .askq-question:focus, .ui-app .app-activity-scroll:focus { outline: none; }
+.ui-app .askq-title { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.ui-app .askq-help, .ui-app .askq-status, .ui-app .askq-rec { color: var(--a-ink-soft); font-size: 12px; }
+.ui-app .askq-options, .ui-app .askq-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.ui-app .askq-option, .ui-app .askq-send {
+  min-height: 36px; max-width: 100%; padding: 6px 10px; border: 1px solid var(--a-line); border-radius: 10px;
+  background: var(--a-surface); color: var(--a-ink); font: inherit; font-size: 14px; overflow-wrap: anywhere;
+}
+.ui-app .askq-option[aria-pressed="true"] { border-color: var(--a-accent); background: var(--a-accent-soft); color: var(--a-accent); font-weight: 600; }
+.ui-app .askq-rec { margin-inline-start: 6px; }
+.ui-app .askq-note-label { display: grid; gap: 4px; color: var(--a-ink-soft); font-size: 13px; }
+.ui-app .askq-note {
+  width: 100%; min-height: 44px; padding: 7px 10px; border: 1px solid var(--a-line); border-radius: 10px;
+  resize: vertical; background: var(--a-surface); color: var(--a-ink); font: inherit;
+}
+.ui-app .askq-send { padding-inline: 16px; border-color: var(--a-accent); background: var(--a-accent); color: var(--a-surface); }
+.ui-app .askq-send:disabled { border-color: var(--a-line); background: var(--a-bg); color: var(--a-ink-faint); }
+
+/* R142-S1-A2 許可のカードの数字キー: 危ない種類は朱の 1 行と理由の札・種類が分からない掲示は控えめの 1 行・2 回押しの札・「取り違えた」 */
+.hud.ui-app .act .app-allow-risk, .hud.ui-app .act .app-allow-unknown {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0;
+  font: 500 13px/1.5 var(--font-ui);
+}
+.hud.ui-app .act .app-allow-risk { color: var(--a-attn); }
+.hud.ui-app .act .app-allow-unknown { color: var(--a-ink-soft); font-weight: 400; }
+.hud.ui-app .act .app-allow-tag {
+  padding: 0 8px; border: 1px solid var(--a-attn-line); border-radius: 999px; background: var(--a-surface);
+  color: var(--a-attn-ink); font-size: 12px; font-weight: 400;
+}
+.hud.ui-app .act .app-allow-unknown .app-allow-tag { border-color: var(--a-line); color: var(--a-ink-soft); }
+.hud.ui-app .act .app-allow-key { margin: 0; color: var(--a-ink-soft); font: 400 13px/1.4 var(--font-ui); }
+.hud.ui-app .act .app-allow-key.is-armed { color: var(--a-ink); font-weight: 600; }
+.hud.ui-app .toast .tmsg-act {
+  pointer-events: auto; margin-left: 10px; padding: 2px 10px; border: 1px solid currentColor; border-radius: 10px;
+  background: transparent; color: inherit; font: inherit; cursor: pointer;
+}
+.hud.ui-app .toast .tmsg-act:focus-visible { outline-color: currentColor; }
+
 @media (min-width: 1000px) and (max-width: 1279px) {
   .ui-app .app-shell { grid-template-columns: 264px minmax(0, 1fr) 380px; }
   .ui-app .app-shell.details-closed { grid-template-columns: 264px minmax(0, 1fr); }
@@ -458,3 +650,220 @@
   .ui-app .app-terminal { padding: 8px; }
   .hud.ui-app .sheet { inset: 8px; width: auto; max-width: calc(100vw - 16px); padding: 14px; }
 }
+
+/* R135（本人 2026-11-15「ウィンドウを上手に開き直したり、見せ方をもっと上手に」）: 部屋を大きく開く「見渡す」形（index.js の
+   setRoomWide・.room-wide）。右の列が中央の列を覆って広がる＝会話の列は下に残る（入力欄の下書き・スクロール位置はそのまま）。
+   部屋の札だけを出し、部屋の横に人の一覧（幅が足りなければ下）。飾りは罫線と地の明度差だけ・アクセントは緑 1 色。
+   この節はファイルの最後に置く（狭い画面の引き出しの規則より後＝大きく開いている間は引き出しの形に勝つ）。 */
+.ui-app .app-room-actions { display: flex; flex: none; align-items: center; gap: 6px; min-width: 0; }
+.ui-app .app-room-expand { min-height: 28px; padding: 3px 12px; border: 1px solid var(--a-line); border-radius: 999px; background: var(--a-surface); color: var(--a-ink-soft); font-size: 12px; white-space: nowrap; }
+.ui-app .app-room-expand:hover { background: var(--a-side); }
+.ui-app .app-room-expand[aria-pressed="true"] { border-color: var(--a-accent); color: var(--a-accent); font-weight: 500; }
+.ui-app .app-room-wide-hint { display: none; }
+.ui-app .app-shell.room-wide .app-details {
+  position: absolute; inset: 0 0 0 264px; z-index: 3; display: flex; width: auto; padding: 16px; overflow: hidden;
+  border-left: 1px solid var(--a-line); background: var(--a-bg);
+}
+.ui-app .app-shell.room-wide .app-details > :not(.app-office-card) { display: none; }
+.ui-app .app-shell.room-wide .app-office-card {
+  display: grid; flex: 1 1 auto; min-height: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+.ui-app .app-shell.room-wide .app-office-card > .app-card-head { grid-column: 1 / -1; border-bottom: 1px solid var(--a-line-soft); }
+.ui-app .app-shell.room-wide #app-room { grid-column: 1; grid-row: 2; height: auto; min-height: 0; }
+.ui-app .app-shell.room-wide .app-room-hint { display: none; }
+.ui-app .app-shell.room-wide .app-room-wide-hint { display: block; grid-column: 1; grid-row: 4; padding: 10px 14px; border-top: 1px solid var(--a-line-soft); color: var(--a-ink-faint); font-size: 12.5px; line-height: 1.6; }
+.ui-app .app-shell.room-wide #app-people { grid-column: 2; grid-row: 2 / 5; min-height: 0; overflow-y: auto; border-top: 0; border-left: 1px solid var(--a-line-soft); overscroll-behavior: contain; }
+.ui-app .app-shell.room-wide .app-room-pip { width: min(40%, 320px); height: min(45%, 240px); }
+@media (max-width: 999px) {
+  .ui-app .app-shell.room-wide .app-office-card { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto minmax(120px, 32%); }
+  .ui-app .app-shell.room-wide #app-people { grid-column: 1; grid-row: 5; border-left: 0; border-top: 1px solid var(--a-line-soft); }
+}
+@media (max-width: 719px) {
+  .ui-app .app-shell.room-wide .app-details { inset: 0; padding: 12px; }
+}
+/* R149（本人 2026-12-05「16:9 とか 4:3 ぐらいの横長で・画面いっぱい」）: ドット絵の部屋は 16:9（512×288）。大きく開いた時に人の一覧を横へ置くと
+   部屋の窓が縦長になり、絵の上下が空く（窓の 6 割しか埋まらない）＝ドット絵の間は一覧を下へ回し、部屋の段の丈を「幅×288/512」までにして、
+   窓を絵の比に合わせる（丈が足りない画面では段が縮み、窓は丈から決めた幅で中央に置く）。3D は窓の比に合わせて構図を取るので横のまま。
+   幅の式＝画面の幅 − 左の一覧 264 − 罫 1 − 余白 16×2 − 札の罫 1×2（719px 以下は余白 12×2 と罫だけ）。 */
+.ui-app .app-shell.room-wide .app-office-card:has(#app-room[data-room-mode="pixel"]) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, calc((100vw - 299px) * 288 / 512)) auto auto minmax(120px, 1fr);
+}
+.ui-app .app-shell.room-wide .app-office-card:has(#app-room[data-room-mode="pixel"]) #app-people {
+  grid-column: 1; grid-row: 5; border-left: 0; border-top: 1px solid var(--a-line-soft);
+}
+.ui-app .app-shell.room-wide #app-room[data-room-mode="pixel"] {
+  aspect-ratio: 512 / 288; width: auto; height: 100%; max-width: 100%; justify-self: center;
+}
+@media (max-width: 719px) {
+  .ui-app .app-shell.room-wide .app-office-card:has(#app-room[data-room-mode="pixel"]) {
+    grid-template-rows: auto minmax(0, calc((100vw - 27px) * 288 / 512)) auto auto minmax(120px, 1fr);
+  }
+}
+
+/* ロボの凡例と、窓いっぱいに開く仕事の様子。 */
+.ui-app .app-room-key { min-width: 0; }
+.ui-app .room-wide .app-room-key { grid-column: 1; grid-row: 3; }
+.ui-app .app-office-card > .app-card-head { flex-wrap: wrap; }
+.ui-app .app-room-actions { flex-wrap: wrap; max-width: 100%; }
+.ui-app .robot-legend {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; padding: 7px 12px;
+  border-top: 1px solid var(--a-line-soft); background: var(--a-surface);
+  color: var(--a-ink-soft); font-size: 12px; line-height: 1.5;
+}
+.ui-app .robot-key, .ui-app .floor-model { display: inline-flex; align-items: center; gap: 6px; }
+.ui-app .robot-swatch { display: inline-block; flex: none; width: 10px; height: 10px; border: 1px solid var(--a-ink-faint); }
+.ui-app .app-room-key .robot-lights { flex-basis: 100%; }
+.ui-app .app-floor {
+  position: fixed; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none;
+  box-sizing: border-box; margin: 0; padding: 0; border: 0; overflow: hidden;
+  font-family: var(--font-ui); color: var(--a-ink); background: var(--a-bg);
+}
+.ui-app .floor-surface { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; width: 100%; height: 100%; }
+.ui-app .floor-bar {
+  display: flex; align-items: center; gap: 12px; padding: 10px clamp(8px, 2vw, 28px);
+  border-bottom: 1px solid var(--a-line); background: var(--a-surface);
+}
+.ui-app .floor-bar h2 { margin: 0; font-size: 20px; }
+.ui-app .floor-counts { flex: 1; font-size: 15px; color: var(--a-ink-soft); }
+.ui-app .floor-stage { position: relative; min-height: 0; overflow: hidden; background: #373b34; }
+.ui-app .floor-scene, .ui-app .floor-pins { position: absolute; inset: 0; }
+.ui-app .floor-scene canvas { position: absolute; image-rendering: pixelated; max-width: none; }
+.ui-app .floor-pins { pointer-events: none; }
+.ui-app .floor-seat {
+  box-sizing: border-box; pointer-events: auto; display: grid; align-content: center; gap: 3px;
+  padding: 7px 10px; margin: 0; min-width: 0; overflow: hidden; cursor: pointer; text-align: start;
+  font: inherit; color: var(--a-ink); background: var(--a-surface); border: 1px solid var(--a-line); border-radius: 8px;
+}
+.ui-app .floor-pins .floor-seat { position: absolute; top: 0; left: 0; }
+.ui-app .floor-seat:hover { background: var(--a-side); }
+.ui-app .floor-seat:focus-visible { outline: 2px solid var(--a-accent); outline-offset: 1px; }
+.ui-app .floor-seat-head, .ui-app .floor-seat-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; }
+.ui-app .floor-name, .ui-app .floor-project, .ui-app .floor-task, .ui-app .floor-model {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.ui-app .floor-name { font-size: 18px; line-height: 1.3; }
+.ui-app .floor-task-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ui-app .floor-task-row .robot-swatch { display: none; }
+.ui-app .floor-task { display: block; font-size: 16px; line-height: 1.4; }
+.ui-app .floor-model, .ui-app .floor-seat-foot { color: var(--a-ink-soft); font-size: 12px; line-height: 1.4; }
+.ui-app .floor-age, .ui-app .floor-state { flex: none; white-space: nowrap; }
+.ui-app .floor-state { display: flex; align-items: center; gap: 4px; color: var(--a-ink-soft); font-size: 12px; }
+.ui-app .floor-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--a-idle); }
+.ui-app .floor-seat[data-state="working"] .floor-state::before { background: var(--a-accent); }
+.ui-app .floor-seat[data-state="waiting"] .floor-state::before,
+.ui-app .floor-seat[data-state="stopped"] .floor-state::before { background: var(--a-attn); }
+.ui-app .floor-seat[data-state="done"] .floor-state::before { background: var(--a-ink-faint); }
+.ui-app .floor-seat[data-tier="medium"] { padding: 3px 7px; gap: 2px; }
+.ui-app .floor-seat[data-tier="medium"] .floor-model,
+.ui-app .floor-seat[data-tier="medium"] .floor-seat-foot { display: none; }
+.ui-app .floor-seat[data-tier="medium"] .floor-task-row .robot-swatch { display: inline-block; }
+.ui-app .floor-seat[data-tier="medium"] .floor-task { font-size: 15px; }
+.ui-app .floor-seat[data-tier="compact"] { padding: 3px 7px; }
+.ui-app .floor-seat[data-tier="compact"] .floor-name { font-size: 16px; }
+.ui-app .floor-seat[data-tier="compact"] > :not(.floor-seat-head) { display: none; }
+.ui-app .floor-shelf {
+  position: absolute; inset: auto 0 0; overflow-y: auto; display: grid; align-content: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(152px, 100%), 1fr)); gap: 4px;
+  box-sizing: border-box; padding: 6px; border-top: 1px solid var(--a-line); background: var(--a-side);
+}
+.ui-app .floor-shelf .floor-seat { min-height: 32px; }
+.ui-app .floor-surface > .robot-legend { gap: 4px 16px; padding-block: 8px; }
+@media (max-width: 600px) {
+  .ui-app .floor-bar { flex-wrap: wrap; gap: 4px 8px; }
+  .ui-app .floor-bar h2 { margin-inline-end: auto; font-size: 18px; }
+  .ui-app .floor-counts { flex-basis: 100%; order: 1; }
+}
+
+/* R143-S2a ボスの行と報告パネル（art-direction §14.8）。名札にしない＝枠も地の色も持たない 1 行（押すと地の明度差だけ）。
+   飾りは hairline の罫・地の明度差・字だけ（色の付いた縦の帯・影・絵文字の行頭・紫・グラデーションは使わない）。
+   題材の 1 色（緑）は未読の点と「推し」の札だけ・朱（--a-attn）は「あなたの番」だけ（ここでは使わない）。 */
+.ui-app .app-boss-row {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; margin: 2px 0 4px; padding: 5px 10px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--a-ink-faint);
+  font-size: 13px; line-height: 1.4; text-align: start;
+}
+.ui-app .app-boss-row:hover, .ui-app .app-boss-row[aria-expanded="true"] { background: var(--a-line-soft); color: var(--a-ink-soft); }
+.ui-app .app-boss-label { flex: none; color: var(--a-ink-soft); font-weight: 600; }
+.ui-app .app-boss-counts { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ui-app .app-boss-dot { flex: none; width: 7px; height: 7px; border-radius: 999px; background: var(--a-accent); }
+.ui-app .app-shell.boss-open .app-center { position: relative; }
+.ui-app .app-boss-panel { position: absolute; inset: 0; z-index: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--a-surface); }
+.ui-app .app-boss-head { display: flex; align-items: center; flex: none; gap: 10px; min-height: 56px; padding: 10px 24px; border-bottom: 1px solid var(--a-line-soft); }
+.ui-app .app-boss-head h2 { font-size: 16px; font-weight: 700; }
+.ui-app .app-boss-at { color: var(--a-ink-faint); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.ui-app .app-boss-back { margin-left: auto; min-height: 34px; padding: 6px 12px; border: 1px solid var(--a-line); border-radius: 10px; background: var(--a-surface); color: var(--a-ink-soft); font-size: 12.5px; }
+.ui-app .app-boss-back:hover { background: var(--a-bg); }
+.ui-app .app-boss-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.ui-app .app-boss-inner { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 760px; margin: 0 auto; padding: 22px 24px 32px; }
+.ui-app .app-boss-prose { display: grid; gap: 4px; color: var(--a-ink); font-size: 15px; line-height: 1.7; }
+.ui-app .app-boss-section { display: grid; gap: 2px; padding-top: 12px; border-top: 1px solid var(--a-line-soft); }
+.ui-app .app-boss-section h3 { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px; color: var(--a-ink-soft); font-size: 13px; font-weight: 600; }
+.ui-app .app-boss-n, .ui-app .app-boss-class h4 { color: var(--a-ink-faint); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ui-app .app-boss-class { display: grid; gap: 2px; }
+.ui-app .app-boss-class + .app-boss-class { margin-top: 6px; }
+.ui-app .app-boss-class h4 { margin: 2px 0; }
+.ui-app .app-boss-item { display: flex; align-items: baseline; gap: 10px; width: 100%; min-width: 0; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 8px; background: transparent; color: var(--a-ink); font-size: 14px; line-height: 1.5; text-align: start; }
+.ui-app button.app-boss-item:hover { background: var(--a-bubble); }
+.ui-app .app-boss-name { flex: none; max-width: 15em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ui-app .app-boss-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--a-ink-faint); font-size: 12.5px; }
+.ui-app .app-boss-props { display: grid; gap: 2px; margin: 0 0 4px 16px; padding: 7px 10px 8px; border-radius: 10px; background: var(--a-bg); }
+.ui-app .app-boss-props-tag { color: var(--a-ink-faint); font-size: 11.5px; line-height: 1.5; }
+.ui-app .app-boss-prop { color: var(--a-ink-soft); font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
+.ui-app .app-boss-rec { margin-left: 6px; padding: 0 7px; border-radius: 999px; background: var(--a-accent-soft); color: var(--a-accent); font-size: 11.5px; white-space: nowrap; }
+.ui-app .app-boss-none, .ui-app .app-boss-more, .ui-app .app-boss-quota-row { padding: 3px 8px; color: var(--a-ink-faint); font-size: 13px; line-height: 1.6; }
+.ui-app button.app-boss-more { width: fit-content; min-height: 28px; border: 0; border-radius: 8px; background: transparent; text-align: start; }
+.ui-app button.app-boss-more:hover { background: var(--a-bubble); color: var(--a-ink-soft); }
+.ui-app .app-boss-quota-row { color: var(--a-ink-soft); font-variant-numeric: tabular-nums; }
+.ui-app .app-boss-schedule { color: var(--a-ink-faint); font-size: 12.5px; line-height: 1.6; }
+.ui-app .app-boss-run { align-self: flex-start; min-height: 36px; padding: 7px 14px; border: 1px solid var(--a-line); border-radius: 10px; background: var(--a-surface); color: var(--a-ink); font-size: 13.5px; }
+.ui-app .app-boss-notify-allow { align-self: flex-start; min-height: 36px; padding: 7px 14px; border: 1px solid var(--a-line); border-radius: 10px; background: var(--a-surface); color: var(--a-ink); font-size: 13.5px; }
+.ui-app .app-boss-ai-note { color: var(--a-ink-faint); font-size: 12.5px; }
+.ui-app .app-boss-ai-note:empty { display: none; }
+/* R143-S2b ボスの下書きの枠（art-direction §14.8）。「あなたの番」の下の別枠＝罫 1 本の枠（.app-folder）と見出しの札・数。行は名前・下書きの
+   全文・［入れる］（名簿の中の会話だけ）［コピー］［見送る］＝ふつうの button（Tab で移り Enter／Space で押す・枠のキーは無い）。行の間は
+   hairline の罫。題材の 1 色（緑）は［入れる］の字とボタンのフォーカスの輪郭だけ・朱（あなたの番の色）は使わない。色の付いた縦の帯・影・
+   絵文字の行頭・紫・グラデーションは使わない。 */
+.ui-app .app-boss-drafts .app-folder-tab { gap: 7px; color: var(--a-ink-soft); cursor: default; }
+.ui-app #app-boss-drafts-count { color: var(--a-ink-faint); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ui-app .app-boss-draft { display: grid; gap: 4px; min-width: 0; padding: 8px 7px 9px; border-radius: 10px; }
+.ui-app .app-boss-draft + .app-boss-draft { border-top: 1px solid var(--a-line-soft); border-radius: 0 0 10px 10px; }
+.ui-app .app-boss-draft-head { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.ui-app .app-boss-draft-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--a-ink); font-size: 13px; font-weight: 600; line-height: 1.5; }
+.ui-app .app-boss-draft-note { flex: none; color: var(--a-ink-faint); font-size: 11px; line-height: 1.5; white-space: nowrap; }
+.ui-app .app-boss-draft-text { color: var(--a-ink-soft); font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.ui-app .app-boss-draft-acts { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+.ui-app .app-boss-draft-acts button { min-height: 26px; padding: 2px 10px; border: 1px solid var(--a-line); border-radius: 8px; background: var(--a-surface); color: var(--a-ink-soft); font-size: 12px; line-height: 1.4; }
+.ui-app .app-boss-draft-acts button:hover { background: var(--a-bg); }
+.ui-app .app-boss-draft-acts .app-boss-draft-insert { color: var(--a-accent); font-weight: 600; }
+.ui-app .app-boss-draft-acts .app-boss-draft-insert.is-armed { border-color: var(--a-accent); }
+@media (max-width: 719px) {
+  .ui-app .app-boss-head { padding: 10px 14px; }
+  .ui-app .app-boss-inner { padding: 18px 16px 24px; }
+  .ui-app .app-boss-props { margin-left: 8px; }
+}
+
+.ui-app .room-wait-label {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 0 5px;
+  border: 1px solid var(--a-line);
+  border-radius: 999px;
+  background: var(--a-surface);
+  color: var(--a-ink-faint);
+  font-size: 11px; font-weight: 500; line-height: 16px;
+}
+
+.ui-app #app-today.is-ready::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-inline-start: 5px;
+  border-radius: 50%;
+  background: var(--a-accent);
+  vertical-align: middle;
+}
+.ui-app [data-project-mark] { flex: none; }

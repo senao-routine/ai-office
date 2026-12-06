@@ -342,7 +342,12 @@ def _tool_instruct(args):
         return "宛先が見つかりません。office_status で session を確認してください", True
     if sid.startswith(office_door.SESSION_PREFIX):
         return bot_refusal
-    ok, msg = office.post_instruction(sid, text, src="mcp")
+    try:
+        ok, msg = office.post_instruction(sid, text, src="mcp")
+    except OSError as e:
+        # R142-S2a: 受信箱を読めない・書けない（未配達を上書きしないために失敗で返る）・Codex が応答しない、などの一時の失敗。
+        # 返すのは失敗の種類だけ（例外の文には道筋が入る＝相手の会話の文脈へ写さない）
+        return f"投函できませんでした: 受信箱に置けませんでした（{type(e).__name__}）。少し待ってからもう一度", True
     if not ok:
         return f"投函できませんでした: {msg}", True
     disp = ""

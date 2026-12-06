@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { STRIP, stripAnchors, stripLayout, stripRoom } from "./stripLayout.js";
 import { pxpose } from "./pxpose.js";
-import { buildWorld } from "./world.js";
+import { buildWorld, deskViewWorld } from "./world.js";
 
 const officeOf = (n, over = () => ({})) => ({
   employees: Array.from({ length: n }, (_, i) => ({
@@ -120,4 +120,13 @@ test("stripLayout: 誰も完全には重ならない（同じ机の 2 本目が�
       seen.add(at);
     }
   }
+});
+
+test("帯では待機席の人が同じプロジェクトの机に残る", () => {
+  const desk = buildWorld(officeOf(1));
+  const waiting = buildWorld(officeOf(1, () => ({ minions: 2, wait: { k: "turn", n: 2 } })));
+  const projected = deskViewWorld(waiting);
+  const atDesk = stripLayout(desk, boardOf(desk));
+  assert.deepEqual(stripLayout(waiting, boardOf(waiting)), atDesk);
+  assert.deepEqual(stripLayout(projected, boardOf(projected)), atDesk);
 });

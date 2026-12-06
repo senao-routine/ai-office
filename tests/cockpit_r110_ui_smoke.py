@@ -10,7 +10,7 @@
 （/api/term/list・/api/term/stream＝tests/cockpit_shapes_smoke.py と同じ偽の端末・本物の pty を起こさない）。
 world は固定ワールド tests/fixtures/world/cockpit.json（最近の指示の先頭に長い本文を 1 件足す＝受付に余裕がある形で
 最近の指示の clamp を空振りさせない）と、basic.json の名前・質問・選択肢・いま・最近の指示を長くした写し
-（tests/cockpit_smoke.py の 29 と同じ with_fields の型）。形は 1920×1080（本人の画面・×4）／1440×900（golden の形・×3）／
+（tests/cockpit_smoke.py の 29 と同じ with_fields の型）。形は 1920×1080（本人の画面・×2）／1440×900（golden の形・×1.5）／
 1280×800（2 カラム）を dark と light（?theme=light）で。golden は撮らない（見た目を変えない門）。
 
 検査:
@@ -21,7 +21,8 @@ world は固定ワールド tests/fixtures/world/cockpit.json（最近の指示�
         （スクロールの箱そのものが hidden の祖先に切られていれば、その先の文字は届かない＝赤）。画面の外も（ページが
         スクロールしない段では）はみ出しに数える。見るのは「一部が見えて一部が切れた字」＝丸ごと箱の外へ押し出された字
         （受付の最近の指示が ❗ に譲った段など）は見切れに数えず、数だけ出す（押せるかは 5 が見る）。
-    例外は名指しだけ: 端末タブの名前（.cptab .nm・20em で切る唯一の意図した省略＝title に全文が在ること）・.cpcounts・
+    例外は名指しだけ: 端末タブの名前（.cptab .nm・20em で切る）と 01 の題名行の「選択中: 名前」（#cp-pick・R147＝名前の長さで
+    題名行の段数を変えないために切る）の 2 つの意図した省略＝どちらも title に全文が在ること・.cpcounts・
     .freshness・足元の留守中の帯（#cp-login-slot .digest-strip）。行の clamp は名簿のいま（.pxrow .c-detail）・最近の指示の
     本文（.hrow > span）・受付の答えのボタン（#attn.tray > button.kbd・2 行まで＝R110-D2）だけで、切れているなら全文が
     title（自分・clamp の箱・その行）に在ることを同時に見る。
@@ -41,10 +42,10 @@ world は固定ワールド tests/fixtures/world/cockpit.json（最近の指示�
     （overflow が auto/scroll）だけを動かして見えている所へ寄せてから測る。scrollIntoView は使わない（overflow:hidden の祖先まで
     動かす＝人ができない操作）。寄せた後に overflow:hidden の祖先が動いていないことも見る。ボタンは中身の丈（grid の伸ばしで
     90〜146px に伸びない＝丈 ≤ 2 行＋余白）。
-  6 名札（別の担当が部屋の名札の層 #cpnames を入れたら）: 部屋が ×3 以上で、部屋に居る全員ぶんの札が在り、どれも部屋の canvas の
+  6 名札（別の担当が部屋の名札の層 #cpnames を入れたら）: 部屋が ×1.5 以上で、部屋に居る全員ぶんの札が在り、どれも部屋の canvas の
     矩形の内・互いに重ならない。#cpnames が無ければ「skip」と出す（黙って緑にしない・最後の行にも skip の数を出す）。
   7 2 カラムの名簿（R110-D1）: 1280×800・1366×768・1024×768 で、名簿（#cp-roster）の行が 2 行以上まるごと見える（名簿の箱と
-    画面で切った矩形の内に行の矩形が丸ごと在る）。部屋は ×2（譲らない）。❗ のある世界（cockpit.json）では受付の窓が 140px 以上、
+    画面で切った矩形の内に行の矩形が丸ごと在る）。部屋は ×1（譲らない）。❗ のある世界（cockpit.json）では受付の窓が 140px 以上、
     ❗ の無い世界では受付の窓が 140px 以下で INBOX ZERO（#cp-inbox-zero）が丸ごと見える＝❗ が無い間は名簿へ回す。
   8 ❗ の無いときの ⤢（R110-D5）: ❗ の無い世界で名簿の行を押して指示欄を開き、⤢ で広げてもトレイ（#attn）は出ない
     （display:none）。[hidden] の則に ⤢ の則（:has(#sheet.wide)）が勝つと、空のトレイが出た（1 列で指示欄が 443px ずれた）。
@@ -65,7 +66,7 @@ from ui_shot import SWIFTSHADER, free_port, start_server  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures" / "world"
 SHAPES = [(1920, 1080), (1440, 900), (1280, 800)]
-RECEPTION_SHAPES = SHAPES + [(1440, 640)]     # 5 は低い 3 カラム（部屋は ×2・受付は最低 200px）でも
+RECEPTION_SHAPES = SHAPES + [(1440, 640)]     # 5 は低い 3 カラム（部屋は ×1・受付は最低 200px）でも
 THEMES = ("dark", "light")
 FONT_BIG = "16"                               # ⚙ 文字の大きさの最大の段（base 16・small 13）
 EDGE_TOL = 1.0                                # 1 の (b)・5 の「内」の許し（CSS px・丸め）
@@ -272,7 +273,7 @@ CLIP_AUDIT = "(named) => {" + KIT + r"""
     // (a) 省略記号で切っている
     if (cs.textOverflow === 'ellipsis' && cs.overflowX !== 'visible' && cs.display !== 'inline'
         && e.scrollWidth > e.clientWidth + 1) {
-      if (e.matches('.cptab .nm')) {
+      if (e.matches('.cptab .nm, #cp-pick')) {
         if (norm(e.title) !== norm(e.textContent)) ell.push({ who: path(e), why: 'title に全文が無い', text: norm(e.textContent).slice(0, 40) });
       } else if (!isNamed(e)) {
         ell.push({ who: path(e), sw: e.scrollWidth, cw: e.clientWidth, text: norm(e.textContent).slice(0, 40) });
@@ -473,7 +474,7 @@ PLATES = "() => {" + KIT + r"""
     canvas: [R(c.left), R(c.top), R(c.right), R(c.bottom)] };
 }"""
 
-NAMED = [".cptab .nm", ".cpcounts", ".freshness", "#cp-login-slot .digest-strip"]
+NAMED = [".cptab .nm", "#cp-pick", ".cpcounts", ".freshness", "#cp-login-slot .digest-strip"]
 
 
 def settle(page, ms=350):
@@ -608,6 +609,27 @@ def audit_seams(page, tag, check):
           f"題名の帯×窓 ≥ {RATIO_SEC}（{len(s['secs'])} 本）", " / ".join(why))
 
 
+TITLE_ROW = """(long) => { const sec = document.getElementById('sec-office'), pick = document.getElementById('cp-pick'), mo = document.getElementById('cp-motion');
+  const m = () => ({ h: Math.round(sec.getBoundingClientRect().height), top: Math.round(mo.getBoundingClientRect().top),
+    shown: getComputedStyle(pick).display !== 'none', clipped: pick.scrollWidth > pick.clientWidth });
+  const keep = pick.textContent, a = m(); pick.textContent = long; const z = m(); pick.textContent = keep;
+  return { a, z }; }"""
+TITLE_LONG = "選択中: とても長い名前のプロジェクトで作業している会話のロボ 20260714 - ai-office の 3 番目"
+
+
+def audit_title_row(page, tag, check):
+    """R147: 01 の題名行は、選んだ人の名前が長くても丈が変わらない（札の基準の幅は決め打ち・長い名前は … で切る）。
+    前は札が中身の幅を先に取り、長い名前の人を選ぶたびに「動きを止める」ごと 2 段目へ落ちて部屋が上下した（実測 22px）。"""
+    r = page.evaluate(TITLE_ROW, TITLE_LONG)
+    a, z = r["a"], r["z"]
+    why = []
+    if a["h"] != z["h"] or a["top"] != z["top"]:
+        why.append(f"長い名前で題名行が動く（丈 {a['h']} → {z['h']}・「動きを止める」の上端 {a['top']} → {z['top']}）")
+    if z["shown"] and not z["clipped"]:
+        why.append("空振り: 長い名前が切られていない（札が見えているのに幅が足りている）")
+    check(not why, f"4b {tag}: 01 の題名行は長い「選択中」でも丈が同じ（{a['h']}px・札は{'… で切る' if z['shown'] else '畳んでいる'}）", " / ".join(why))
+
+
 def audit_reception(page, tag, check):
     """❗ を J で巡回（n 回測って n 回 J＝先頭へ戻る）し、どの ❗ でもトレイの全ボタンが見えている矩形の内で当たる"""
     n = page.evaluate(TRAY_N)
@@ -636,8 +658,8 @@ def audit_roster(page, tag, check, has_attn):
     why = []
     if m["cols"] != 2:
         why.append(f"空振り: 2 カラムでない（列 {m['cols']}）")
-    if m["scale"] != 2:
-        why.append(f"部屋が ×{m['scale']}（2 カラムのこの形は ×2＝部屋は譲らない）")
+    if m["scale"] != 0.5:
+        why.append(f"部屋が ×{m['scale']}（2 カラムの左の列は 512px 未満なので ×0.5）")
     if m["whole"] < ROSTER_ROWS_MIN or m["hit"] < ROSTER_ROWS_MIN:
         why.append(f"まるごと見える行 {m['whole']}（名前が覆われていない {m['hit']}）・名簿の見えている丈 {m['rosterH']}px"
                    f"（{ROSTER_ROWS_MIN} 行以上）")
@@ -687,8 +709,8 @@ def audit_plates(page, tag, check, skipped):
         skipped.append(tag)
         print(f"  － 6 {tag}: 名札の層（#cpnames）が無い＝skip（別の担当が入れたら測る・黙って緑にしない）")
         return
-    if p["scale"] < 3:
-        print(f"  － 6 {tag}: 部屋が ×{p['scale']}（×3 未満は名札を出さない約束）＝名札の検査は対象外")
+    if p["scale"] < 1.5:
+        print(f"  － 6 {tag}: 部屋が ×{p['scale']}（×1.5 未満は名札を出さない約束）＝名札の検査は対象外")
         return
     why = []
     if p["plates"] != p["actors"] or p["missing"]:
@@ -737,6 +759,7 @@ def main():
                                             need_term=main_world and got_term)
                                 if main_world:
                                     audit_seams(page, tag, check)
+                                    audit_title_row(page, tag, check)
                                     audit_plates(page, tag, check, skipped)
                             audit_reception(page, tag, check)
                     # 7 2 カラムの名簿（❗ のある世界と無い世界）

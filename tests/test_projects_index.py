@@ -102,6 +102,29 @@ class ProjectsIndexTests(unittest.TestCase):
         self.assertEqual("喫茶開発部", project["name"])
         self.assertNotIn("sprite", project)   # R80: スプライト全廃
 
+    def test_config_shape_rule_is_the_one_the_scan_uses(self):
+        # 設定の形の決まりは office_common.config_shape_ok の 1 本（走査の道と同じ）。崩れた設定は名前を引かない（落ちない）
+        dirname = "-Users-test-shape-project"
+        self.session(dirname, "sess.jsonl", self.now - 1, [{"cwd": "/Users/test/shape/project"}])
+        good = {"projects": {"shape": {"name": "形の部"}}}
+        broken = [{"projects": {"shape": {"name": "形の部"}, "other": "文字列の項目"}},
+                  {"projects": None}, {"projects": []}, ["根が配列"]]
+        module = load_module(PROJECTS_INDEX, "projects_index")
+        self.assertTrue(module.office_common.config_shape_ok(good))
+        for config in broken:
+            with self.subTest(config=config):
+                self.assertFalse(module.office_common.config_shape_ok(config))
+        self.config.write_text(json.dumps(good, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual("形の部", load_module(PROJECTS_INDEX, "projects_index").projects_json(self.now)["projects"][0]["name"])
+        for config in broken:
+            with self.subTest(config=config):
+                self.config.write_text(json.dumps(config, ensure_ascii=False), encoding="utf-8")
+                project = load_module(PROJECTS_INDEX, "projects_index").projects_json(self.now)["projects"][0]
+                self.assertNotEqual("形の部", project["name"])
+        # 走査の道（office_server._config_shape_ok）も同じ 1 本を呼ぶ
+        server_src = OFFICE_SERVER.read_text(encoding="utf-8")
+        self.assertIn("return office_common.config_shape_ok(config)", server_src)
+
     def test_empty_and_non_directory_entries_are_skipped(self):
         (self.projects / "-broken-empty").mkdir()
         (self.projects / "-broken-file").write_text("not a directory", encoding="utf-8")

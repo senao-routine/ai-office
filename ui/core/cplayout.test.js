@@ -116,7 +116,7 @@ test("cplayout: 壊れた値は DEFAULT_LAYOUT（JSON でない・v 違い・未
 test("cplayout: 範囲外の数だけなら丸めて残す・既定値のキーは落とす・未知のキーは落とす・既定の中身は DEFAULT_LAYOUT そのもの", () => {
   const cols = [["terminal"], ["office", "reception"], ["roster"]];
   const n = normalizeLayout({ v: 1, cols, widths: { roster: 9999, reception: 10, termMin: 100, roomCap: 1, foo: 3 }, rows: { split: 0.95, bar: 1 } });
-  assert.deepEqual(n.widths, { roster: ROSTER_W_MAX, reception: ROSTER_W_MIN, termMin: TERM_MIN_W_FLOOR, roomCap: ROOM_SCALE_MIN });
+  assert.deepEqual(n.widths, { roster: ROSTER_W_MAX, reception: ROSTER_W_MIN, termMin: TERM_MIN_W_FLOOR, roomCap: 2 * ROOM_SCALE_MIN });
   assert.deepEqual(n.rows, { split: 0.8 });
   assert.deepEqual(normalizeLayout({ v: 1, cols, rows: { split: 0.01 } }).rows, { split: 0.2 });
   assert.deepEqual(normalizeLayout({ v: 1, cols, widths: { termMin: 9999, roomCap: 7, roster: 300.4 } }).widths, { roster: 300 },
@@ -143,7 +143,7 @@ test("cplayout: 定数（出どころの値と一致）", () => {
   assert.equal(TERM_MIN_COLS, 40);
   assert.equal(TERM_MIN_W_FLOOR, 352);
   assert.deepEqual([ROSTER_W_MIN, ROSTER_W_MAX, GUTTER], [240, 520, 8]);
-  assert.deepEqual([ROOM_W, ROOM_H, ROOM_SCALE_MIN, ROOM_SCALE_MAX], [184, 160, 2, 4]);
+  assert.deepEqual([ROOM_W, ROOM_H, ROOM_SCALE_MIN, ROOM_SCALE_MAX], [512, 288, 1, 2]);
   assert.deepEqual(PARTNER_MIN_H, { reception: 200, receptionTight: 120, roster: 120, terminal: 200 });
   assert.equal(FIXED_W_DEFAULT, "clamp(280px, 18vw, 320px)");
   assert.deepEqual(WINDOWS, ["office", "reception", "terminal", "roster"]);
@@ -152,10 +152,10 @@ test("cplayout: 定数（出どころの値と一致）", () => {
 
 // ── ② 既定の升目のピン ─────────────────────────────────────────────────────
 test("cplayout: gridTemplate(DEFAULT) は既定の CSS と同じ升目（×2・×3・×4）", () => {
-  for (const k of [2, 3, 4]) {
+  for (const k of [1, 1.5, 2]) {
     for (const env of [{ k }, { k, mainW: 1440 }, { k, mainW: 1920 }]) {
       const g = gridTemplate(DEFAULT_LAYOUT, env);
-      assert.equal(g.cols, `${184 * k + 18}px minmax(560px, 1fr) clamp(280px, 18vw, 320px)`);
+      assert.equal(g.cols, `${512 * k + 18}px minmax(560px, 1fr) clamp(280px, 18vw, 320px)`);
       assert.equal(g.rows, "auto 8px minmax(120px, 1fr) 0px", "指示欄の行は丈 0px の錨（R111-S0 の style.css と同じ）");
       assert.equal(g.areas, '"office center right" "ogap center right" "reception center right" "reception sheet right"');
       assert.deepEqual(g.area, {
@@ -165,9 +165,9 @@ test("cplayout: gridTemplate(DEFAULT) は既定の CSS と同じ升目（×2・�
       assert.deepEqual(g.colsplits, [1, 2]);
     }
   }
-  assert.equal(gridTemplate(DEFAULT_LAYOUT, { k: 3 }).cols.split(" ")[0], "570px");
-  assert.equal(gridTemplate(DEFAULT_LAYOUT, { k: 4 }).cols.split(" ")[0], "754px");
-  assert.equal(gridTemplate(DEFAULT_LAYOUT).cols.split(" ")[0], "570px", "k が無ければ ×3");
+  assert.equal(gridTemplate(DEFAULT_LAYOUT, { k: 1.5 }).cols.split(" ")[0], "786px");
+  assert.equal(gridTemplate(DEFAULT_LAYOUT, { k: 2 }).cols.split(" ")[0], "1042px");
+  assert.equal(gridTemplate(DEFAULT_LAYOUT).cols.split(" ")[0], "530px", "k が無ければ ×1");
 });
 
 // ── ③ 入れ替え・移動・nudge ────────────────────────────────────────────────
@@ -286,25 +286,25 @@ function r110Avail({ mainW, mainH, gap, rightW, secOffice, setup, secReception }
   const used = gap + 4 + secOffice + setup + secReception;
   const colH = mainH;
   let reserve = 200;
-  const slack = colH - used - 160 * 4;
+  const slack = colH - used - 288 * 2;
   if (slack >= 120 && slack < 200) reserve = 120;
-  const availH = Math.max(160 * 2, Math.min(160 * 4, colH - used - reserve));
+  const availH = Math.max(288, Math.min(288 * 2, colH - used - reserve));
   return { availW, availH, used, reserve };
 }
 
 test("cplayout: roomAvail の既定は R110 の式と同じ数（1440×900 ×3・1920×1080 ×4・1440×640 ×2・1920×950 は受付を詰めて ×4）", () => {
   // .cpshell は 56px の見出し＋36px の足元＝.main の丈は窓の丈 − 92。名簿は clamp(280px, 18vw, 320px)
   const shapes = [
-    { name: "1440×900", mainW: 1440, mainH: 808, rightW: 280, k: 3 },
-    { name: "1920×1080", mainW: 1920, mainH: 988, rightW: 320, k: 4 },
-    { name: "1440×640", mainW: 1440, mainH: 548, rightW: 280, k: 2 },
-    { name: "1920×950（本人の窓・受付 120）", mainW: 1920, mainH: 858, rightW: 320, k: 4, tight: true },
-    { name: "1424（指示の例）", mainW: 1424, mainH: 808, rightW: 280, k: 2 },
+    { name: "1440×900", mainW: 1440, mainH: 808, rightW: 280, k: 1 },
+    { name: "1920×1080", mainW: 1920, mainH: 988, rightW: 320, k: 1.5 },
+    { name: "1440×640", mainW: 1440, mainH: 548, rightW: 280, k: 1 },
+    { name: "1920×920（受付 120）", mainW: 1920, mainH: 828, rightW: 320, k: 1.5, tight: true },
+    { name: "1424（指示の例）", mainW: 1424, mainH: 808, rightW: 280, k: 1 },
   ];
   for (const s of shapes) {
     for (const setup of [0, 72]) {
       const old = r110Avail({ ...s, gap: 8, secOffice: 35, setup, secReception: 35 });
-      const env = { mainW: s.mainW, mainH: s.mainH, gap: 8, k: 3, termMin: 560, fixedW: { roster: s.rightW, reception: 0 },
+      const env = { mainW: s.mainW, mainH: s.mainH, gap: 8, k: 1.5, termMin: 560, fixedW: { roster: s.rightW, reception: 0 },
         chromeH: { office: 35 + setup, reception: 35, roster: 35, terminal: 70 } };
       const r = roomAvail(DEFAULT_LAYOUT, env);
       assert.equal(r.availW, old.availW, `${s.name}: availW`);
@@ -346,42 +346,42 @@ test("cplayout: roomAvail は配置に従う（fixed の列の実幅の和・端
   assert.equal(roomAvail(narrow, { ...env, termMin: undefined }).availW, 1920 - 16 - 320 - 400 - 18);
   // 数が無くても投げない（丈は ×2 の床）
   const z = roomAvail(DEFAULT_LAYOUT, {});
-  assert.equal(z.availH, 320);
+  assert.equal(z.availH, 288);
   assert.ok(Number.isFinite(z.availW));
 });
 
 // ── ⑤ 列の境目のドラッグ ───────────────────────────────────────────────────
-test("cplayout: snapRoomK は (w − 18) / 184 を四捨五入して 2〜4", () => {
-  const cases = [[386, 2], [570, 3], [754, 4], [1000, 4], [100, 2], [477, 2], [478, 3], [661, 3], [662, 4], [NaN, 2], [undefined, 2]];
-  for (const [w, k] of cases) assert.equal(snapRoomK(w), k, String(w));
+test("cplayout: snapRoomK は (w − 18) / 256 を四捨五入して 2〜4", () => {
+  const cases = [[530, 2], [786, 3], [1042, 4], [1200, 4], [100, 2], [657, 2], [658, 3], [913, 3], [914, 4], [NaN, 2], [undefined, 2]];
+  for (const [w, k] of cases) assert.equal(snapRoomK(w), k / 2, String(w));
 });
 
-test("cplayout: 部屋×端末の境目は k をスナップし、端末を 40 桁より狭めない（1440 でも ×4 に届く・戻せば既定）", () => {
-  // 1440×900: 部屋 570・端末 574・名簿 280 → 境目 0 の 2 列は 570 + 8 + 574
-  const pairW = 570 + 8 + 574;
-  const to4 = dragColumnSplit(DEFAULT_LAYOUT, 0, 760, { pairW, gap: 8, termFloor: 352 });
-  assert.deepEqual(to4.widths, { termMin: 390 }, "×4＝754 の残り 390 が端末の最低・roomCap 4 は上限なし＝落とす");
-  assert.equal(to4.widths.termMin, pairW - 8 - 754);
+test("cplayout: 部屋×端末の境目は k をスナップし、端末を 40 桁より狭めない（1728 でも ×4 に届く・戻せば既定）", () => {
+  // 1728×900: 部屋 570・端末 574・名簿 280 → 境目 0 の 2 列は 1042 + 8 + 390
+  const pairW = 1042 + 8 + 390;
+  const to4 = dragColumnSplit(DEFAULT_LAYOUT, 0, 1048, { pairW, gap: 8, termFloor: 352 });
+  assert.deepEqual(to4.widths, { termMin: 390 }, "×4＝1042 の残り 390 が端末の最低・roomCap 4 は上限なし＝落とす");
+  assert.equal(to4.widths.termMin, pairW - 8 - 1042);
   // 動かした後の roomAvail は ×4 を許す（境目と倍率の計算が噛み合う）
-  const env = { mainW: 1440, mainH: 988, gap: 8, fixedW: { roster: 280 }, chromeH: { office: 35, reception: 35 } };
+  const env = { mainW: 1728, mainH: 988, gap: 8, fixedW: { roster: 280 }, chromeH: { office: 35, reception: 35 } };
   const r = roomAvail(to4, env);
-  assert.equal(r.availW, 736);
-  assert.equal(roomScale(r.availW, r.availH), 4);
+  assert.equal(r.availW, 1024);
+  assert.equal(roomScale(r.availW, r.availH), 2);
   // 40 桁の実測が残りより広い＝×4 は成立しない＝同じ参照
-  assert.equal(dragColumnSplit(DEFAULT_LAYOUT, 0, 760, { pairW, gap: 8, termFloor: 420 }), DEFAULT_LAYOUT);
+  assert.equal(dragColumnSplit(DEFAULT_LAYOUT, 0, 1048, { pairW, gap: 8, termFloor: 420 }), DEFAULT_LAYOUT);
   // termFloor が無ければ 352・352 未満の実測は 352 へ丸める
-  assert.equal(dragColumnSplit(DEFAULT_LAYOUT, 0, 760, { pairW: 754 + 8 + 350, gap: 8 }), DEFAULT_LAYOUT);
-  assert.equal(dragColumnSplit(DEFAULT_LAYOUT, 0, 760, { pairW: 754 + 8 + 350, gap: 8, termFloor: 300 }), DEFAULT_LAYOUT);
+  assert.equal(dragColumnSplit(DEFAULT_LAYOUT, 0, 1048, { pairW: 1042 + 8 + 350, gap: 8 }), DEFAULT_LAYOUT);
+  assert.equal(dragColumnSplit(DEFAULT_LAYOUT, 0, 1048, { pairW: 1042 + 8 + 350, gap: 8, termFloor: 300 }), DEFAULT_LAYOUT);
   // ×4 から ×3 へ戻すと端末の最低も既定（80 桁）へ戻る＝roomCap 3 だけ
-  const back = dragColumnSplit(to4, 0, 575, { pairW, gap: 8, termFloor: 352 });
+  const back = dragColumnSplit(to4, 0, 790, { pairW, gap: 8, termFloor: 352 });
   assert.deepEqual(back.widths, { roomCap: 3 });
   // 1920: ×3 へ縮めて ×4 へ戻すと既定そのもの
-  const pair19 = 754 + 8 + 830;
-  const to3 = dragColumnSplit(DEFAULT_LAYOUT, 0, 560, { pairW: pair19, gap: 8, termFloor: 352 });
+  const pair19 = 1042 + 8 + 830;
+  const to3 = dragColumnSplit(DEFAULT_LAYOUT, 0, 782, { pairW: pair19, gap: 8, termFloor: 352 });
   assert.deepEqual(to3.widths, { roomCap: 3 });
-  assert.equal(dragColumnSplit(to3, 0, 760, { pairW: pair19, gap: 8, termFloor: 352 }), DEFAULT_LAYOUT);
+  assert.equal(dragColumnSplit(to3, 0, 1048, { pairW: pair19, gap: 8, termFloor: 352 }), DEFAULT_LAYOUT);
   // 同じ提案の繰り返しは同じ参照（pointermove のたびに setLayout しない）
-  assert.equal(dragColumnSplit(to3, 0, 580, { pairW: pair19, gap: 8, termFloor: 352 }), to3);
+  assert.equal(dragColumnSplit(to3, 0, 790, { pairW: pair19, gap: 8, termFloor: 352 }), to3);
   // 端末が左・部屋が右（対称）
   const flip = L([["terminal"], ["office", "reception"], ["roster"]]);
   const f4 = dragColumnSplit(flip, 0, 390, { pairW, gap: 8, termFloor: 352 });
@@ -392,7 +392,7 @@ test("cplayout: 部屋×端末の境目は k をスナップし、端末を 40 �
     for (const floor of [352, 400, 480]) {
       const n = dragColumnSplit(DEFAULT_LAYOUT, 0, p, { pairW, gap: 8, termFloor: floor });
       const k = n.widths.roomCap ?? 4;
-      const term = pairW - 8 - (184 * k + 18);
+      const term = pairW - 8 - (256 * k + 18);
       if (n !== DEFAULT_LAYOUT) assert.ok(term >= floor, `p=${p} floor=${floor}: 端末 ${term}px`);
       assert.ok((n.widths.termMin ?? 560) >= floor);
     }
@@ -420,8 +420,8 @@ test("cplayout: 名簿×端末の境目は 240〜520 と端末の最低で丸め
   assert.deepEqual(dragColumnSplit(rec, 1, 500, { pairW: pair19, gap: 8 }).widths, { reception: 520 }, "受付も 520 まで");
   // 端末と部屋が同じ列なら、その列は ×2 の部屋（386）と termMin の大きい方を残す
   const same = L([["roster"], ["office", "terminal"], ["reception"]], { termMin: 352 });
-  assert.equal(dragColumnSplit(same, 0, 900, { pairW: 520 + 8 + 400, gap: 8 }).widths.roster, 520);
-  assert.equal(dragColumnSplit(same, 0, 900, { pairW: 300 + 8 + 400, gap: 8 }).widths.roster, 700 - 386, "352 でなく 386 を残す");
+  assert.equal(dragColumnSplit(same, 0, 900, { pairW: 520 + 8 + 540, gap: 8 }).widths.roster, 520);
+  assert.equal(dragColumnSplit(same, 0, 900, { pairW: 300 + 8 + 540, gap: 8 }).widths.roster, 840 - 530, "352 でなく 386 を残す");
   // 引数が壊れていれば同じ参照
   for (const [b, p, env] of [[2, 300, { pairW }], [0, NaN, { pairW }], [0, 300, {}], [0, 300, { pairW: -1 }], ["0", 300, { pairW }]]) {
     assert.equal(dragColumnSplit(DEFAULT_LAYOUT, b, p, env), DEFAULT_LAYOUT, JSON.stringify([b, p, env]));
@@ -430,14 +430,14 @@ test("cplayout: 名簿×端末の境目は 240〜520 と端末の最低で丸め
 
 test("cplayout: 部屋×名簿の境目は k をスナップ・名簿が 240 を割るなら同じ参照・名簿×名簿は合計を保つ", () => {
   const l = L([["office", "reception"], ["roster"], ["terminal"]]);
-  const pairW = 570 + 8 + 280;
-  assert.equal(dragColumnSplit(l, 0, 760, { pairW, gap: 8 }), l, "×4 だと名簿 96px");
-  assert.deepEqual(dragColumnSplit(l, 0, 380, { pairW, gap: 8 }).widths, { roster: 464, roomCap: 2 });
-  const big = dragColumnSplit(l, 0, 380, { pairW: 754 + 8 + 520, gap: 8 });
+  const pairW = 786 + 8 + 260;
+  assert.equal(dragColumnSplit(l, 0, 1042, { pairW, gap: 8 }), l, "×4 だと名簿 96px");
+  assert.deepEqual(dragColumnSplit(l, 0, 530, { pairW, gap: 8 }).widths, { roster: 516, roomCap: 2 });
+  const big = dragColumnSplit(l, 0, 530, { pairW: 1042 + 8 + 520, gap: 8 });
   assert.deepEqual(big.widths, { roster: 520, roomCap: 2 }, "520 を超える分は離れた端末の列が吸う");
   // 名簿が左・部屋が右（対称）
   const r = L([["roster"], ["office", "reception"], ["terminal"]]);
-  assert.deepEqual(dragColumnSplit(r, 0, 464, { pairW, gap: 8 }).widths, { roster: 464, roomCap: 2 });
+  assert.deepEqual(dragColumnSplit(r, 0, 516, { pairW, gap: 8 }).widths, { roster: 516, roomCap: 2 });
   // 名簿×受付（端末と部屋が同じ列のときだけ）
   const ff = L([["office", "terminal"], ["roster"], ["reception"]]);
   assert.deepEqual(dragColumnSplit(ff, 1, 300, { pairW: 280 + 8 + 280, gap: 8 }).widths, { roster: 300, reception: 260 });
@@ -447,23 +447,23 @@ test("cplayout: 部屋×名簿の境目は k をスナップ・名簿が 240 を
 });
 
 // ── ⑥ 段の境目のドラッグ ───────────────────────────────────────────────────
-test("cplayout: 段の境目＝部屋の列は 160k にスナップ・相方の最低を割らないときだけ・部屋の無い列は split を clamp", () => {
+test("cplayout: 段の境目＝部屋の列は 288k にスナップ・相方の最低を割らないときだけ・部屋の無い列は split を clamp", () => {
   const ch = { office: 35, reception: 35, roster: 35, terminal: 70 };
   // 1920×1080（列の丈 988）: 部屋の窓の丈 517＝×3
-  const d3 = dragRowSplit(DEFAULT_LAYOUT, 35 + 2 + 480, { colH: 988, gap: 8, chromeH: ch });
+  const d3 = dragRowSplit(DEFAULT_LAYOUT, 35 + 2 + 432, { colH: 988, gap: 8, chromeH: ch });
   assert.deepEqual(d3.widths, { roomCap: 3 });
-  assert.deepEqual(dragRowSplit(DEFAULT_LAYOUT, 35 + 2 + 320 + 70, { colH: 988, gap: 8, chromeH: ch }).widths, { roomCap: 2 });
+  assert.deepEqual(dragRowSplit(DEFAULT_LAYOUT, 35 + 2 + 288 + 70, { colH: 988, gap: 8, chromeH: ch }).widths, { roomCap: 2 });
   assert.equal(dragRowSplit(d3, 2000, { colH: 988, gap: 8, chromeH: ch }), DEFAULT_LAYOUT, "×4 へ戻す＝上限なし＝既定");
   // 1440×900（列の丈 808）: ×4 は受付が 200 を割る＝同じ参照・×3 は入る
   assert.equal(dragRowSplit(DEFAULT_LAYOUT, 900, { colH: 808, gap: 8, chromeH: ch }), DEFAULT_LAYOUT);
-  assert.deepEqual(dragRowSplit(DEFAULT_LAYOUT, 517, { colH: 808, gap: 8, chromeH: ch }).widths, { roomCap: 3 });
+  assert.deepEqual(dragRowSplit(DEFAULT_LAYOUT, 469, { colH: 808, gap: 8, chromeH: ch }).widths, { roomCap: 3 });
   // 1920×950（列の丈 858）: 受付を 120 に詰めれば ×4＝×4 は成立（既定のまま）・×3 も成立
   assert.equal(dragRowSplit(DEFAULT_LAYOUT, 2000, { colH: 858, gap: 8, chromeH: ch }), DEFAULT_LAYOUT);
   // 1440×640（列の丈 548）: ×2 でも受付が 200 を割る＝何も変えない
-  assert.equal(dragRowSplit(DEFAULT_LAYOUT, 357, { colH: 548, gap: 8, chromeH: ch }), DEFAULT_LAYOUT);
+  assert.equal(dragRowSplit(DEFAULT_LAYOUT, 325, { colH: 510, gap: 8, chromeH: ch }), DEFAULT_LAYOUT);
   // 部屋が下: 上の窓の提案から部屋の窓の丈を出す
   const under = L([["reception", "office"], ["terminal"], ["roster"]]);
-  assert.deepEqual(dragRowSplit(under, 988 - 8 - (35 + 2 + 320), { colH: 988, gap: 8, chromeH: ch }).widths, { roomCap: 2 });
+  assert.deepEqual(dragRowSplit(under, 988 - 8 - (35 + 2 + 288), { colH: 988, gap: 8, chromeH: ch }).widths, { roomCap: 2 });
   // 部屋の無い 2 窓の列（端末＋受付）: 丈 808 − 8＝800・下限 max(0.2, 200/800)・上限 min(0.8, 1 − 120/800)
   const tr = L([["office"], ["terminal", "reception"], ["roster"]]);
   const at = (p, colH = 808) => dragRowSplit(tr, p, { colH, gap: 8, chromeH: ch });
@@ -525,7 +525,7 @@ test("cplayout: serialize∘parse の往復・既定は null・既定値のキ�
 test("cplayout: gridTemplate は全ての配置で 4 行×3 列を穴なく重ならずに埋める・指示欄は端末の直下・areas と area が一致", () => {
   const names = { office: "office", reception: "reception", terminal: "center", roster: "right", sheet: "sheet", rowsplit: "ogap" };
   for (const l of allLayouts()) {
-    for (const k of [2, 3, 4]) {
+    for (const k of [1, 1.5, 2]) {
       const g = gridTemplate(l, { k });
       const tag = `${JSON.stringify(l.cols)} ×${k}`;
       assert.equal(tracksOf(g.cols).length, 3, `${tag}: 列 ${g.cols}`);
@@ -555,11 +555,11 @@ test("cplayout: gridTemplate は全ての配置で 4 行×3 列を穴なく重�
       for (let r = 0; r < 4; r += 1) {
         for (let c = 0; c < 3; c += 1) assert.equal(rows[r][c], names[cell[r][c]], `${tag}: areas (${r + 1}, ${c + 1})`);
       }
-      // 列の幅: 部屋の列は 184k + 18・端末の列は minmax(560px, 1fr)・それ以外は名簿の既定
+      // 列の幅: 部屋の列は 512k + 18・端末の列は minmax(560px, 1fr)・それ以外は名簿の既定
       l.cols.forEach((col, c) => {
         const tr = tracksOf(g.cols)[c];
         const kind = columnKind(l, c);
-        if (kind === "room") assert.equal(tr, `${184 * k + 18}px`, tag);
+        if (kind === "room") assert.equal(tr, `${512 * k + 18}px`, tag);
         else if (kind === "flex") assert.equal(tr, "minmax(560px, 1fr)", tag);
         else assert.equal(tr, FIXED_W_DEFAULT, tag);
       });
@@ -578,42 +578,42 @@ test("cplayout: gridTemplate は全ての配置で 4 行×3 列を穴なく重�
 });
 
 test("cplayout: gridTemplate の非既定の配置（指示の例）・split・保存した幅・画面に入らない幅は詰める", () => {
-  let g = gridTemplate(L([["terminal", "reception"], ["office"], ["roster"]]), { k: 3 });
-  assert.equal(g.cols, "minmax(560px, 1fr) 570px clamp(280px, 18vw, 320px)");
+  let g = gridTemplate(L([["terminal", "reception"], ["office"], ["roster"]]), { k: 1.5 });
+  assert.equal(g.cols, "minmax(560px, 1fr) 786px clamp(280px, 18vw, 320px)");
   assert.equal(g.rows, "minmax(200px, 0.5fr) 0px 8px minmax(120px, 0.5fr)", "端末が上＝指示欄はその直下の 0px の錨");
   assert.deepEqual(g.area, { office: "1 / 2 / 5 / 3", reception: "4 / 1 / 5 / 2", terminal: "1 / 1 / 2 / 2", roster: "1 / 3 / 5 / 4",
     sheet: "2 / 1 / 3 / 2", rowsplit: "3 / 1 / 4 / 2" });
   assert.equal(g.areas, '"center office right" "sheet office right" "ogap office right" "reception office right"');
-  g = gridTemplate(L([["roster"], ["office", "reception"], ["terminal"]]), { k: 4 });
-  assert.equal(g.cols, "clamp(280px, 18vw, 320px) 754px minmax(560px, 1fr)");
+  g = gridTemplate(L([["roster"], ["office", "reception"], ["terminal"]]), { k: 2 });
+  assert.equal(g.cols, "clamp(280px, 18vw, 320px) 1042px minmax(560px, 1fr)");
   assert.equal(g.rows, "auto 8px minmax(120px, 1fr) 0px");
   assert.deepEqual(g.area, { office: "1 / 2 / 2 / 3", reception: "3 / 2 / 5 / 3", terminal: "1 / 3 / 4 / 4", roster: "1 / 1 / 5 / 2",
     sheet: "4 / 3 / 5 / 4", rowsplit: "2 / 2 / 3 / 3" });
   // 部屋が下・端末が上
-  g = gridTemplate(L([["terminal", "office"], ["reception"], ["roster"]]), { k: 2 });
+  g = gridTemplate(L([["terminal", "office"], ["reception"], ["roster"]]), { k: 1 });
   assert.equal(g.rows, "minmax(200px, 1fr) 0px 8px auto");
   assert.equal(g.cols, "minmax(560px, 1fr) clamp(280px, 18vw, 320px) clamp(280px, 18vw, 320px)", "部屋と端末が同じ列＝flex");
   // 部屋の無い 2 窓の列の split（小数の fr）
-  g = gridTemplate(L([["office"], ["roster", "terminal"], ["reception"]], { roster: 300, reception: 260 }, { split: 0.7 }), { k: 3 });
+  g = gridTemplate(L([["office"], ["roster", "terminal"], ["reception"]], { roster: 300, reception: 260 }, { split: 0.7 }), { k: 1.5 });
   assert.equal(g.rows, "minmax(120px, 0.7fr) 8px minmax(200px, 0.3fr) 0px");
-  assert.equal(g.cols, "570px minmax(560px, 1fr) 260px", "2 窓の列は端末の列＝flex・受付の列は保存した幅");
-  g = gridTemplate(L([["office"], ["terminal"], ["roster", "reception"]], { reception: 300 }), { k: 3 });
-  assert.equal(g.cols, "570px minmax(560px, 1fr) 300px", "名簿と受付の列は値を持つ方の幅");
+  assert.equal(g.cols, "786px minmax(560px, 1fr) 260px", "2 窓の列は端末の列＝flex・受付の列は保存した幅");
+  g = gridTemplate(L([["office"], ["terminal"], ["roster", "reception"]], { reception: 300 }), { k: 1.5 });
+  assert.equal(g.cols, "786px minmax(560px, 1fr) 300px", "名簿と受付の列は値を持つ方の幅");
   // 端末の最低を下げた・部屋と同じ列は ×2 の部屋も入る幅
-  assert.equal(gridTemplate(L(DEFAULT_LAYOUT.cols, { termMin: 390 }), { k: 4 }).cols,
-    "754px minmax(390px, 1fr) clamp(280px, 18vw, 320px)");
-  assert.equal(gridTemplate(L([["office", "terminal"], ["roster"], ["reception"]], { termMin: 352 }), { k: 2 }).cols.split(" ")[0],
-    "minmax(386px,");
+  assert.equal(gridTemplate(L(DEFAULT_LAYOUT.cols, { termMin: 390 }), { k: 2 }).cols,
+    "1042px minmax(390px, 1fr) clamp(280px, 18vw, 320px)");
+  assert.equal(gridTemplate(L([["office", "terminal"], ["roster"], ["reception"]], { termMin: 352 }), { k: 1 }).cols.split(" ")[0],
+    "minmax(530px,");
   // 保存した名簿 520 は 1401 の画面に入らない（×2 の部屋 386 + 端末 560 + 溝 16）＝詰める・mainW が無ければそのまま
   const wide = L(DEFAULT_LAYOUT.cols, { roster: 520 });
-  assert.equal(gridTemplate(wide, { k: 2 }).cols, "386px minmax(560px, 1fr) 520px");
-  assert.equal(gridTemplate(wide, { k: 2, mainW: 1401 }).cols, `386px minmax(560px, 1fr) ${1401 - 16 - 386 - 560}px`);
-  assert.equal(gridTemplate(wide, { k: 2, mainW: 1920 }).cols, "386px minmax(560px, 1fr) 520px");
-  assert.equal(gridTemplate(wide, { k: 4, mainW: 1000 }).cols.split(" ").pop(), "240px", "詰めても 240 は割らない");
+  assert.equal(gridTemplate(wide, { k: 1 }).cols, "530px minmax(560px, 1fr) 520px");
+  assert.equal(gridTemplate(wide, { k: 1, mainW: 1401 }).cols, `530px minmax(560px, 1fr) ${1401 - 16 - 530 - 560}px`);
+  assert.equal(gridTemplate(wide, { k: 1, mainW: 1920 }).cols, "530px minmax(560px, 1fr) 520px");
+  assert.equal(gridTemplate(wide, { k: 2, mainW: 1000 }).cols.split(" ").pop(), "240px", "詰めても 240 は割らない");
   const two = L([["office", "terminal"], ["roster"], ["reception"]], { roster: 520, reception: 500 });
-  assert.equal(gridTemplate(two, { k: 2, mainW: 1500 }).cols, `minmax(560px, 1fr) ${520 - (560 + 520 + 500 + 16 - 1500)}px 500px`,
+  assert.equal(gridTemplate(two, { k: 1, mainW: 1500 }).cols, `minmax(560px, 1fr) ${520 - (560 + 520 + 500 + 16 - 1500)}px 500px`,
     "広い方から詰める");
   // 入力は書き換えない
   const f = frozenCopy(L([["terminal", "reception"], ["office"], ["roster"]], { roster: 300 }, { split: 0.3 }));
-  assert.doesNotThrow(() => gridTemplate(f, { k: 3, mainW: 1440 }));
+  assert.doesNotThrow(() => gridTemplate(f, { k: 1.5, mainW: 1440 }));
 });

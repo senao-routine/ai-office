@@ -3,17 +3,41 @@
 // `?rig=1` のときだけ scene3d が createRigKit() を呼ぶ。ui/iso/gen/robot_body.js / robot_clips.js が無い（PWA のスタブ null）なら kit は null。
 import * as THREE from "/ui/vendor/three/three.module.min.js";
 import { decodeClips, sampleClip, blendPoses } from "/ui/core/clip.js";
-import { RIG as ANIM_RIG } from "/ui/core/anim.js";
-import { overlayFor, OVERLAY_BONES } from "/ui/core/overlay.js";
-const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+import { isRaisedPose, overlayFor, OVERLAY_BONES, WALK_LOOP_METERS } from "/ui/core/overlay.js";
+import { smoothstep } from "/ui/core/anim.js";
 import robotBody from "./gen/robot_body.js";
 import robotBodyH from "./gen/robot_body_h.js";   // 首（y≈0.655）で頭を落とした胴体＝ハイブリッド C 用
 import robotClips from "./gen/robot_clips.js";
+import robotClips2 from "./gen/robot_clips2.js";
+
+export function hasPreviewClip(name) {
+  return [robotClips, robotClips2].some(bank => bank && Object.hasOwn(bank.clips, name));
+}
 
 const FRONT_YAW = -Math.PI / 2;   // 生成体は +x を向く（バイザーの頂点重心）→ 既存ロボの前＝+z（胸リング attach(hip,0,.10,+.207) の側）へ。R_y(-π/2)·(1,0,0)=(0,0,1)。+π/2 だと歩行が後ろ向きになる（本人指摘）
 const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 
-/** poseKind（scene3d が組む文字列）→ clip 名。無い種類は idle。 */
+export const SEAT_TURN_SECONDS = .25;
+export const STAND_LEAN_SECONDS = .16;
+
+export function transitionSeconds(fromClip, toClip) {
+  if (fromClip === "walk" && toClip === "sit") return .7;
+  if (fromClip === "sit" && toClip === "walk") return .55;
+  return .45;
+}
+
+export function transitionWeight(fromClip, toClip, s) {
+  const start = fromClip === "walk" && toClip === "sit" ? SEAT_TURN_SECONDS : 0;
+  return smoothstep(start, transitionSeconds(fromClip, toClip), s);
+}
+
+// 立つ前に腰から上を少し前へ。割り込み時も直前の傾きを引き継ぐ。
+function standLean(from, to, s) {
+  if (from !== "sit" || to !== "walk") return 0;
+  return -.14 * smoothstep(0, STAND_LEAN_SECONDS, s)
+    * (1 - smoothstep(STAND_LEAN_SECONDS, transitionSeconds(from, to), s));
+}
+
 /**
  * 姿勢遷移の「遷移元」を追う（純粋・テストの門）。返すのは最大 2 本の clip とその混合比。
  *
@@ -27,26 +51,34 @@ const bytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
  * フレームの刻みに依らない＝ golden のビット一致（決定論）を壊さない。
  */
 export function transitionTracker() {
-  let curKind, curClip = null, srcA = null, srcB = null, srcMix = 1, started = false;
-  return { step(poseKind, name, changedAt = -Infinity, prevChangedAt = -Infinity) {
+  let curKind, curClip = null, curMotion = null, srcA = null, srcB = null, srcMix = 1, srcLean = 0, started = false;
+  return { step(poseKind, name, changedAt = -Infinity, prevChangedAt = -Infinity, motion = null) {
     if (!started || poseKind !== curKind) {
       if (started) {
-        const held = { clip: curClip, kind: curKind, at: prevChangedAt };
-        const mix0 = smoothstep(0, .45, changedAt - prevChangedAt);
+        const held = { clip: curClip, kind: curKind, at: prevChangedAt, motion: curMotion };
+        const elapsed = Number.isFinite(changedAt) && Number.isFinite(prevChangedAt) ? changedAt - prevChangedAt : Infinity;
+        const from = (srcB || srcA)?.clip;
+        const mix0 = transitionWeight(from, curClip, elapsed);
+        srcLean = srcLean * (1 - mix0) + standLean(from, curClip, elapsed);
         if (mix0 >= 1 || !srcA) { srcA = held; srcB = null; srcMix = 1; }
         else { srcA = srcB || srcA; srcB = held; srcMix = mix0; }   // 3 本目は一番古いものを落とす
       }
       curKind = poseKind; started = true;
     }
-    curClip = name;
-    return { a: srcA, b: srcB, mix: srcMix };
+    curClip = name; curMotion = motion;
+    return { a: srcA, b: srcB, mix: srcMix, lean: srcLean };
   } };
 }
 
 export function clipFor(poseKind, seated) {
   const k = poseKind || "";
-  if (k.startsWith("walk") || k === "enter" || k === "run" || k === "exit") return "walk";
-  if (k.startsWith("celebrate") || k === "greet") return "cheer";
+  if (k.endsWith(":wave") || k === "enter" || k === "greet") return "greet_01";
+  if (k.endsWith("celebrate")) return "victory_celebration";
+  if (k.endsWith("approval")) return "agree";
+  if (k === "leave") return "wave_goodbye_01";
+  if (k === "stuck" && !seated) return "fold_arms";
+  if (k === "run" || k.startsWith("run:")) return "run";
+  if (k.startsWith("walk") || k === "exit") return "walk";
   if (k === "chibi") return "wait";
   // R96-D3: 着席中は question/think でも座り clip（立ち clip＋SIT_DROP だと椅子と床を貫く。挙手・思考は姿勢オーバーレイで出す）
   if (seated) return "sit";
@@ -57,6 +89,10 @@ export function clipFor(poseKind, seated) {
   if (seated || k.startsWith("desk") || k.startsWith("meeting")) return "sit";
   return "idle";
 }
+
+const ONE_SHOT = new Set(["agree", "greet_01", "wave_goodbye_01", "victory_celebration"]);
+// 選んだ run の一周期で接地足が後退する実距離（部屋の倍率 1.62 込み）。
+const RUN_LOOP_METERS = .466;
 
 function buildGeometry(mod) {
   const part = mod.parts[0], n = part.n;
@@ -98,9 +134,9 @@ const HEAD_Y_P = 0.2244, FACE_Y_P = -0.054;   // robot.js の HEAD_Y / FACE_Y（
 // R97-G: 生成 walk clip の歩幅（1 周期で接地足が腰に対して後退する量・実測 0.199）。
 // clip を焼き直したらここも測り直す（`tests/rigbot.test.mjs` が clip から再計算して照合する）。
 export const WALK_STRIDE = 0.199;
-// 脚の回転が見られる範囲の上限（等倍の何倍まで速く回してよいか）。
-// 歩幅どおりだと 15 倍になるので、ここで頭打ちにする。
-export const WALK_RATE_MAX = 3;
+export function walkClipTime(dist, duration) {
+  return dist / WALK_LOOP_METERS * duration;
+}
 const CHEST_FWD = 0.235;   // リングの後面が体表に触れる
 const CHEST_LIFT = 0.12;   // Spine02（y≈0.406）から胸リングの高さへ
 const BOWTIE_FWD = 0.295;  // 蝶ネクタイは高さが違う（y≈0.586）＝体表 0.282 の少し前。リングと連動させない
@@ -200,8 +236,14 @@ export function createRigKit(materials, scene, mode = 1) {
   const pool = [];   // 退場した個体の BufferGeometry（色バッファ付き）を次の入場者へ回す
   const ibm = sk.ibm ? new Float32Array(bytes(sk.ibm).buffer) : null;
   const clips = decodeClips(robotClips);
+  Object.assign(clips.clips, decodeClips(robotClips2).clips);
+  const lowerJoints = clips.joints.flatMap((name, i) =>
+    /^(Root|Hip|Pelvis|[LR]_(Thigh|Calf|Foot|Toe))/.test(name) ? [i] : []);
+  const waveBaseJoints = clips.joints.flatMap((name, i) => /Upperarm|Forearm|Hand/.test(name) ? [] : [i]);
   const material = materials.shell;
   const rest = sk.nodes;
+  // sit には鎖骨や頭のトラックが無い。一発の所作から戻る間も rest まで補間する。
+  const bindPose = sk.joints.map(ni => ({ r: rest[ni].r, t: [0, 0, 0] }));
   const jointIndex = (name) => sk.joints.findIndex((ni) => rest[ni].name === name);
   const HEAD_J = jointIndex("Head"), SPINE_J = jointIndex("Spine02");
   let botIndex = null;
@@ -223,8 +265,19 @@ export function createRigKit(materials, scene, mode = 1) {
   const OVERLAY = new Map();
   for (const name of OVERLAY_BONES) {
     const j = jointIndex(name);
-    if (j >= 0) OVERLAY.set(name, { j, inv: restWorldQuat(sk, sk.joints[j]).invert() });
+    if (j >= 0) OVERLAY.set(name, { j, inv: restWorldQuat(sk, sk.joints[j]).invert(),
+      rest: new THREE.Quaternion().fromArray(rest[sk.joints[j]].r) });
   }
+  // 頭までのトラックだけを 1 コマ前でも読む。過去に描いたフレームは使わない。
+  const headChain = [];
+  for (let i = sk.joints[HEAD_J]; i >= 0; i = rest[i].parent) {
+    headChain.unshift({ i, j: sk.joints.indexOf(i), name: rest[i].name });
+  }
+  const headClips = new Map(Object.values(clips.clips).map(clip => [clip, { ...clip,
+    tracks: clip.tracks.filter(track => headChain.some(b => b.j === track.joint)) }]));
+  const headRestInv = restWorldQuat(sk, sk.joints[HEAD_J]).invert();
+  const front = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), FRONT_YAW);
+  const frontInv = front.clone().invert();
   return {
     clips, mode, headParts: mode === 2 ? HYBRID_PARTS : D_PARTS,
     partsFor: (vendor) => (vendor === "bot" ? BOT_PARTS : mode === 2 ? HYBRID_PARTS : vendor === "openclaw" ? D_PARTS_CLAW : D_PARTS),
@@ -308,11 +361,43 @@ export function createRigKit(materials, scene, mode = 1) {
       const _e = new THREE.Euler();
       const _ov = new THREE.Vector3(), _oq = new THREE.Quaternion();   // オーバーレイ層の作業用
       const _obase = new THREE.Quaternion(), _ocur = new THREE.Quaternion(), _oprev = new THREE.Quaternion();
+      const _shift = new THREE.Vector3(), _curShift = new THREE.Vector3(), _prevShift = new THREE.Vector3();
       const _inv = new THREE.Matrix4();
+      const headAxes = new THREE.Quaternion(), parentAxes = new THREE.Quaternion();
+      const direction = new THREE.Vector3();
+      // 実際の骨でのボスとカメラの方位。上を向いた顔でも、顔の水平面へ投影してから
+      // 最短の方向を選ぶと、ボス席に視線を戻す間にバイザーを裏返さずに済む。
+      function aimFace(q, m, aim) {
+        const head = jointBones[m.j];
+        head.parent.getWorldQuaternion(parentAxes);
+        group.getWorldQuaternion(headAxes);
+        parentAxes.multiply(q).invert().multiply(headAxes);
+        headAxes.copy(m.inv).invert().multiply(parentAxes);
+        const bearing = (yaw, elevation) => {
+          direction.set(Math.cos(yaw) * Math.cos(elevation), Math.sin(elevation), -Math.sin(yaw) * Math.cos(elevation));
+          direction.applyQuaternion(headAxes);
+          return Math.atan2(-direction.z, direction.x);
+        };
+        const boss = bearing(aim.look, 0), camera = bearing(aim.view, aim.elevation);
+        // 胸から首まで最大 75°、足元から顔まで最大 105°。カメラに対して
+        // 横を向き過ぎない区間にボスの方位を収める。反対向きなら近い側の端へ。
+        const minTurn = Math.max(-1.83 - aim.yaw, aim.chest - 1.31 - aim.yaw);
+        const maxTurn = Math.min(1.83 - aim.yaw, aim.chest + 1.31 - aim.yaw);
+        const lo = Math.max(minTurn, Math.min(maxTurn, camera - 1.28));
+        const hi = Math.min(maxTurn, Math.max(minTurn, camera + 1.28));
+        const closestEdge = Math.cos(boss - lo) > Math.cos(boss - hi) ? lo : hi;
+        const turn = boss >= lo && boss <= hi ? boss : closestEdge;
+        direction.set(0, 1, 0).applyQuaternion(m.inv);
+        q.multiply(headAxes.setFromAxisAngle(direction, turn));
+      }
       /** 差分 1 本を骨のローカル回転へ合成する（軸は体の rest 軸＝OVERLAY が骨ローカルへ落とす）。 */
-      const addEntry = (q, e, m) => {
-        if (e.q) { _oq.set(e.q[0], e.q[1], e.q[2], e.q[3]); q.slerp(_oq, e.w); }
-        else {
+      const addEntry = (q, shift, e, m) => {
+        if (e.offset) shift.add(_ov.fromArray(e.offset));
+        else if (e.amplify !== undefined) q.copy(_oq.copy(m.rest).slerp(q, e.amplify));
+        else if (e.q) {
+          q.slerp(_oq.fromArray(e.q), e.w);
+          if (e.aim) aimFace(q, m, e.aim);
+        } else {
           _ov.set(e.axis[0], e.axis[1], e.axis[2]).applyQuaternion(m.inv).normalize();
           q.multiply(_oq.setFromAxisAngle(_ov, e.angle));
         }
@@ -326,24 +411,38 @@ export function createRigKit(materials, scene, mode = 1) {
         const names = new Set();
         for (const list of [cur, prevA, prevB]) if (list) for (const e of list) names.add(e.bone);
         if (!names.size) return;
-        const put = (q, list, name, m) => { for (const e of list) if (e.bone === name) addEntry(q, e, m); };
+        const put = (q, list, name, m) => {
+          _shift.set(0, 0, 0);
+          for (const e of list || []) if (e.bone === name) addEntry(q, _shift, e, m);
+        };
         for (const name of names) {
           const m = OVERLAY.get(name);
           const b = m ? jointBones[m.j] : null;
           if (!b) continue;
           _obase.copy(b.quaternion);
           put(b.quaternion, cur, name, m);
-          if (!prevA && !prevB) continue;
-          _ocur.copy(b.quaternion);
-          b.quaternion.copy(_obase);
-          if (prevA) put(b.quaternion, prevA, name, m);
-          if (prevB) {
-            _oprev.copy(b.quaternion);
+          if (prevA || prevB) {
+            _ocur.copy(b.quaternion);
+            _curShift.copy(_shift);
             b.quaternion.copy(_obase);
-            put(b.quaternion, prevB, name, m);
-            b.quaternion.copy(_oprev.slerp(b.quaternion, mix));
+            put(b.quaternion, prevA, name, m);
+            if (prevB) {
+              _oprev.copy(b.quaternion);
+              _prevShift.copy(_shift);
+              b.quaternion.copy(_obase);
+              put(b.quaternion, prevB, name, m);
+              b.quaternion.copy(_oprev.slerp(b.quaternion, mix));
+              _shift.copy(_prevShift.lerp(_shift, mix));
+            }
+            b.quaternion.slerp(_ocur, w);
+            _shift.lerp(_curShift, w);
           }
-          b.quaternion.slerp(_ocur, w);
+          if (_shift.lengthSq()) {
+            // 体の軸での差分を、clip を当てた今の親骨のローカル軸へ戻す。
+            group.getWorldQuaternion(_oq);
+            b.parent.getWorldQuaternion(_qr);
+            b.position.add(_shift.applyQuaternion(_qr.invert().multiply(_oq)));
+          }
         }
       };
       const boneLocalQuat = (bone, out) => { bone.getWorldQuaternion(out); nodes.root.getWorldQuaternion(_qr); return out.premultiply(_qr.invert()); };
@@ -368,24 +467,24 @@ export function createRigKit(materials, scene, mode = 1) {
         }
       };
       const timeFor = (name, t, dist, seed) => {
-        // R97-G: ここは「距離駆動＝足が滑らない」と書いてあったが、**それは嘘だった**。
-        // 除数 ANIM_RIG.speed はアクターの移動速度と同じ定数なので `dist / speed` は経過秒と恒等で、
-        // 距離は 1 ミリも効いていなかった（clip は常に等倍再生）。
-        //
-        // 実測（tests/rigbot.test.mjs が同じ計算で固定）: 生成 walk clip は 1 周期 2.38 秒で、
-        // 接地足が腰に対して後退する量＝**歩幅は 0.199**（体高 1.48 の 13%＝小刻みな足運び）。
-        // 一方この 2.38 秒で体は 1.25×2.38 ＝ 2.97 進む＝**約 15 倍の過走**。
-        // 歩幅どおりに回すと脚が 15 倍速で回って見られないので、ここでは
-        //   ・位相は**本当に距離で**駆動する（止まる・経路が変わるで跳ばない）
-        //   ・ただし再生速度に上限を置く（脚が回りすぎない範囲）
-        // とし、残る滑りは「歩幅の大きい walk clip を焼き直すまでの既知の制約」として文書に残す。
-        if (name === "walk") {
-          const cycles = dist / WALK_STRIDE;                 // 距離から見た本来の周期数
-          const capped = Math.min(cycles, dist / (ANIM_RIG.speed * clips.clips.walk.duration) * WALK_RATE_MAX);
-          return capped * clips.clips.walk.duration;
-        }
+        // sampleClip がループする実際の長さに合わせ、距離で動く腰と接地の位相を揃える。
+        if (name === "walk") return walkClipTime(dist, (clips.clips.walk.frames - 1) / clips.fps);
+        if (name === "run") return dist / RUN_LOOP_METERS * (clips.clips.run.frames - 1) / clips.fps;
         return t + seed;                                               // 個体差は位相オフセット
       };
+      function poseSample(name, t, dist, seed, at, motion) {
+        const shot = ONE_SHOT.has(name);
+        const origin = motion?.eventAt ?? at;
+        const time = shot ? (Number.isFinite(origin) ? Math.max(0, t - origin) : 0) : timeFor(name, t, dist, seed);
+        const sample = sampleClip(clips.clips[name], clips.fps, time, !shot);
+        // 席の脚・移動中の接地を保ったまま上体だけで合図する。
+        const base = motion?.baseClip;
+        if (shot && base) {
+          const legs = sampleClip(clips.clips[base], clips.fps, timeFor(base, t, dist, seed));
+          for (const j of motion.wave ? waveBaseJoints : lowerJoints) sample[j] = legs[j];
+        }
+        return sample;
+      }
       const followAll = () => {
         if (HEAD_J >= 0) follow(nodes.neck, jointBones[HEAD_J], mode === 2 || bot ? HEAD_LIFT : HEAD_LIFT_D, 0);
         if (SPINE_J >= 0) { follow(nodes.chest, jointBones[SPINE_J], CHEST_LIFT, CHEST_FWD); if (bowtie) follow(bowtie, jointBones[SPINE_J], CHEST_LIFT + 0.06, BOWTIE_FWD); }
@@ -399,6 +498,29 @@ export function createRigKit(materials, scene, mode = 1) {
           hands[i].quaternion.setFromEuler(_e.set(0, _e.y, 0, "YXZ"));
         }
       };
+      const pastHead = new THREE.Quaternion(), localHead = new THREE.Quaternion();
+      const tipLag = new THREE.Vector3();
+      nodes.antennaOffset = new THREE.Matrix4();
+      function followAntenna(clip, time, loop, pastOverlay, weight) {
+        const before = sampleClip(headClips.get(clip), clips.fps, time, loop);
+        pastHead.copy(front);
+        for (const { i, j, name } of headChain) {
+          localHead.fromArray(before[j]?.r ?? rest[i].r);
+          for (const entry of pastOverlay) {
+            if (entry.bone !== name || entry.offset) continue;
+            // 頭自身の上軸まわりの視線補正は、上に伸びるアンテナの傾きを変えない。
+            if (entry.aim) localHead.slerp(_oq.fromArray(entry.q), entry.w);
+            else addEntry(localHead, _shift, entry, OVERLAY.get(name));
+          }
+          pastHead.multiply(localHead);
+        }
+        // 先端の短い可動部だけを遅らせる。軸から外れる量は体の単位で 0.014 まで。
+        pastHead.multiply(headRestInv).multiply(frontInv).premultiply(localHead.copy(nodes.neck.quaternion).invert());
+        tipLag.set(0, .18, 0).applyQuaternion(pastHead);
+        tipLag.y -= .18;
+        tipLag.clampLength(0, .014).multiplyScalar(weight);
+        nodes.antennaOffset.makeTranslation(tipLag.x, tipLag.y, tipLag.z);
+      }
       let headScale = VENDOR_HEAD.claude;
       let bot = false;
       const track = transitionTracker();   // 遷移元は補間が終わるまで動かさない（中断されたら混合姿勢のまま引き継ぐ）
@@ -429,31 +551,45 @@ export function createRigKit(materials, scene, mode = 1) {
           if (mode !== 2) nodes.visor.scale.z = visorBaseZ * headScale[2];
           // アンテナ先端の位置は attach で置いた値のまま（setVendor は nodes.rigFitted を見て触らない）
         },
-        apply(poseKind, t, dist, seated, changedAt = -Infinity, prevKind = null, seed = 0, prevDist = dist, prevChangedAt = -Infinity) {
-          const name = clipFor(poseKind, seated), clip = clips.clips[name] || clips.clips.idle;
-          const src = track.step(poseKind, name, changedAt, prevChangedAt);
-          // 一発芸（挨拶・お祝い）は cheer の**先頭から**再生する。任意位相だと 0.9 秒窓がほぼ静止の区間に当たる（監査の実測: 80 分の 15）
-          const oneShot = name === "cheer" && Number.isFinite(changedAt);
-          let sample = oneShot
-            ? sampleClip(clip, clips.fps, Math.max(0, t - changedAt), false)
-            : sampleClip(clip, clips.fps, timeFor(name, t, dist, seed));
-          const w = smoothstep(0, .45, t - changedAt);
+        /** 見本は所作の割り当て・個体位相・遷移を通さず、指定秒の生の骨を使う。 */
+        previewClip(name, t) {
+          if (!hasPreviewClip(name)) throw new RangeError(`未知の clip: ${name}`);
+          setPose(sampleClip(clips.clips[name], clips.fps, t, false));
+          nodes.antennaOffset.identity();
+          nodes.root.updateMatrix();
+          group.matrix.multiplyMatrices(nodes.root.matrix, FRONT_ROT);
+          group.updateMatrixWorld(true);
+          followAll();
+          nodes.root.updateMatrixWorld(true);
+        },
+        apply(poseKind, t, dist, seated, changedAt = -Infinity, prevKind = null, seed = 0, prevDist = dist, prevChangedAt = -Infinity, motion = null) {
+          if (isRaisedPose(poseKind)) motion = { ...motion, headWidth: headScale[0] };
+          const name = clipFor(poseKind, seated);
+          const oneShot = ONE_SHOT.has(name);
+          if (oneShot) {
+            const wave = poseKind.endsWith(":wave");
+            const baseClip = wave ? clipFor(poseKind.slice(0, -5), seated)
+              : poseKind.startsWith("walk:") || poseKind === "enter" || motion?.speed > 0 ? "walk" : seated ? "sit" : null;
+            motion = { ...motion, baseClip, wave };
+          }
+          const src = track.step(poseKind, name, changedAt, prevChangedAt, motion);
+          let sample = poseSample(name, t, dist, seed, changedAt, motion);
+          const from = (src.b || src.a)?.clip ?? clipFor(prevKind, seated);
+          const elapsed = t - changedAt;
+          const w = transitionWeight(from, name, elapsed);
           if (prevKind !== null && w < 1) {
             // 遷移元も同じ距離（累積の歩行距離＝経路再計算や停止で 0 に戻らない）でサンプルする。
-            // 同じ clip 同士なら位相が同じで混合は恒等、違う clip なら 0.45s で混ざる（別モデルレビュー 2 巡分の帰結）。
+            // 同じ clip 同士なら位相が同じで混合は恒等、違う clip なら組み合わせの時間で混ざる（別モデルレビュー 2 巡分の帰結）。
             // 遷移元が一発芸なら、そのイベント開始からの経過で読む（t+seed で読むと別位相へ跳ぶ・別モデルレビューの実測 0.24）
             // 遷移元は「そのとき実際に再生していた clip」で読む。いまの seated で解き直すと、着席 think（sit）→歩行のように
             // 着席状態が変わる遷移で別 clip から補間される（別モデルレビューの実測 0.204）。
             const srcSample = (s) => {
-              const pname = s?.clip || clipFor(prevKind, seated), pclip = clips.clips[pname] || clips.clips.idle;
-              return pname === "cheer" && Number.isFinite(s?.at)
-                ? sampleClip(pclip, clips.fps, Math.max(0, t - s.at), false)
-                : sampleClip(pclip, clips.fps, timeFor(pname, t, prevDist, seed));
+              return poseSample(s?.clip || clipFor(prevKind, seated), t, prevDist, seed, s?.at, s?.motion);
             };
             let prevSample = srcSample(src.a);
             // 中断された遷移は「そのとき表示していた混合」をそのまま遷移元にする（混合比はイベント時刻の差で凍結済み）
-            if (src.b) prevSample = blendPoses(prevSample, srcSample(src.b), src.mix);
-            sample = blendPoses(prevSample, sample, w);
+            if (src.b) prevSample = blendPoses(prevSample, srcSample(src.b), src.mix, bindPose);
+            sample = blendPoses(prevSample, sample, w, bindPose);
           }
           setPose(sample);
           // 姿勢オーバーレイ（❗の挙手・承認の頷き・打鍵・コンソール・会議チビの所作）を clip の上に足す。
@@ -461,20 +597,32 @@ export function createRigKit(materials, scene, mode = 1) {
           // ＝ R96-D2 で承認の頷きが死んでいた理由そのもの（監査の実測: 頭の前方ベクトルが 3 時点とも完全一致）。
           // 所作も clip と同じ重みで混ぜる。ここを混ぜないと ❗の発生・解消で腕が瞬間移動する
           // （別モデルレビューの実測: 同時刻の切替で右手が root ローカルに 0.225 跳ぶ）。
-          const ov = overlayFor(poseKind, t, seed, Number.isFinite(changedAt) ? t - changedAt : Infinity);
+          const eventAt = motion?.eventAt ?? changedAt;
+          const ov = overlayFor(poseKind, t, seed, t - eventAt, motion);
           // 遷移元の所作は clip と同じ出どころ（追跡器）で引く。中断された遷移は 2 本＝表示していた混合を作り直す
           const srcOv = (sp, fallbackKind, fallbackAt) => {
-            const kind = sp ? sp.kind : fallbackKind, at = sp ? sp.at : fallbackAt;
+            const kind = sp ? sp.kind : fallbackKind, at = sp?.motion?.eventAt ?? sp?.at ?? fallbackAt;
             if (kind === undefined || kind === null) return null;
-            return overlayFor(kind, t, seed, Number.isFinite(at) ? t - at : Infinity);
+            return overlayFor(kind, t, seed, Number.isFinite(at) ? t - at : Infinity, sp?.motion ?? motion);
           };
           const blending = w < 1 && (prevKind !== null || src.a);
           applyOverlay(ov, blending ? srcOv(src.a, prevKind, prevChangedAt) : null,
             blending ? srcOv(src.b, null, null) : null, src.mix, w);
+          const lean = src.lean * (1 - w) + standLean(from, name, elapsed);
+          if (lean) applyOverlay([{ bone: "Waist", axis: [0, 0, 1], angle: lean }], null, null, 1, 1);
           nodes.root.updateMatrix(); nodes.root.updateMatrixWorld(true);
           group.matrix.multiplyMatrices(nodes.root.matrix, FRONT_ROT);
           group.updateMatrixWorld(true);
           followAll();
+          if (!bot) {
+            const delay = 1 / clips.fps;
+            const beforeDist = Math.max(0, dist - (motion?.speed ?? 0) * delay);
+            const pastClip = motion?.wave ? motion.baseClip : name;
+            const pastShot = ONE_SHOT.has(pastClip);
+            const then = pastShot ? (Number.isFinite(eventAt) ? t - eventAt - delay : 0)
+              : timeFor(pastClip, t - delay, beforeDist, seed);
+            followAntenna(clips.clips[pastClip], then, !pastShot, overlayFor(poseKind, t - delay, seed, t - eventAt - delay, motion), w);
+          }
           nodes.root.updateMatrixWorld(true);
         },
         // 個体専用の資源（BufferGeometry の器と色バッファ）を解放する。共有属性（位置/法線/skin/index）は kit.dispose() が持つ

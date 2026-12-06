@@ -1,6 +1,8 @@
 // ❗トレイ・巡回・数字キー。描画とキー操作が同じキュー状態を共有する。
 import { answerOutcome, attentionQueue, deliveryState } from "/ui/core/world.js";
 import { isBot } from "/ui/core/kind.js";
+import { settingsByKey } from "/ui/core/settings_schema.js";
+import { ANSWER_ADVANCE_MS, advanceHold, nextAfterAnswer, singleChoiceAsk } from "/ui/core/turnnav.js";
 import { attnLine } from "/ui/hud/board.js";
 import { frozen, now } from "/ui/platform/clock.js";
 import { deliveryChip } from "/ui/hud/delivery.js";
@@ -14,28 +16,34 @@ import { deliveryChip } from "/ui/hud/delivery.js";
  *   deny＋「そのまま進めて」が届き、計画（ExitPlanMode）は差し戻されて plan モードから抜けられなかった。
  *   掲示（ask）の無い ❗（推測）は指示ポストへ文章が届く＝従来の 3 本のまま。
  */
-export function answerActs(agent, T, max = 3) {
+export function answerActs(agent, T, max = 3, firstOption = 0) {
   const ask = agent?.ask;
   if (ask?.tool === "ExitPlanMode") {
-    return [{ label: T("opt_plan_approve"), allow: true },
-      { label: T("opt_plan_back"), compose: true, comment: true }];
+    return [{ key: null, label: T("opt_plan_approve"), allow: true },
+      { key: null, label: T("opt_plan_back"), compose: true, comment: true }];
   }
   if (ask?.kind === "permission") {
-    return [{ label: T("opt_allow"), allow: true },
-      { label: T("opt_refuse"), text: T("opt_refuse_text") },
-      { label: T("opt_free"), compose: true }];
+    // R142-S1-A2: 許可のカードのキーの割り当て（1＝許可・n＝許可しない・w＝自由に書く＝本家の 1＝Yes と同じ番号）。
+    // 効かせるかは明るい画面が段と ⚙ で決める（ui/core/turnnav.js の allowPresses）・トレイの数字の受け方は今までどおり並びの番号
+    return [{ key: "1", label: T("opt_allow"), allow: true },
+      { key: "n", label: T("opt_refuse"), text: T("opt_refuse_text") },
+      { key: "w", label: T("opt_free"), compose: true }];
   }
   const opts = agent?.questionOptions || [];
   // R80: 承認まちの定型は **スマホと完全に同じ3本・同じ本文**（どちらで答えても同じ文が届く）。
   // R128: 出勤の口の Bot の選択肢の無い相談には 3 本を出さない（スマホの R127 quickForSheet と同じ作法）＝答えは自由な文だけ。
   // 3 本はセッション向けの文（作業を進める・止めて報告）で、Bot の問いへの答えとしては口が選択肢にも解決できない＝聞かれていない「はい」が届く。
+  const numbered = singleChoiceAsk(ask);
   const acts = opts.length
-    ? opts.slice(0, max).map((o) => ({ label: o.label ?? o, text: T("opt_text", o.label ?? o) }))
+    ? opts.slice(firstOption, firstOption + max).map((o, i) => ({
+      key: numbered && firstOption + i < 4 ? String(firstOption + i + 1) : null,
+      label: o.label ?? o, text: T("opt_text", o.label ?? o),
+    }))
     : isBot(agent) ? []
-      : [{ label: T("opt_approve"), text: T("opt_approve_text") },
-        { label: T("opt_pause"), text: T("opt_pause_text") },
-        { label: T("opt_report"), text: T("opt_report_text") }];
-  acts.push({ label: T("opt_free"), compose: true });
+      : [{ key: null, label: T("opt_approve"), text: T("opt_approve_text") },
+        { key: null, label: T("opt_pause"), text: T("opt_pause_text") },
+        { key: null, label: T("opt_report"), text: T("opt_report_text") }];
+  acts.push({ key: null, label: T("opt_free"), compose: true });
   return acts;
 }
 
@@ -85,8 +93,9 @@ function paintTrayLineClamp(span, tray, T, el) {
   tray.append(btn);
 }
 
-/** ctx: shell, T, el(), attnKeyFor, getWorld(), render(), delivery, sheet, modals */
-export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
+/** ctx: shell, T, el(), attnKeyFor, getWorld(), render(), delivery, sheet, modals
+ *  onAnswered(session, attnKey): 数字キー・クリックの答えが届いた後に呼ぶ（任意・明るい画面が自分の「次の番へ」を始める＝R142-S1-A1a） */
+export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false, onAnswered = null,
   delivery: { send, allow, answeredKey, answeredAt, retryAnswer, isStalled }, sheet: { openCompose, closeCompose },
   modals: { closeModal } }) {
   let trayActions = [];
@@ -116,7 +125,7 @@ export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
   const notifications = new Set();
   const notificationEnabled = () => {
     if (frozen || DEMO || shell._stream?.enabled || typeof Notification === "undefined") return false;
-    try { return localStorage.getItem("aioffice.iso.notify") === "1" && Notification.permission === "granted"; }
+    try { return localStorage.getItem(settingsByKey.notify.store.name) === "1" && Notification.permission === "granted"; }
     catch { return false; }
   };
   const notifyNew = (queue, quiet = null) => {
@@ -168,9 +177,10 @@ export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
 
   // R106-8: 答えた直後に自動で次の❗へ進める 1 本の仕掛け。J/K・ロボ/タブ/一覧での選び直しは「本人がもう動かした」
   // ＝予約していた自動進行を奪わない（cycleTray・pick の先頭で毎回取り消す）。
+  // R142-S1-A1a: 進むまでの長さ（ANSWER_ADVANCE_MS）・奪わない決まり（advanceHold）・進む先（nextAfterAnswer）の正本は
+  // ui/core/turnnav.js＝明るい画面の「答えたら次の番へ」と同じ表を読む。
   let advanceTimer = 0;
   const cancelAdvance = () => { if (advanceTimer) { clearTimeout(advanceTimer); advanceTimer = 0; } };
-  const ANSWER_ADVANCE_MS = 700;   // 「回答済み」の一瞬の表示を見せてから進む長さ
   /** 答えた人の次に、まだ答えていない❗（巡回の並びで一番近い）へトレイを進める。他に残っていなければ動かさない
    *（答えた人の「回答済み・反映待ち」はそのまま＝サーバーが確定すればキューから消える・あなた待ち 0 の合図は別が出す）。 */
   const autoAdvance = (session, key) => {
@@ -180,13 +190,13 @@ export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
     const at = queue.findIndex((a) => a.session === session);
     if (at < 0) return;                                      // もうキューに居ない（サーバーが先に確定した）
     // その間に本人が J/K・別の選択で動いていたら、予約していた自動進行は奪わない
-    if (pinned ? pinned !== session : at !== trayIndex) return;
-    const unanswered = (a) => a.session !== session && answeredKey(a.session) !== attnKeyFor(a);
-    const ordered = [...queue.slice(at + 1), ...queue.slice(0, at + 1)];
-    const next = ordered.find(unanswered);
+    if (advanceHold({ moved: pinned ? pinned !== session : at !== trayIndex })) return;
+    const order = queue.map((a) => a.session);
+    const done = queue.filter((a) => answeredKey(a.session) === attnKeyFor(a)).map((a) => a.session);
+    const next = nextAfterAnswer(order, session, { skip: done });
     if (!next) return;                                       // 他に答えるべき❗は無い
     pinned = null;
-    trayIndex = queue.indexOf(next);
+    trayIndex = order.indexOf(next);
     render();
   };
   const scheduleAdvance = (session, key) => {
@@ -221,9 +231,10 @@ export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
    * キーボードが上がらない・入力欄のフォーカスを奪わない。答えるのはトレイのボタン（数字キー）のまま。
    * 固定時刻・デモでも合わせてよい（送らない・開かない）。❗ でない人なら false（トレイはそのまま）。
    */
-  const show = (session) => {
+  const show = (session, firstOption = 0) => {
     if (!pick(session)) return false;
-    if (getWorld()) render();
+    if (firstOption) paint(getWorld(), firstOption);
+    else if (getWorld()) render();
     return true;
   };
   /** 通知・#attn= の深リンク: その人に合わせて、指示欄まで開く（本物の操作なので固定時刻・デモ・配信では開かない） */
@@ -253,12 +264,15 @@ export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
     const { session, attnKey } = act;
     const result = activate(act);
     if (result && typeof result.then === "function") {
-      result.then((ok) => { if (ok) scheduleAdvance(session, attnKey); });
+      result.then((ok) => { if (ok) { scheduleAdvance(session, attnKey); onAnswered?.(session, attnKey); } });
     }
     return result;
   };
   const onKey = (e) => {
     if (e.target.closest?.("input, textarea")) return;
+    // R142-S1-A1a: 押しっぱなし（キーの自動の繰り返し）は受けない＝数字を押したままで次々に答えない・J／K も 1 歩だけ。
+    // 受けるのは離してから押し直した次の 1 回（Escape も重なった面を 1 枚ずつ閉じる）
+    if (e.repeat) return;
     if (e.key === "Escape") {
       // R86-C: ⤢全画面（会話モーダル）はシートの上に重なるので、Escape は**上の一枚だけ**
       // 閉じる。両方閉じると「戻るつもりが会話ごと消える」（従来モーダルはサイドバー起点で
@@ -287,7 +301,7 @@ export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
     const act = trayActions[Number(btn.dataset.idx)];
     activateAndAdvance(act);
   });
-  const paint = (w) => {
+  const paint = (w, firstOption = 0) => {
     // ❗キュー: 表示位置はこのインスタンスの状態（J/K・▸次へ で巡回）。縮んだら先頭へ戻す
     const queue = attentionQueue(w.agents);
     notifyNew(queue, w.muted instanceof Set ? w.muted : null);
@@ -329,12 +343,12 @@ export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
       } else {
         const base = { session: attn.session, name: attn.name, attnKey: attnKeyFor(attn),
           askId: attn.ask?.askId || "", agent: attn };   // R100-0: 表示した要求にだけ答える
-        for (const a of answerActs(attn, T, 3)) acts.push({ ...base, ...a });
+        for (const a of answerActs(attn, T, 3, firstOption)) acts.push({ ...base, ...a });
       }
       sig = JSON.stringify([attn.id, attn.session, T("tray_head", attn.name, ti + 1, queue.length),
         deliveryState(attn, { offline, stalled }), T("dstate_live"), line, outcome,
         outcome && T(outcome === "waiting" ? "tray_answered" : `tray_answered_${outcome}`), T("tray_retry"),
-        acts.map((a) => [a.attnKey, a.askId, a.label]), queue.length > 1, T("tray_prev"), T("tray_next")]);
+        acts.map((a) => [a.attnKey, a.askId, a.label, a.key]), queue.length > 1, T("tray_prev"), T("tray_next")]);
     }
     tray.hidden = !attn;
     if (sig !== tray._sig) {
@@ -363,6 +377,7 @@ export function init({ shell, T, el, attnKeyFor, getWorld, render, DEMO = false,
           btn.classList.toggle("go", !!a.allow);
           btn.type = "button";
           btn.dataset.idx = String(i);
+          if (a.key) btn.dataset.key = a.key;
           tray.append(btn);
         });
         if (queue.length > 1) {

@@ -375,6 +375,8 @@ export function init({ shell, T, lang, DEMO, attnKeyFor, getWorld, render,
       }
     },
     selectedId: () => composeTarget?.id ?? null,
+    /** 開いているシートの宛先の会話（閉じていれば null）。R144-M3-S1c: cockpit が端末の /clear の追従で古い会話へ送れるまま残さない */
+    targetSession: () => (sheetEl.hidden ? null : composeTarget?.session ?? null),
     dispose: () => {},
   };
 }

@@ -88,8 +88,8 @@ for (const [name, fn] of Object.entries(poses)) {
     }
   });
 }
-test("arrival is exactly a regular walk at both ends of its .9 second gesture", () => {
-  for (const t of [0, .9, 2]) assert.deepEqual(enterPose(t, 2, 1.3), walkPose(1.3));
+test("arrival is exactly a regular walk at both ends of its 2.5 second gesture", () => {
+  for (const t of [0, 2.5, 3]) assert.deepEqual(enterPose(t, 2, 1.3), walkPose(1.3));
   assert.notDeepEqual(enterPose(.4, 2, 1.3), walkPose(1.3));
 });
 test("celebration reflection is bounded, continuous, seekable and limited to .65 seconds", () => {

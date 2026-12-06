@@ -105,6 +105,8 @@ start_server() {
 golden_args() {
   case "$1" in
     app)            echo "--style app" ;;
+    app_boss)       echo "--style app --world boss --query boss=open --name app_boss" ;;
+    app_boss_drafts) echo "--style app --world boss --query boss=drafts --name app_boss_drafts" ;;
     iso)            echo "--style iso" ;;
     iso_stream1)    echo "--style iso --query stream=1" ;;
     xl22)           echo "--style iso --world xl22 --name xl22" ;;
@@ -112,7 +114,7 @@ golden_args() {
     pixel_xl22)     echo "--style pixel --world xl22 --name pixel_xl22" ;;
     pixel_834x1112) echo "--style pixel --world xl22 --viewport 834x1112 --name pixel_834x1112" ;;
     cockpit)        echo "--style cockpit" ;;
-    cockpit_xl22)   echo "--style cockpit --world xl22 --name cockpit_xl22" ;;
+    cockpit_xl22)   echo "--style cockpit --world cockpit_xl22 --name cockpit_xl22" ;;
     cockpit_fx)     echo "--style cockpit --world cockpit --name cockpit_fx" ;;
     cockpit_1920x1080) echo "--style cockpit --world cockpit --viewport 1920x1080 --name cockpit_1920x1080" ;;
     *) return 1 ;;

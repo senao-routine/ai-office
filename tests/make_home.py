@@ -124,14 +124,14 @@ daemon.mkdir()
         "attempt": 1, "cwd": "/Users/test/demo/project",
     }},
 }), encoding="utf-8")
+# R144-M3-S1b: claude agents --json の実物の形（tests/fixtures/live/agents.json）。background の行は止まった台帳＝pid も
+# status も無く state を持つ・interactive の行は pid と status を持ち state は無い（待っているときだけ waitingFor）。
+# sid だけはこの HOME の会話の名前（実物は uuid＝parse_live は形の破れに数えるが、pid と sid が取れた行は表示に使う）
 (job.parent / "agents.json").write_text(json.dumps([
-    {"cwd": "/Users/test/demo/project", "kind": kind, "startedAt": int((now - 600) * 1000),
-     "id": short, "state": state, "pid": pid, "status": status, "waitingFor": waiting,
-     "sessionId": sid, "name": name}
-    for kind, short, state, pid, status, waiting, sid, name in [
-        ("background", "j0000001", "working", 456, "running", "", "sess-verify0001", "verify-bot"),
-        ("interactive", "i0000001", "blocked", 789, "waiting", "input needed", "sess-verify0002", "demo"),
-    ]
+    {"id": "j0000001", "cwd": "/Users/test/demo/project", "kind": "background",
+     "startedAt": int((now - 600) * 1000), "sessionId": "sess-verify0001", "name": "verify-bot", "state": "working"},
+    {"pid": 789, "cwd": "/Users/test/demo/project", "kind": "interactive", "startedAt": int((now - 600) * 1000),
+     "sessionId": "sess-verify0002", "name": "demo", "status": "waiting", "waitingFor": "input needed"},
 ]), encoding="utf-8")
 
 events = home / ".claude" / "office_events"

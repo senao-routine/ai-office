@@ -2,14 +2,18 @@
 from contextlib import closing
 from datetime import date, datetime, timedelta
 import hashlib
+import http.server
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import sqlite3
 import stat
 from statistics import median
+import subprocess
 import sys
 import tempfile
 import threading
@@ -564,6 +568,28 @@ class OfficeTimelineTest(unittest.TestCase):
         self.timeline.stop()
         return base
 
+    def test_digest_counts_passed_test_runs_without_changing_xp(self):
+        """R147: 「今日の 1 枚」のテスト緑＝ランナーの要約が合格だった回だけ（失敗・Failure・Pre は数えない）。XP の材料には入れない。"""
+        base = self.golden()
+        plain = self.timeline.digest_json(self.home, since=0, now=base + 901)
+        self.timeline.start(self.home)
+        self.append(self.hook(ts=base + 410, tool="Bash", kind="test"),
+                    self.hook(ts=base + 411, tool="Bash", kind="test"),
+                    self.hook(ts=base + 412, tool="Bash", kind="test", ok=False),
+                    self.hook("PostToolUseFailure", ts=base + 413, tool="Bash", kind="test", ok=False),
+                    self.hook("PreToolUse", ts=base + 414, tool="Bash", kind="test"))
+        self.timeline.stop()
+        with self.timeline._READ_LOCK:
+            self.timeline._READ_CACHE.clear()
+        digest = self.timeline.digest_json(self.home, since=0, now=base + 902)
+        self.assertEqual(digest["totals"]["testsPassed"], 2)
+        self.assertEqual({s["sid"]: s["testsPassed"] for s in digest["sessions"]},
+                         {"session-a": 2, "cx-demo": 0})
+        self.assertEqual(digest["totals"]["xp"], plain["totals"]["xp"])
+        self.assertEqual(digest["totals"]["commits"], plain["totals"]["commits"])
+        self.assertNotIn("testsPassed", digest["growth"]["office"]["breakdown"])
+        self.assertNotIn("testsPassed", self.timeline._RATES)
+
     def test_digest_golden_observed_tasks_commits_minutes_xp_level(self):
         base = self.golden()
         before = self.path.read_bytes()
@@ -575,6 +601,7 @@ class OfficeTimelineTest(unittest.TestCase):
             {"activeMin": 15, "waitingMin": 10, "tasksDone": 9, "commits": 1,
              "asksAnswered": 1, "hires": 2, "xp": 114, "level": 1})
         self.assertEqual(totals["tools"], {"Bash": 1})
+        self.assertEqual(totals["testsPassed"], 0)
         self.assertEqual((totals["avgWaitSec"], totals["medianWaitSec"]), (300, 300))
         self.assertEqual([s["activeMin"] for s in digest["sessions"]], [5, 10])
         growth = self.timeline.growth_json(self.home, now=base + 901)
@@ -811,6 +838,8 @@ class OfficeTimelineTest(unittest.TestCase):
         def metrics(rows):
             counts, tools, waits = t._measure(rows)
             return {**{key: round(value, 9) for key, value in counts.items()}, "tools": tools,
+                    "testsPassed": sum(1 for r in rows if r.get("ev") == "PostToolUse"
+                                       and r.get("kind") == "test" and r.get("ok")),
                     "waitingMin": round(sum((r["ts"] - r["start"]) / 60 for r in rows
                                             if r.get("state") == "waiting"), 9),
                     "avgWaitSec": sum(waits) / len(waits) if waits else 0,
@@ -1095,6 +1124,724 @@ class OfficeTimelineTest(unittest.TestCase):
             self.assertEqual(t.growth_json(self.home, T + 30)["office"]["breakdown"]["tasksDone"]["count"], 1)
             self.assertEqual(t.digest_json(self.home, since=0, now=T + 30)["totals"]["tasksDone"], 1)
             self.assertEqual(t.growth_json(self.home, T + 60)["office"]["breakdown"]["tasksDone"]["count"], 2)
+
+
+def _uuid(n):
+    return f"00000000-0000-4000-8000-{n:012d}"
+
+
+class _CountingCursor:
+    """取り出した行と SQL を数える（finished_json の「決定的な量」の検査用）。"""
+
+    def __init__(self, cursor, log):
+        self._cursor, self._log, self._entry = cursor, log, None
+
+    @property
+    def row_factory(self):
+        return self._cursor.row_factory
+
+    @row_factory.setter
+    def row_factory(self, value):
+        self._cursor.row_factory = value
+
+    def execute(self, sql, args=()):
+        self._entry = [sql, 0]
+        self._log.append(self._entry)
+        self._cursor.execute(sql, args)
+        return self
+
+    def __iter__(self):
+        for row in self._cursor:
+            self._entry[1] += 1
+            yield row
+
+    def fetchone(self):
+        row = self._cursor.fetchone()
+        self._entry[1] += row is not None
+        return row
+
+    def fetchall(self):
+        rows = self._cursor.fetchall()
+        self._entry[1] += len(rows)
+        return rows
+
+
+class _CountingDB:
+    def __init__(self, db, log):
+        self._db, self._log = db, log
+
+    def cursor(self):
+        return _CountingCursor(self._db.cursor(), self._log)
+
+    def execute(self, sql, args=()):
+        return self.cursor().execute(sql, args)
+
+    def close(self):
+        self._db.close()
+
+
+class FinishedJsonTest(unittest.TestCase):
+    """R143-S1a-1: 返事待ち（finished）の正本 `office_timeline.finished_json`。小さな合成 DB と合成の会話ファイルだけ。
+
+    拾う形（旧い規則で落ちる形を含む）／入らない形／名簿が正／ok=false の理由／決定的な量（SQL の本数・取り出す行の上限・
+    索引なしの表の走査が無い）／読むだけ（本文を取り出さない・何も書かない）。変異 3 通り（idle_prompt を決め手に戻す・
+    humanRun を外す・QUIET_SEC を 0 に）はどれもこの表のどこかが赤になる。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="office_finished_")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        env = patch.dict(os.environ, {"OFFICE_HOME": str(self.home), "OFFICE_TIMELINE": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.events = load_module("events_finished_test", "office_events.py")
+        with patch.dict(sys.modules, {"office_events": self.events}):
+            self.t = load_module("timeline_finished_test", "office_timeline.py")
+        (self.home / self.events.EVENTS_DIR).mkdir(parents=True)
+        self.path = self.home / self.t.DB_FILE
+        self.projects = self.home / ".claude" / "projects" / "-demo-project"
+        self.now = datetime.combine(date.today(), datetime.min.time()).timestamp() + 12 * 3600
+        self.rows, self.sessions = [], []
+
+    # ---- 合成のデータ ----
+
+    def add(self, sid, *events, vendor="claude", name="", project="p-demo", human=True, entry="cli", transcript=True):
+        """events: (now から何秒前, ev[, nt[, kind]])。会話ファイルは人の印（origin.kind=human）つき／無人（-p）。"""
+        for item in events:
+            ago, ev = item[0], item[1]
+            nt = item[2] if len(item) > 2 else ""
+            kind = item[3] if len(item) > 3 else ""
+            ts = self.now - ago
+            self.rows.append((ts, self.t._day(ts), sid, vendor, ev, "Bash" if kind else "", "", kind, nt, "", "",
+                              int(ev != "PostToolUseFailure")))
+        first = min((self.now - item[0] for item in events), default=self.now)
+        self.sessions.append((sid, vendor, "c" + sid[-6:], project, name, first, self.now))
+        if transcript:
+            self.transcript(sid, human=human, entry=entry)
+
+    def transcript(self, sid, human=True, entry="cli", decoy=True):
+        self.projects.mkdir(parents=True, exist_ok=True)
+        lines = [{"type": "summary", "summary": "s"}]
+        if decoy:   # 本文の中の "origin" と入れ子の origin は印ではない
+            lines += [{"type": "assistant", "message": {"content": [
+                          {"type": "text", "text": '{"origin":{"kind":"human"}}'}]}},
+                      {"type": "assistant", "message": {"content": [
+                          {"type": "tool_use", "name": "Write", "input": {"origin": {"kind": "human"}}}]}}]
+        if human:
+            lines.append({"type": "user", "origin": {"kind": "human"}, "promptSource": "typed", "entrypoint": entry,
+                          "cwd": "/demo/project", "message": {"role": "user", "content": "PRIVATE_PROMPT"}})
+        else:
+            lines += [{"type": "user", "entrypoint": entry, "cwd": "/demo/project",
+                       "message": {"role": "user", "content": "PRIVATE_PROMPT"}},
+                      {"type": "user", "origin": {"kind": "task-notification"}, "entrypoint": entry,
+                       "message": {"role": "user", "content": "PRIVATE_PROMPT"}}]
+        (self.projects / f"{sid}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines),
+                                                   encoding="utf-8")
+
+    def build(self):
+        with closing(self.t._connect(self.path)) as db, db:
+            db.executemany("""INSERT INTO events(ts,day,sid,vendor,ev,tool,tgt,kind,nt,sub,task,ok)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", self.rows)
+            db.executemany("INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?,?,?)", self.sessions)
+        self.rows, self.sessions = [], []
+
+    def finished(self, **kw):
+        self.t._EVIDENCE_CACHE.clear()
+        return self.t.finished_json(self.home, self.now, **kw)
+
+    # ---- 規則の表 ----
+
+    CASES = {
+        # 拾う（旧い規則＝最後が idle_prompt で直前が Stop、では落ちる形を含む）
+        "cli・idle_prompt が 2 回": (True, [(4000, "UserPromptSubmit"), (3950, "PreToolUse"),
+                                    (3940, "PostToolUse", "", "git:commit"), (3900, "Stop"),
+                                    (3840, "Notification", "idle_prompt"), (2000, "Notification", "idle_prompt")], {}),
+        "sdk-cli・idle_prompt が出ない": (True, [(8000, "UserPromptSubmit"), (7990, "PostToolUse"), (7900, "Stop")],
+                                   {"entry": "sdk-cli"}),
+        "Stop の後の長い静けさ（名簿の窓の外）": (True, [(20 * 3600, "UserPromptSubmit"), (20 * 3600 - 100, "Stop")], {}),
+        "Stop の後に遅れた SubagentStop": (True, [(5000, "UserPromptSubmit"), (4900, "Stop"), (4800, "SubagentStop")], {}),
+        "Stop の 120 秒後・idle_prompt は静けさに数えない": (True, [(200, "UserPromptSubmit"), (120, "Stop"),
+                                                      (30, "Notification", "idle_prompt")], {}),
+        "Stop→idle_prompt（旧い規則でも拾う）": (True, [(700, "UserPromptSubmit"), (600, "Stop"),
+                                          (540, "Notification", "idle_prompt")], {}),
+        # 入らない
+        "無人の -p（人の印が無い）": (False, [(3000, "UserPromptSubmit"), (2900, "Stop")],
+                              {"human": False, "entry": "sdk-cli"}),
+        "Stop の後に道具": (False, [(3000, "Stop"), (2900, "PostToolUse")], {}),
+        "最後が SessionEnd（閉じた会話）": (False, [(3000, "Stop"), (2950, "SessionEnd")], {}),
+        "会話ファイルが無い（humanRun が決まらない）": (False, [(3000, "Stop")], {"transcript": False}),
+        "Stop から 30 秒（静けさが足りない）": (False, [(100, "UserPromptSubmit"), (30, "Stop")], {}),
+        "Stop の後 90 秒以内に中立の事象": (False, [(300, "Stop"), (30, "SubagentStop")], {}),
+        "最後が StopFailure（止まった）": (False, [(3000, "Stop"), (2000, "UserPromptSubmit"), (1900, "StopFailure")], {}),
+        "Stop が窓（36 時間）の外": (False, [(40 * 3600, "Stop")], {}),
+        "Stop の後に許可の通知": (False, [(3000, "Stop"), (2950, "Notification", "permission_prompt")], {}),
+        "Stop が now より後": (False, [(-100, "Stop")], {}),
+    }
+
+    def build_cases(self):
+        sids = {}
+        for n, (label, (_, events, kw)) in enumerate(self.CASES.items()):
+            sids[label] = _uuid(n)
+            self.add(sids[label], *events, **kw)
+        # Codex の行（台帳の vendor が codex・会話ファイルなし）と、本文の中にだけ "origin" がある会話
+        self.add("cx-demo", (3000, "Stop"), vendor="codex", transcript=False)
+        self.add(_uuid(90), (3000, "Stop"), transcript=False)
+        self.projects.mkdir(parents=True, exist_ok=True)
+        (self.projects / f"{_uuid(90)}.jsonl").write_text(
+            json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": '"origin":{"kind":"human"}'}]}}) + "\n", encoding="utf-8")
+        self.build()
+        return sids
+
+    def test_rule_table_picks_and_excludes(self):
+        sids = self.build_cases()
+        result = self.finished()
+        self.assertEqual((result["ok"], result["why"]), (True, ""))
+        got = {item["sid"] for item in result["items"]}
+        for label, (expected, _, _) in self.CASES.items():
+            with self.subTest(label):
+                self.assertEqual(sids[label] in got, expected)
+        self.assertNotIn("cx-demo", got)
+        self.assertNotIn(_uuid(90), got)
+        self.assertEqual(len(got), sum(expected for expected, _, _ in self.CASES.values()))
+        # 形: 新しい順・finishedAt は最後の Stop・名簿の外・人・名前は台帳→無ければフォルダの末尾名
+        items = result["items"]
+        self.assertEqual([item["finishedAt"] for item in items],
+                         sorted((item["finishedAt"] for item in items), reverse=True))
+        first = next(item for item in items if item["sid"] == sids["cli・idle_prompt が 2 回"])
+        self.assertEqual(set(first), {"sid", "finishedAt", "inRoster", "humanRun", "name", "projectId", "folderIds",
+                                      "evidence", "evidenceInTurn", "listening"})
+        self.assertEqual((first["finishedAt"], first["inRoster"], first["humanRun"], first["name"], first["projectId"]),
+                         (self.now - 3900, False, True, "project", "p-demo"))
+        # R143-S2a: フォルダの印の全部＝会話ファイルの最初の人の行と末尾の行の cwd（record_states の cwdh と同じ式）
+        self.assertEqual(first["folderIds"], [self.t.folder_id("/demo/project")])
+        self.assertEqual(self.t.folder_id("/demo/project"), hashlib.sha1(b"/demo/project").hexdigest()[:12])
+        self.assertEqual(self.t.folder_id(""), "")
+        self.assertEqual((first["evidence"], first["evidenceInTurn"]), ({"kind": "committed", "ago": 3940}, True))
+        self.assertFalse(first["listening"])
+        sdk = next(item for item in items if item["sid"] == sids["sdk-cli・idle_prompt が出ない"])
+        self.assertEqual((sdk["evidence"], sdk["evidenceInTurn"]), (None, False))
+
+    # ---- 最後のターンの中の証拠（R143-S1a-2・evidenceInTurn） ----
+
+    TURN_CASES = {
+        # 名前: (事象, 24 時間の証拠の種類, ターンの中の証拠)
+        "このターンにテスト": ([(900, "UserPromptSubmit"), (800, "PostToolUse", "", "test"), (700, "Stop")],
+                        "tested", True),
+        "前のターンにだけ commit（人が打ち直した）": (
+            [(2000, "UserPromptSubmit"), (1900, "PostToolUse", "", "git:commit"), (1800, "Stop"),
+             (900, "UserPromptSubmit"), (800, "PostToolUse"), (700, "Stop")], "committed", False),
+        "受信待機の配達で続けたターン（UserPromptSubmit が無い）": (
+            [(2000, "UserPromptSubmit"), (1900, "PostToolUse", "", "test"), (1800, "Stop"),
+             (900, "PreToolUse"), (850, "PostToolUse"), (700, "Stop")], "tested", False),
+        "途中で止めて打ち直した（前の Stop が無い）": (
+            [(2000, "UserPromptSubmit"), (1900, "PostToolUse", "", "test"),
+             (900, "UserPromptSubmit"), (800, "PostToolUse"), (700, "Stop")], "tested", False),
+        "このターンのテストが失敗": ([(900, "UserPromptSubmit"), (800, "PostToolUseFailure", "", "test"), (700, "Stop")],
+                            "failed", True),
+        "ターンの頭が 24 時間より前・証拠は窓の中": (
+            [(30 * 3600, "UserPromptSubmit"), (10 * 3600, "PostToolUse", "", "git:commit"), (9 * 3600, "Stop")],
+            "committed", True),
+        "証拠が 24 時間より前（ターンの中でも数えない）": (
+            [(30 * 3600, "UserPromptSubmit"), (25 * 3600, "PostToolUse", "", "test"), (20 * 3600, "Stop")], None, False),
+        "テストの PreToolUse は証拠ではない": ([(900, "UserPromptSubmit"), (800, "PreToolUse", "", "test"), (700, "Stop")],
+                                   None, False),
+    }
+
+    def test_evidence_in_turn_table(self):
+        sids = {}
+        for n, (label, (events, _, _)) in enumerate(self.TURN_CASES.items()):
+            sids[label] = _uuid(100 + n)
+            self.add(sids[label], *events)
+        self.build()
+        items = {item["sid"]: item for item in self.finished()["items"]}
+        for label, (_, kind, in_turn) in self.TURN_CASES.items():
+            with self.subTest(label):
+                item = items[sids[label]]
+                self.assertEqual(((item["evidence"] or {}).get("kind"), item["evidenceInTurn"]), (kind, in_turn))
+
+    def test_evidence_in_turn_after_the_stop_counts_for_people_in_the_roster(self):
+        """名簿が正の人（Stop の後にサブエージェントの道具）: Stop の後のテストもこのターンの中。"""
+        sid = _uuid(1)
+        self.add(sid, (2000, "UserPromptSubmit"), (1900, "Stop"), (1800, "PostToolUse", "", "test"))
+        self.build()
+        roster = [{"session": sid, "vendor": "claude", "state": "resting", "kind": "said", "age": 600}]
+        item = self.finished(employees=roster)["items"][0]
+        self.assertEqual((item["inRoster"], item["evidence"]["kind"], item["evidenceInTurn"]), (True, "tested", True))
+
+    def test_evidence_in_turn_unreadable_is_none_not_false(self):
+        self.add(_uuid(1), (900, "UserPromptSubmit"), (800, "PostToolUse", "", "test"), (700, "Stop"))
+        self.build()
+        with patch.object(self.t, "_fin_turn", side_effect=sqlite3.OperationalError("database is locked")):
+            item = self.finished()["items"][0]
+        self.assertIsNone(item["evidenceInTurn"])
+        self.assertEqual(item["evidence"]["kind"], "tested")        # 24 時間の証拠（行の札）はそのまま
+
+    def test_old_rules_are_kept_for_comparison_only(self):
+        """boss_stats が並べる旧い 2 つの規則（旧＝最後が idle_prompt で直前が Stop／畳んだ）。返事待ちの判定には使わない。"""
+        sids = self.build_cases()
+        with closing(self.t._reader(self.home)) as db:
+            records, capped = self.t._finished_scan(db, self.now, 36 * 3600.0)
+        self.assertFalse(capped)
+        flags = lambda label: tuple(records[sids[label]][k] for k in ("old", "folded", "verdict"))
+        self.assertEqual(flags("cli・idle_prompt が 2 回"), (False, True, "finished"))
+        self.assertEqual(flags("sdk-cli・idle_prompt が出ない"), (False, False, "finished"))
+        self.assertEqual(flags("Stop→idle_prompt（旧い規則でも拾う）"), (True, True, "finished"))
+        self.assertEqual(flags("Stop から 30 秒（静けさが足りない）"), (False, False, "quiet"))
+        self.assertEqual(flags("最後が SessionEnd（閉じた会話）"), (False, False, "ended"))
+        self.assertEqual(flags("最後が StopFailure（止まった）"), (False, False, "stopped"))
+        self.assertEqual(flags("Stop の後に道具"), (False, False, "active"))
+        self.assertNotIn(sids["Stop が窓（36 時間）の外"], records)
+        self.assertNotIn(sids["Stop が now より後"], records)
+
+    def test_listening_heartbeat_and_name_from_the_ledger(self):
+        sid, other = _uuid(1), _uuid(2)
+        self.add(sid, (600, "Stop"), name="Named")
+        self.add(other, (600, "Stop"))
+        self.build()
+        inbox = self.home / ".claude" / "office_inbox"
+        inbox.mkdir(parents=True)
+        for who, age in ((sid, 10), (other, 31)):
+            pidfile = inbox / f".{who}.pid"
+            pidfile.write_text("1", encoding="utf-8")
+            os.utime(pidfile, (self.now - age, self.now - age))
+        items = {item["sid"]: item for item in self.finished()["items"]}
+        self.assertEqual((items[sid]["listening"], items[sid]["name"]), (True, "Named"))
+        self.assertFalse(items[other]["listening"])
+
+    def test_roster_state_is_authoritative_for_people_in_the_roster(self):
+        working, subagent, asking, closed, quiet = (_uuid(n) for n in range(1, 6))
+        self.add(working, (3000, "Stop"))
+        self.add(subagent, (2000, "UserPromptSubmit"), (1900, "Stop"), (1800, "PostToolUse"))
+        self.add(asking, (3000, "Stop"))
+        self.add(closed, (3000, "Stop"), (2900, "SessionEnd"))
+        self.transcript(quiet)                              # 名簿だけに居て、窓の中に事象が無い人
+        self.build()
+        done = {"vendor": "claude", "state": "resting", "kind": "said", "question": "", "approvalMin": 0,
+                "title": "", "disp": "Demo 1", "age": 600, "listening": True}
+        roster = [dict(done, session=working, state="working"),
+                  dict(done, session=subagent),
+                  dict(done, session=asking, state="waiting", ask={"tool": "Bash"}, approvalMin=1),
+                  dict(done, session=closed),
+                  dict(done, session=quiet, title="Renamed"),
+                  {"session": "cx-demo", "vendor": "codex", "state": "resting", "kind": "said"}]
+        plain = {item["sid"] for item in self.finished()["items"]}
+        self.assertEqual(plain, {working, asking})              # 名簿なし＝タイムラインだけ
+        items = {item["sid"]: item for item in self.finished(employees=roster)["items"]}
+        self.assertEqual(set(items), {subagent, quiet})
+        self.assertEqual((items[subagent]["finishedAt"], items[subagent]["inRoster"], items[subagent]["name"],
+                          items[subagent]["listening"]), (self.now - 1900, True, "Demo 1", True))
+        self.assertEqual((items[quiet]["finishedAt"], items[quiet]["name"]), (self.now - 600, "Renamed"))
+
+    def test_not_ok_reasons_are_distinct_from_empty(self):
+        self.add(_uuid(1), (600, "Stop"))
+        self.build()
+        self.assertTrue(self.finished()["ok"])
+        with patch.dict(os.environ, {"OFFICE_TIMELINE": "0"}):
+            self.assertEqual(self.finished(), {"ok": False, "why": "timeline-off", "items": []})
+        with patch.object(self.t, "_reader", side_effect=sqlite3.OperationalError("database is locked")):
+            self.assertEqual(self.finished(), {"ok": False, "why": "db-busy", "items": []})
+        with patch.object(self.t, "_reader", side_effect=sqlite3.DatabaseError("file is not a database")):
+            self.assertEqual(self.finished()["why"], "error")
+        bare = Path(tempfile.mkdtemp(prefix="office_finished_bare_"))
+        self.addCleanup(lambda: shutil.rmtree(bare, ignore_errors=True))
+        self.assertEqual(self.t.finished_json(bare, self.now), {"ok": False, "why": "no-hook", "items": []})
+        # hook の置き場はあるが DB が無い: mode=ro は何も作らない（「?mode=ro」という名前の 0 バイトの迷子も作らない）
+        (bare / self.events.EVENTS_DIR).mkdir(parents=True)
+        before = sorted(p.name for p in (bare / ".claude").iterdir())
+        self.assertEqual(self.t.finished_json(bare, self.now), {"ok": False, "why": "error", "items": []})
+        self.assertEqual(sorted(p.name for p in (bare / ".claude").iterdir()), before)
+        self.assertEqual(before, ["office_events"])
+        with self.assertRaises(ValueError):
+            self.t.finished_json(self.home, self.now, 0)
+
+    def test_reads_only_marks_not_text_and_writes_nothing(self):
+        sids = self.build_cases()
+
+        def files():
+            # SQLite の WAL の付き物（-wal・-shm）は読み手も作る（既存の読み手と同じ）＝それ以外の名前が増えないこと
+            return sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*")
+                          if not p.name.endswith(("-wal", "-shm")))
+
+        db_file = (self.path.stat().st_mtime_ns, self.path.read_bytes())
+        listing = files()
+        self.t._MARKS.clear()
+        result = self.finished()
+        self.assertTrue(result["items"])
+        dumped = json.dumps(result, ensure_ascii=False) + repr(self.t._MARKS)
+        self.assertNotIn("PRIVATE_PROMPT", dumped)
+        self.assertEqual(files(), listing)
+        self.assertEqual((self.path.stat().st_mtime_ns, self.path.read_bytes()), db_file)
+        # 印はメモリに覚える: 2 回目は会話ファイルを開かない。人でない印はファイルが変われば読み直す
+        with patch.object(self.t, "_read_marks", side_effect=AssertionError("re-read")):
+            self.assertEqual(self.finished(), result)
+        unattended = self.projects / f"{sids['無人の -p（人の印が無い）']}.jsonl"
+        with unattended.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps({"type": "user", "origin": {"kind": "human"}, "entrypoint": "sdk-cli"}) + "\n")
+        self.assertIn(sids["無人の -p（人の印が無い）"], {item["sid"] for item in self.finished()["items"]})
+
+    # ---- 決定的な量 ----
+
+    def big_database(self, sessions=40, per=500):
+        """2 万行余り: 窓の中の 40 本（各 500 行・最後に Stop）＋窓の外の古い行＋Codex の hire。"""
+        for n in range(sessions):
+            sid = _uuid(n)
+            events = [(30 * 3600 - k * 200, "PostToolUse" if k % 2 else "PreToolUse",
+                       "", "test" if k % 97 == 0 else "") for k in range(per - 2)]
+            events += [(1000 + n * 10, "Stop"), (940 + n * 10, "Notification", "idle_prompt")]
+            self.add(sid, *events, entry="sdk-cli" if n % 3 == 0 else "cli")
+        for n in range(200):
+            self.add(_uuid(500 + n), (3 * 86400 + n, "Stop"), (3 * 86400 + n - 1, "PostToolUse"), transcript=False)
+            self.add(f"cx-{n:04d}", (n * 60, "hire"), vendor="codex", transcript=False)
+        self.build()
+        total = self.query("SELECT COUNT(*) FROM events")[0][0]
+        self.assertGreaterEqual(total, 20000)
+        return total
+
+    def query(self, sql, args=()):
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True)) as db:
+            return db.execute(sql, args).fetchall()
+
+    def counted(self, **kw):
+        log, original = [], self.t._reader
+        with patch.object(self.t, "_reader", lambda home: _CountingDB(original(home), log)):
+            result = self.finished(**kw)
+        return result, log
+
+    def test_query_plans_never_scan_a_table(self):
+        self.big_database()
+        lo = self.now - 36 * 3600
+        days = (self.t._near(date.fromisoformat(self.t._day(lo)), -2),
+                self.t._near(date.fromisoformat(self.t._day(self.now)), 2))
+        plans = {}
+        with closing(self.t._reader(self.home)) as db:
+            for name, sql, args in (("candidates", self.t._FIN_CANDIDATES, (*days, lo, self.now, 301)),
+                                    ("walk", self.t._FIN_WALK, (_uuid(1), lo, self.now, 64)),
+                                    ("session", self.t._FIN_SESSION, (_uuid(1),)),
+                                    ("turn", self.t._FIN_TURN, (_uuid(1), self.now - 86400, self.now, self.now - 1000))):
+                plans[name] = [row[3] for row in db.execute("EXPLAIN QUERY PLAN " + sql, args)]
+        for name, plan in plans.items():
+            with self.subTest(name):
+                self.assertFalse([line for line in plan if re.search(r"\bSCAN (TABLE )?(events|sessions)\b", line)],
+                                 plan)
+        self.assertTrue(any("events_day_sid" in line for line in plans["candidates"]), plans["candidates"])
+        for name in ("walk", "turn"):
+            self.assertTrue(any("events_sid_ts" in line for line in plans[name]), plans[name])
+            self.assertFalse(any("TEMP B-TREE" in line for line in plans[name]), plans[name])
+
+    def test_statement_count_and_rows_fetched_are_bounded(self):
+        total = self.big_database()
+        result, log = self.counted()
+        self.assertEqual(len(result["items"]), 40)
+        selects = [entry for entry in log if entry[0].lstrip().upper().startswith("SELECT")]
+        walks = [entry for entry in selects if entry[0] == self.t._FIN_WALK]
+        turns = [entry for entry in selects if entry[0] == self.t._FIN_TURN]
+        candidates = [entry for entry in selects if entry[0] == self.t._FIN_CANDIDATES]
+        # 1 段目 1 本＋sid ごとに 1 本＋人ごとにターンの証拠 1 本（R143-S1a-2）＋証拠 1 本（evidence_for）。台帳の行は 1 段目の結合で取る
+        self.assertEqual((len(candidates), len(walks), len(turns), len(selects)), (1, 40, 40, 82))
+        self.assertEqual(candidates[0][1], 40)
+        self.assertTrue(all(rows <= self.t.FIN_WALK_MAX for _, rows in walks))
+        self.assertLessEqual(sum(rows for _, rows in walks), 40 * 2)       # Stop の後の idle_prompt 1 行で止まる
+        self.assertTrue(all(rows <= 1 for _, rows in turns))               # ターンの証拠は当たった 1 行だけ
+        self.assertTrue(all(item["evidenceInTurn"] is True for item in result["items"]))   # 窓の中のテストの記録
+        fetched = sum(rows for _, rows in selects)
+        self.assertLess(fetched, total // 50, fetched)
+        # 名簿の返事待ちで窓の中に Stop が無い人は、台帳の行を 1 本ずつ引く（sid ごとに＋1）
+        roster = [{"session": _uuid(700), "vendor": "claude", "state": "resting", "kind": "said", "age": 60}]
+        self.transcript(_uuid(700))
+        _, log = self.counted(employees=roster)
+        selects = [entry for entry in log if entry[0].lstrip().upper().startswith("SELECT")]
+        self.assertEqual(sum(entry[0] == self.t._FIN_SESSION for entry in selects), 1)
+        self.assertEqual(len(selects), 1 + 1 + 41 + 41 + 1)
+
+    def test_candidate_and_walk_limits(self):
+        self.big_database()
+        with patch.object(self.t, "FIN_CAND_MAX", 5):
+            result, log = self.counted()
+        self.assertEqual((result["ok"], result["why"], len(result["items"])), (True, "capped", 5))
+        self.assertEqual(sum(entry[0] == self.t._FIN_WALK for entry in log), 5)
+        # 新しい Stop から 5 本（sid ごとに 10 秒ずつ古い）
+        self.assertEqual([item["sid"] for item in result["items"]], [_uuid(n) for n in range(5)])
+        # 1 本から取り出す行の上限: 決め手に届く前に上限なら「決まらない」＝入れない（安全側）
+        sid = _uuid(800)
+        self.add(sid, (3000, "Stop"), *[(2900 - k, "SubagentStop") for k in range(5)])
+        self.build()
+        with patch.object(self.t, "FIN_WALK_MAX", 3):
+            result, log = self.counted()
+        self.assertNotIn(sid, {item["sid"] for item in result["items"]})
+        self.assertTrue(all(rows <= 3 for sql, rows in log if sql == self.t._FIN_WALK))
+        with closing(self.t._reader(self.home)) as db, patch.object(self.t, "FIN_WALK_MAX", 3):
+            self.assertEqual(self.t._fin_walk(db, sid, self.now - 36 * 3600, self.now)["verdict"], "undetermined")
+
+    # ---- tools/boss_stats.py --finished-check（読むだけ・終了コードで答える） ----
+
+    def stats(self, home, *extra):
+        env = dict(os.environ, OFFICE_HOME=str(home), HOME=str(home))
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "boss_stats.py"), "--finished-check", "--json",
+                               "--now", str(self.now), *extra], env=env, capture_output=True, text=True, timeout=60)
+        return done.returncode, done.stdout, done.stderr
+
+    def test_boss_stats_answers_with_exit_codes_and_prints_no_ids(self):
+        self.build_cases()
+        rc, out, err = self.stats(self.home, "--no-roster")
+        self.assertEqual(rc, 0, err)
+        report = json.loads(out)
+        self.assertEqual((report["id"], report["go"], report["today"]["result"]), ("R143-A1", None, "進む"))
+        self.assertEqual(report["rulesNow"]["new"]["all"], 6)
+        # 旧＝[idle, Stop] の 2 本／畳んだ＝それに idle_prompt が 2 回の 1 本を足す（sdk-cli と静かな Stop は旧い規則では 0）
+        self.assertEqual((report["rulesNow"]["old"]["all"], report["rulesNow"]["folded"]["all"]), (2, 3))
+        self.assertEqual(report["rulesNow"]["new"]["sdk-cli"], 1)
+        self.assertEqual(report["funnel"]["notHuman"], 2)          # 無人の -p・本文にだけ "origin" がある会話
+        self.assertNotIn("00000000-0000-4000", out)
+        self.assertNotIn("PRIVATE_PROMPT", out)
+        # データ不足: hook の記録の置き場が無い
+        bare = Path(tempfile.mkdtemp(prefix="office_finished_stats_"))
+        self.addCleanup(lambda: shutil.rmtree(bare, ignore_errors=True))
+        rc, out, _ = self.stats(bare, "--no-roster")
+        self.assertEqual((rc, json.loads(out)["today"]["result"]), (2, "データ不足"))
+        # 名簿が取れない（名簿を読む指定のまま・誰も待っていないポート）＝データ不足
+        rc, out, _ = self.stats(self.home, "--port", "9")
+        self.assertEqual(rc, 2)
+        self.assertIn("名簿が取れない", json.loads(out)["today"]["result"])
+
+    def test_boss_stats_reads_the_roster_with_get_only_and_stops_on_a_sdk_cli_miss(self):
+        missed, fine = _uuid(1), _uuid(2)
+        # sdk-cli の人: 名簿は返事待ち（最後が返事）なのに、タイムラインは Stop の後に道具＝規則が拾わない
+        self.add(missed, (2000, "UserPromptSubmit"), (1900, "Stop"), (1800, "PostToolUse"), entry="sdk-cli")
+        self.add(fine, (2000, "UserPromptSubmit"), (1900, "Stop"))
+        self.build()
+        roster = [{"session": sid, "vendor": "claude", "state": "resting", "kind": "said", "age": 1800,
+                   "disp": "PRIVATE_NAME"} for sid in (missed, fine)]
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(("GET", self.path, self.headers.get("X-Office-Local")))
+                body = json.dumps({"employees": roster}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_POST(self):
+                seen.append(("POST", self.path, None))
+                self.send_response(405)
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        rc, out, err = self.stats(self.home, "--port", str(server.server_address[1]))
+        self.assertEqual(rc, 1, err)
+        report = json.loads(out)
+        self.assertEqual(report["roster"]["rosterOnlyWhy"], {"active": 1})
+        self.assertEqual((report["roster"]["both"], report["misses"]["sdkCli"]), (1, 1))
+        self.assertEqual(seen, [("GET", "/api/office", "1")])
+        for private in ("00000000-0000-4000", "PRIVATE_NAME", "PRIVATE_PROMPT"):
+            self.assertNotIn(private, out)
+
+    def test_boss_stats_failure_mid_read_is_not_a_stop(self):
+        """読みの途中の失敗（ロック等）は「止まる」（終了 1）ではなく「判定できない」（終了 2）。"""
+        spec = importlib.util.spec_from_file_location("boss_stats_test", ROOT / "tools" / "boss_stats.py")
+        stats = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(stats)
+        out = io.StringIO()
+        with patch.object(stats, "finished_check", side_effect=sqlite3.OperationalError("database is locked")), \
+                patch("sys.stdout", out):
+            code = stats.main(["--finished-check", "--json", "--no-roster", "--now", str(self.now)])
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out.getvalue())["today"]["exit"], 2)
+
+
+def _utc(local_dt):
+    """ローカルの時刻 → 会話の記録の timestamp の形（UTC の ISO・末尾 Z・ミリ秒）。"""
+    from datetime import timezone
+    return local_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
+class FirstSpeechTest(unittest.TestCase):
+    """R143-S1a-3: 朝の時刻の材料＝日ごとの最初の人の発話（office_timeline.first_speech）。会話の記録の user の行のうち
+    origin.kind=human（サイドチェーン・isMeta を除く）だけ・今日と窓（14 日）の外は数えない・更新が窓より古い記録・サブエージェント・
+    リンク・FIFO は開かない・返すのは日付と分と本数だけ（本文を取り出さない）。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="office_first_speech_")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.events = load_module("events_first_speech_test", "office_events.py")
+        with patch.dict(sys.modules, {"office_events": self.events}):
+            self.t = load_module("timeline_first_speech_test", "office_timeline.py")
+        self.projects = self.home / ".claude" / "projects" / "-demo-project"
+        self.projects.mkdir(parents=True)
+        self.now = datetime(2026, 11, 21, 12, 0).timestamp()
+
+    def user(self, when, kind="human", **kw):
+        return {"type": "user", "origin": {"kind": kind}, "timestamp": _utc(when), "entrypoint": "cli",
+                "message": {"role": "user", "content": "PRIVATE_PROMPT"}, **kw}
+
+    def write(self, name, rows, folder=None):
+        path = (folder or self.projects) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return path
+
+    def test_first_human_message_per_local_day(self):
+        d = lambda day, h, m: datetime(2026, 11, day, h, m)  # noqa: E731
+        self.write("a.jsonl", [
+            self.user(d(20, 6, 10)), self.user(d(20, 9, 0)),
+            self.user(d(19, 3, 0), kind="task-notification"), self.user(d(19, 7, 0)),
+            self.user(d(19, 2, 0), kind="peer", note="human"),          # "human" の語はあるが人の発話ではない
+            {"type": "user", "timestamp": _utc(d(19, 2, 30)), "message": {"content": "human"}},   # origin の無い行
+            self.user(d(18, 4, 0), isSidechain=True), self.user(d(18, 4, 30), isMeta=True), self.user(d(18, 6, 30)),
+            {"type": "assistant", "timestamp": _utc(d(17, 1, 0)),
+             "message": {"content": [{"type": "text", "text": '{"origin":{"kind":"human"}}'}]}},
+            self.user(d(17, 8, 15)),
+            self.user(d(21, 4, 0)),                               # 今日は数えない
+            self.user(d(6, 5, 0)),                                # 窓（14 日＝7〜20 日）の外
+            {**self.user(d(16, 5, 0)), "timestamp": "not-a-time"},
+        ])
+        self.write("b.jsonl", [self.user(d(20, 5, 50)), self.user(d(16, 6, 45))])
+        old = self.write("old.jsonl", [self.user(d(15, 4, 0))])  # 更新が窓より古い記録は開かない
+        os.utime(old, (self.now - 30 * 86400, self.now - 30 * 86400))
+        self.write("agent-x.jsonl", [self.user(d(15, 4, 5))], folder=self.projects / "b" / "subagents")
+        os.symlink(self.projects / "b.jsonl", self.projects / "link.jsonl")
+        os.mkfifo(self.projects / "fifo.jsonl")
+        got = self.t.first_speech(self.home, self.now)
+        self.assertEqual(got["days"], {"2026-11-20": 350, "2026-11-19": 420, "2026-11-18": 390, "2026-11-17": 495,
+                                       "2026-11-16": 405})
+        self.assertEqual((got["files"], got["unreadable"]), (2, 0))
+        self.assertNotIn("PRIVATE", json.dumps(got))
+
+    def test_days_bound_and_empty_home(self):
+        self.assertEqual(self.t.first_speech(self.home / "missing", self.now), {"days": {}, "files": 0, "unreadable": 0})
+        for bad in (0, 61, 1.5, True):
+            with self.subTest(days=bad), self.assertRaises(ValueError):
+                self.t.first_speech(self.home, self.now, bad)
+
+
+class HumanSinceTest(unittest.TestCase):
+    """関所 M1 の後（本人 2026-11-29）: 朝の報告の後の最初の人の発話（office_timeline.human_since）。人の発話の決まりは
+    first_speech と同じ 1 本（`_human_ts`）・報告より前・now より後は数えない・更新が after より古い記録は開かない・末尾だけを読む・
+    サブエージェント・リンク・FIFO は開かない・返すのは時刻と本数だけ。"""
+
+    setUp = FirstSpeechTest.setUp
+    user = FirstSpeechTest.user
+    write = FirstSpeechTest.write
+
+    def test_first_human_message_after_the_report(self):
+        d = lambda h, m: datetime(2026, 11, 21, h, m)  # noqa: E731
+        since = d(5, 30).timestamp()
+        self.write("a.jsonl", [
+            self.user(d(5, 0)),                                         # 報告より前
+            self.user(d(6, 0), kind="task-notification"), self.user(d(6, 1), isSidechain=True),
+            self.user(d(6, 2), isMeta=True), self.user(d(6, 3), kind="peer", note="human"),
+            self.user(d(7, 1)), self.user(d(6, 40)),
+            self.user(d(12, 30)),                                       # now より後
+        ])
+        self.write("b.jsonl", [self.user(d(6, 50))])
+        old = self.write("old.jsonl", [self.user(d(6, 5))])             # 更新が after より古い記録は開かない
+        os.utime(old, (since - 60, since - 60))
+        self.write("agent-x.jsonl", [self.user(d(6, 6))], folder=self.projects / "b" / "subagents")
+        os.symlink(self.projects / "b.jsonl", self.projects / "link.jsonl")
+        os.mkfifo(self.projects / "fifo.jsonl")
+        got = self.t.human_since(self.home, self.now, since)
+        self.assertEqual(got, {"ok": True, "at": d(6, 40).timestamp(), "files": 2, "unreadable": 0})
+        self.assertNotIn("PRIVATE", json.dumps(got))
+        none = self.t.human_since(self.home, self.now, since, after=time.time() + 3600)   # どの記録も after より古い
+        self.assertEqual((none["at"], none["files"]), (None, 0))
+
+    def test_a_time_after_now_is_not_counted(self):
+        d = lambda h, m: datetime(2026, 11, 21, h, m)  # noqa: E731
+        self.write("a.jsonl", [self.user(d(12, 30))])
+        self.assertIsNone(self.t.human_since(self.home, self.now, d(5, 30).timestamp())["at"])
+
+    def test_only_the_tail_is_read(self):
+        d = lambda h, m: datetime(2026, 11, 21, h, m)  # noqa: E731
+        pad = {"type": "assistant", "timestamp": _utc(d(6, 0)), "message": {"content": "x" * 4000}}
+        self.write("a.jsonl", [self.user(d(6, 10))] + [pad] * 80 + [self.user(d(6, 20))])
+        got = self.t.human_since(self.home, self.now, d(5, 30).timestamp(), tail_bytes=64 * 1024)
+        self.assertEqual(got["at"], d(6, 20).timestamp(), "末尾より前の発話を拾った（記録の全部を読んだ）")
+
+    def test_bad_arguments(self):
+        for since, after in ((0, None), (self.now + 1, None), (True, None), ("x", None), (self.now - 60, -1),
+                             (self.now - 60, True)):
+            with self.subTest(since=since, after=after), self.assertRaises(ValueError):
+                self.t.human_since(self.home, self.now, since, after)
+        self.assertEqual(self.t.human_since(self.home / "missing", self.now, self.now - 60),
+                         {"ok": True, "at": None, "files": 0, "unreadable": 0})
+
+
+class NightReplayTest(unittest.TestCase):
+    """R143-S1a-3: 夜の控え（名簿が返事待ちと言った会話の印＝sid の SHA-1 の先頭 8 桁）を朝の finished_json が再現するか
+    （office_timeline.night_replay）。数えるのは「その後に新しい事象が無い」∧ 人が動かした会話だけ・idle_prompt は新しい事象に
+    数えない・返すのは数と固定の語だけ。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="office_replay_")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        env = patch.dict(os.environ, {"OFFICE_HOME": str(self.home), "OFFICE_TIMELINE": "1"})
+        env.start()
+        self.addCleanup(env.stop)
+        self.events = load_module("events_replay_test", "office_events.py")
+        with patch.dict(sys.modules, {"office_events": self.events}):
+            self.t = load_module("timeline_replay_test", "office_timeline.py")
+        (self.home / self.events.EVENTS_DIR).mkdir(parents=True)
+        self.projects = self.home / ".claude" / "projects" / "-demo-project"
+        self.projects.mkdir(parents=True)
+        self.now = datetime.combine(date.today(), datetime.min.time()).timestamp() + 12 * 3600
+        self.at = self.now - 4 * 3600                              # 夜の控えの時刻
+        rows, sessions = [], []
+        cases = {   # 名前: (事象〔now から何秒前, ev, nt〕, 人が動かしたか)
+            "reproduced": ([(5 * 3600 + 60, "UserPromptSubmit", ""), (5 * 3600, "Stop", "")], True),
+            "idle-after": ([(5 * 3600 + 60, "UserPromptSubmit", ""), (5 * 3600, "Stop", ""),
+                            (3600, "Notification", "idle_prompt")], True),
+            "changed": ([(5 * 3600 + 60, "UserPromptSubmit", ""), (5 * 3600, "Stop", ""), (3600, "UserPromptSubmit", "")],
+                        True),
+            "not-human": ([(5 * 3600 + 60, "UserPromptSubmit", ""), (5 * 3600, "Stop", "")], False),
+            "missed": ([(5 * 3600 + 60, "UserPromptSubmit", ""), (5 * 3600, "Stop", ""), (4.5 * 3600, "PostToolUse", "")],
+                       True),
+        }
+        self.sid = {}
+        for n, (name, (events, human)) in enumerate(cases.items()):
+            sid = _uuid(900 + n)
+            self.sid[name] = sid
+            for ago, ev, nt in events:
+                ts = self.now - ago
+                rows.append((ts, self.t._day(ts), sid, "claude", ev, "", "", "", nt, "", "", 1))
+            sessions.append((sid, "claude", "c" + sid[-6:], "p-demo", "", self.now - 6 * 3600, self.now))
+            line = ({"type": "user", "origin": {"kind": "human"}, "entrypoint": "cli"} if human
+                    else {"type": "user", "entrypoint": "sdk-cli"})
+            (self.projects / f"{sid}.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
+        with closing(self.t._connect(self.home / self.t.DB_FILE)) as db, db:
+            db.executemany("""INSERT INTO events(ts,day,sid,vendor,ev,tool,tgt,kind,nt,sub,task,ok)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""", rows)
+            db.executemany("INSERT OR REPLACE INTO sessions VALUES (?,?,?,?,?,?,?)", sessions)
+
+    def test_counts_only_eligible_sessions(self):
+        ids = [self.t.sid8(self.sid[k]) for k in ("reproduced", "idle-after", "changed", "not-human", "missed")]
+        got = self.t.night_replay(self.home, self.now, self.at, ids + ["ffffffff", "NOT-HEX!", self.sid["reproduced"]])
+        self.assertEqual(got, {"ok": True, "why": "", "n": 6, "eligible": 3, "reproduced": 2, "changed": 1,
+                               "notHuman": 1, "unknown": 1})
+        text = json.dumps(got)
+        for sid in self.sid.values():
+            self.assertNotIn(sid, text)
+            self.assertNotIn(self.t.sid8(sid), text)
+
+    def test_unreadable_timeline_is_not_zero(self):
+        with patch.dict(os.environ, {"OFFICE_TIMELINE": "0"}):
+            got = self.t.night_replay(self.home, self.now, self.at, [self.t.sid8(self.sid["reproduced"])])
+        self.assertEqual((got["ok"], got["why"], got["eligible"]), (False, "timeline-off", 0))
+
+    def test_short_mark_is_the_sha1_head(self):
+        self.assertEqual(self.t.sid8("abc"), hashlib.sha1(b"abc").hexdigest()[:8])
+        self.assertEqual((self.t.sid8(""), self.t.sid8(None)), ("", ""))
 
 
 if __name__ == "__main__":

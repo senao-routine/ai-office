@@ -302,6 +302,24 @@ class PtyTest(unittest.TestCase):
         self.assertNotIn(tempfile.gettempdir(), pub)
         self.assertNotIn("/bin/sh", pub)
 
+    def test_public_link_fields_are_closed_and_carry_no_pid(self):
+        """R144-M3-S1c（掟 9）: public に足すのは linkState（閉じた語）と identityAgeSec（数か null）だけ・pid は載せない。
+        結ぶ端末（linked）は起こした時 unseen・結ばない端末（シェル）は none。"""
+        t, _v, _b = self.open_sh()
+        linked, err = pty_mod.open_term(["/bin/sleep", "30"], env=ENV, kind="claude", session="s0", linked=True)
+        self.assertIsNotNone(linked, err)
+        pubs = {p["id"]: p for p in pty_mod.list_public()}
+        self.assertEqual((pubs[t.id]["linkState"], pubs[t.id]["identityAgeSec"]), ("none", None))
+        self.assertEqual((pubs[linked.id]["linkState"], pubs[linked.id]["identityAgeSec"]), ("unseen", None))
+        for pub in pubs.values():
+            self.assertIn(pub["linkState"], pty_mod.LINK_STATES)
+            self.assertNotIn("pid", pub)
+        self.assertTrue(pty_mod.relink(linked.id, linked.proc.pid, "s1", time.monotonic(), linked.proc.pid))
+        self.assertEqual((linked.public()["session"], linked.public()["linkState"]), ("s1", "ok"))
+        self.assertNotIn("writer", linked.public())
+        self.assertFalse(pty_mod.relink(t.id, t.proc.pid, "s1", time.monotonic(), t.proc.pid), "結ばない端末に会話を書いた")
+        self.assertIsNone(t.session)
+
     def test_full_viewers_evict_the_oldest(self):
         """満員なら古い視聴者を追い出して新しい方を入れる。拒否すると、素早いタブ切替で残った
         古い購読（サーバーは次の ping まで気づかない）が枠を埋め、見ている画面が止まる（レビュー）。"""
@@ -492,8 +510,12 @@ class TermApiTest(unittest.TestCase):
         h.request_version = "HTTP/1.1"
         h.requestline = f"{method} {path} HTTP/1.1"
         h.client_address = (client, 50000)
+        # R142-S1-0: 端末の POST は Origin 必須（_STRICT_POST の接頭辞 /api/term/）＝ブラウザの画面と同じく付ける。
+        # GET には付けない（同じオリジンの GET にブラウザは Origin を付けない）＝一覧・購読のテストは本物と同じ形で通ることを見続ける
         base = {"Host": "127.0.0.1:4780", "X-Office-Local": "1",
                 "Content-Type": "application/json", "Content-Length": str(len(body))}
+        if method == "POST":
+            base["Origin"] = "http://127.0.0.1:4780"
         for k, v in (headers or {}).items():
             if v is None:
                 base.pop(k, None)
@@ -540,21 +562,27 @@ class TermApiTest(unittest.TestCase):
     # ── 門 ──────────────────────────────────────────────────────────
     def test_gate_matrix(self):
         """どれか 1 つでも欠けたら 403。端末は任意コマンドの実行口なので、ここが唯一の壁。"""
+        posts = (("POST", "/api/term/open", {"kind": "shell"}),
+                 ("POST", "/api/term/input", {"id": "0" * 16, "data": "aGk="}))
+        gets = (("GET", "/api/term/list", None),
+                ("GET", "/api/term/stream?id=" + "0" * 16, None),
+                ("GET", "/api/term/streams?ids=" + "0" * 16, None))
         bad = [
-            ({"X-Office-Local": None}, "127.0.0.1", "CSRF ヘッダ無し"),
-            ({"Origin": "https://evil.example"}, "127.0.0.1", "別オリジン"),
-            ({"Host": "evil.example"}, "127.0.0.1", "DNS リバインディング"),
-            ({}, "192.168.1.20", "loopback 以外"),
+            ({"X-Office-Local": None}, "127.0.0.1", "CSRF ヘッダ無し", posts + gets),
+            ({"Origin": "https://evil.example"}, "127.0.0.1", "別オリジン", posts + gets),
+            ({"Host": "evil.example"}, "127.0.0.1", "DNS リバインディング", posts + gets),
+            ({}, "192.168.1.20", "loopback 以外", posts + gets),
+            # R142-S1-0: POST は Origin 必須（curl 1 本の素朴な呼び出しを止める）。GET は今のまま＝下で通ることを見る
+            ({"Origin": None}, "127.0.0.1", "Origin なし（X-Office-Local だけ）", posts),
         ]
-        for headers, client, why in bad:
-            for method, path, data in (("POST", "/api/term/open", {"kind": "shell"}),
-                                       ("POST", "/api/term/input", {"id": "0" * 16, "data": "aGk="}),
-                                       ("GET", "/api/term/list", None),
-                                       ("GET", "/api/term/stream?id=" + "0" * 16, None),
-                                       ("GET", "/api/term/streams?ids=" + "0" * 16, None)):
+        for headers, client, why, routes in bad:
+            for method, path, data in routes:
                 code, _ = self.call(method, path, data, headers, client)
                 self.assertEqual(code, 403, f"{why}: {method} {path} が {code}")
         self.assertEqual(self.pty.list_public(), [], "門で弾いたはずなのに端末が起きている")
+        # 同じオリジンの GET にブラウザは Origin を付けない（一覧・購読）＝GET の門は変えていない
+        code, _ = self.call("GET", "/api/term/list", headers={"Origin": None})
+        self.assertEqual(code, 200, "Origin なしの GET /api/term/list が通らない（GET の門は変えない）")
 
     def test_kind_is_the_only_input(self):
         code, body = self.call("POST", "/api/term/open", {"kind": "rm -rf /"})
@@ -571,23 +599,37 @@ class TermApiTest(unittest.TestCase):
                          pathlib.Path("/tmp/pwned").stat().st_mtime > time.time() - 5)
 
     def test_claude_spec_pins_session_id(self):
+        # R144-M3-S2a: 起動の引数の正本は term_spec(kind, session, model, effort, mode, extra_flags)・cwd は _term_cwd・
+        # 会話の id は口（_term_launch）が作って argv と端末の両方へ同じ値を渡す
         old = self.office._launch_target_for
+        old_open = self.office.office_pty.open_term
         self.office._launch_target_for = lambda pid: (str(self.home), "p") if pid == "abc123" else ("", "")
         os.environ["OFFICE_CLAUDE_BIN"] = "/bin/echo"
+        seen = []
+
+        def capture(argv, **kw):
+            seen.append((list(argv), kw))
+            return old_open(argv, **kw)
+        self.office.office_pty.open_term = capture
         try:
-            argv, cwd, env, session, err = self.office.term_spec("claude", "abc123")
-            self.assertEqual(err, "")
-            self.assertEqual(argv[0], "/bin/echo")
-            self.assertEqual(argv[1], "--session-id")
+            self.assertEqual(self.office._term_cwd("claude", "abc123"), (str(self.home), ""))
+            sid = "01234567-89ab-4def-8123-456789abcdef"
+            argv, gate, err = self.office.term_spec("claude", sid, None, None, "new")
+            self.assertEqual((argv, gate, err), (["/bin/echo", "--session-id", sid], None, ""))
+            code, body = self.call("POST", "/api/term/open", {"kind": "claude", "projectId": "abc123"})
+            self.assertEqual(code, 200, body)
+            argv, kw = seen[-1]
+            self.assertEqual(argv[:2], ["/bin/echo", "--session-id"])
             self.assertRegex(argv[2], r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-            self.assertEqual(session, argv[2], "端末とセッションの対応を確定で持っていない")
-            self.assertEqual(cwd, str(self.home))
-            self.assertEqual(env["TERM"], "xterm-256color")
-            self.assertNotIn("OFFICE_HOME", env, "daemon の env を子へ漏らしている")
-            _, _, _, _, err = self.office.term_spec("claude", "unknown")
-            self.assertEqual(err, "no_project")
+            self.assertEqual(kw["session"], argv[2], "端末とセッションの対応を確定で持っていない")
+            self.assertEqual(json.loads(body)["term"]["session"], argv[2])
+            self.assertEqual(kw["cwd"], str(self.home))
+            self.assertEqual(kw["env"]["TERM"], "xterm-256color")
+            self.assertNotIn("OFFICE_HOME", kw["env"], "daemon の env を子へ漏らしている")
+            self.assertEqual(self.office._term_cwd("claude", "unknown"), (None, "no_project"))
         finally:
             self.office._launch_target_for = old
+            self.office.office_pty.open_term = old_open
             os.environ.pop("OFFICE_CLAUDE_BIN", None)
 
     # ── 往復と、漏れないこと ─────────────────────────────────────────

@@ -6,7 +6,7 @@ import {
   GREET_SEC, SCREEN_FPS, SETTLE_SEC, screenFrame, MARK_CLEAR_SEC, MARK_DONE_SEC, MARK_POP, MARK_STALE_SEC, MARK_WAIT_MAX_AGE, PHASE_STEPS, TOP_CELLS, TOP_DIRS, TOP_KINDS, TOP_MARKS,
   TOP_MARK_SIZE, TOP_MARK_TILES, TOP_READ_VERBS, TOP_VENDORS, isReadVerb, roomMark, topMarkAt, topPose, topVendor,
   THINK_DOTS_FPS, TOP_ARCH_SIZE, TOP_ARCH_TILES, TOP_DESK_SIZE, TOP_DESK_TILES, TYPE_FPS, headTopRow, thinkDots, topPropAt,
-  typePace,
+  topBlink, typePace,
 } from "./pxtop.js";
 import { ARCHETYPE_RULES } from "./archetype.js";
 import { ROOM, SLOTS } from "./pxroom.js";
@@ -91,17 +91,56 @@ test("topPose: read の語彙（日英）＝ working のときだけ", () => {
 });
 
 // ── コマ送り ────────────────────────────────────────────────────────
-test("topPose: コマ送りは t だけで決まる（idle 1fps・type 2（pace 省略＝normal）・read 1・raise 3・rest 0.5・done/think は 1 コマ）", () => {
+for (const [kind, actor, fps, count] of [
+  ["type", { state: "working" }, 2, 4], ["idle", {}, 1, 4], ["read", { state: "working", verb: "reading" }, 1, 3],
+]) {
+  test(`R138 ${kind} は ${count} 枚を順送りしてコマ0へ戻る`, () => {
+    const cells = Array.from({ length: count + 1 }, (_, i) => topPose(base(actor), i / fps).cell);
+    assert.deepEqual(cells, cells.map((_, i) => kind + (i % count)));
+  });
+}
+
+test("R138 まばたきは個体の周期ごとに描画1刻みだけ", () => {
+  for (const fps of [6, 24]) for (const seed of [0, 0.25, 0.875]) {
+    const period = 5.5 + seed * 1.5;
+    const flashes = [];
+    for (let k = 0; k < 21 * fps; k += 1) {
+      if (topBlink(k / fps, seed, fps)) flashes.push(k);
+    }
+    const expected = [1, 2, 3].map((n) => Math.ceil((n * period - seed * 0.91) * fps) - 1);
+    assert.deepEqual(flashes, expected, `fps=${fps} seed=${seed}`);
+  }
+});
+
+test("R138 確認待ちの印は2分で2つ、5分で注意色", () => {
+  const signs = [0, 1, 2, 4, 5, 20].map((waitMin) => {
+    const at = topMarkAt({ x: 0, y: 20, waitMin }, "call", { live: true });
+    return [at.copies ?? 1, at.urgent === true];
+  });
+  assert.deepEqual(signs, [[1, false], [1, false], [2, false], [2, false], [2, true], [2, true]]);
+  for (const [waitMin, fps] of [[0, 3], [2, 5], [5, 5]]) {
+    const actor = base({ attention: true, waitMin });
+    const sway = new Set();
+    for (let k = 0; k < 48; k += 1) {
+      const pose = topPose(actor, k / 24, { live: true });
+      assert.equal(pose.cell, "raise" + (Math.floor(k / 24 * fps) % 2));
+      sway.add(pose.sway);
+    }
+    assert.deepEqual([...sway].sort(), waitMin >= 5 ? [-2, 0, 2] : [0]);
+  }
+});
+
+test("topPose: コマ送りは t だけで決まる（idle 1fps・type 2（pace 省略＝normal）・read 1・raise 3・rest 0.5・done は 1 コマ・think は 2 コマ）", () => {
   const at = (over, t, opts) => topPose(base(over), t, opts).cell;
   // idle 1fps
   assert.equal(at({}, 0), "idle0");
   assert.equal(at({}, 0.99), "idle0");
   assert.equal(at({}, 1), "idle1");
-  assert.equal(at({}, 2), "idle0");
+  assert.equal(at({}, 2), "idle2");
   // type 2fps
   assert.equal(at({ state: "working" }, 0.49), "type0");
   assert.equal(at({ state: "working" }, 0.5), "type1");
-  assert.equal(at({ state: "working" }, 1), "type0");
+  assert.equal(at({ state: "working" }, 1), "type2");
   // read 1fps
   assert.equal(at({ state: "working", verb: "reading" }, 0.99), "read0");
   assert.equal(at({ state: "working", verb: "reading" }, 1), "read1");
@@ -200,20 +239,21 @@ test("topPose: 壊れた入力でも表の中のコマを返す", () => {
 });
 
 test("コマ表・ベンダー・印の語彙（委譲の契約）", () => {
-  assert.equal(TOP_CELLS.length, 25);
-  assert.equal(new Set(TOP_CELLS).size, 25);
+  assert.equal(TOP_CELLS.length, 30);
+  assert.equal(new Set(TOP_CELLS).size, 30);
   assert.deepEqual([...TOP_CELLS], [
-    "idle0", "idle1", "type0", "type1", "read0", "read1", "raise0", "raise1", "think0", "think1", "rest0", "rest1", "done0",
+    "idle0", "idle1", "idle2", "idle3", "type0", "type1", "type2", "type3", "read0", "read1", "read2", "raise0", "raise1", "think0", "think1", "rest0", "rest1", "done0",
     "walkS0", "walkS1", "walkS2", "walkS3", "walkN0", "walkN1", "walkN2", "walkN3",
     "walkE0", "walkE1", "walkE2", "walkE3"]);
   assert.ok(!TOP_CELLS.some((c) => c.startsWith("walkW")), "W は描かない（E の鏡像）");
   assert.deepEqual([...TOP_VENDORS], ["claude", "codex", "openclaw", "bot"]);
-  assert.deepEqual([...TOP_MARKS], ["call", "warn", "done", "wait", "think"]);
+  assert.deepEqual([...TOP_MARKS], ["call", "question", "warn", "done", "wait", "think", "turn", "quota", "idle"]);
   assert.deepEqual(Object.keys(TOP_MARK_TILES).sort(), [...TOP_MARKS].sort());
   // 印 → タイルの対応そのもの（委譲の契約の字面・TOP_MARK_SIZE と同じく固定する）。集合で見るだけだと、
   // warn と done、wait と think を取り違えても（✓ が ⚠ の絵で出ても）どの門も緑のまま
   assert.deepEqual({ ...TOP_MARK_TILES }, {
-    call: "markCall", warn: "markWarn", done: "markDone", wait: "markWait", think: "markThink",
+    call: "markCall", question: "markQuestion", warn: "markWarn", done: "markDone", wait: "markWait", think: "markThink",
+    turn: "markTicket", quota: "markQuota", idle: "markIdle",
   });
   // 統括の既定（本人が覆せる）の数字（✓ は 8 秒・💬 は報告から 600 秒未満）。他のテストは定数で書くので、
   // ここで字面を固定する（変えるなら本人の裁定と一緒に＝ここも直す）
@@ -250,7 +290,7 @@ test("roomMark: 印の優先（引き金の全組み合わせ）＝ call > warn 
     over.age = s.includes("wait") ? 30 : MARK_WAIT_MAX_AGE + 1;
     const memo = s.includes("done") ? workedAt(100) : undefined;
     const want = TOP_MARKS.find((m) => s.includes(m)) || null;
-    assert.equal(roomMark(base(over), 100, memo, LIVE).mark, want, `引き金 [${s.join(",")}] → ${want}`);
+    assert.equal(roomMark(base(over), 100, memo, LIVE).mark, want === "warn" ? "question" : want, `引き金 [${s.join(",")}] → ${want}`);
     n += 1;
   }
   assert.equal(n, 20);   // 32 通り − think と said の同居 12 通り
@@ -536,16 +576,16 @@ test("roomMark: ⚠ はツールで止まっている人（stuckTool か、ツ�
 });
 
 test("topMarkAt: 印のタイルを頭上（セルの横の中央・頭の 1px 上）に置く・寸法は TOP_MARK_SIZE", () => {
-  assert.equal(ROOM.robot.w, 12, "pxtop のセル幅（12）が pxroom の ROOM.robot.w と違う");
+  assert.equal(ROOM.robot.w, 24, "pxtop のセル幅（12）が pxroom の ROOM.robot.w と違う");
   for (const m of TOP_MARKS) {
     const tile = TOP_MARK_TILES[m];
     const [w, h] = TOP_MARK_SIZE[tile];
     const at = topMarkAt([40, 60], m);
-    assert.deepEqual(at, { tile, x: 40 + Math.floor((12 - w) / 2), y: 60 - h - 1, w, h }, m);
+    assert.deepEqual(at, { tile, x: 40 + 2 * Math.floor((24 - w) / 4), y: 60 - h - 2, w, h }, m);
     assert.deepEqual(topMarkAt({ x: 40, y: 60 }, m), at);
     // 下端は頭の 1px 上・横はセルの中
-    assert.equal(at.y + at.h, 59);
-    assert.ok(at.x >= 40 && at.x + at.w <= 52);
+    assert.equal(at.y + at.h, 58);
+    assert.ok(at.x >= 40 && at.x + at.w <= 64);
   }
   // 端数は整数に丸める（整数倍の掟）
   assert.deepEqual(topMarkAt([40.4, 59.6], "call"), topMarkAt([40, 60], "call"));
@@ -575,7 +615,7 @@ test("TOP_MARK_SIZE: 印のタイルの寸法の正本（キー＝TOP_MARK_TILES
   assert.ok(Object.isFrozen(TOP_MARK_SIZE));
   // 委譲の契約の字面（design/gen_tiles.py へ渡した表）。変えるなら gen_tiles.py と同時に
   assert.deepEqual(JSON.parse(JSON.stringify(TOP_MARK_SIZE)),
-    { markCall: [3, 7], markWarn: [7, 7], markDone: [7, 6], markWait: [9, 7], markThink: [9, 8] });
+    { markCall: [6, 14], markQuestion: [14, 14], markWarn: [14, 14], markDone: [14, 12], markWait: [18, 14], markThink: [18, 16], markTicket: [14, 10], markQuota: [10, 14], markIdle: [16, 4] });
 });
 
 
@@ -588,10 +628,10 @@ test("topPose: 位相は開始時刻をずらすだけ（省略・0・壊れた�
       assert.equal(topPose(w, t, { phase: ph }).cell, plain, `phase=${String(ph)} は 0 と同じ（t=${t}）`);
     }
   }
-  // 12 通りの位相で、同じ t に type0 と type1 が両方現れる（全員同時に切り替わらない）
+  // 12 通りの位相で、同じ t に 3つの打鍵コマが現れる（全員同時に切り替わらない）
   const seen = new Set();
   for (let k = 0; k < PHASE_STEPS; k += 1) seen.add(topPose(w, 0.1, { phase: k / PHASE_STEPS }).cell);
-  assert.deepEqual([...seen].sort(), ["type0", "type1"]);
+  assert.deepEqual([...seen].sort(), ["type0", "type1", "type2"]);
   // 位相は t に足すだけ＝ t + ph の素の値と同じ（6fps・12fps の格子で逆回し・飛びが起きないのは素の表と同じ理由）
   for (const [over, name] of [[{}, "idle"], [{ state: "working" }, "type"], [{ attention: true }, "raise"], [{ state: "resting" }, "rest"]]) {
     for (let k = 0; k < PHASE_STEPS; k += 1) {
@@ -609,7 +649,7 @@ test("topPose: 挨拶は GREET_SEC 秒だけ・万歳と待機を 3fps・0.3〜0
   const at = (g) => topPose(a, 5, { greet: g });
   assert.deepEqual(at(0), { cell: "done0", dir: "S", mirror: false, kind: "greet", lift: 0 });
   assert.equal(at(0.34).cell, "idle0");
-  assert.equal(at(0.34).lift, 1);
+  assert.equal(at(0.34).lift, 2);
   assert.equal(at(0.67).cell, "done0");
   assert.equal(at(0.67).lift, 0);
   // 窓の外・壊れた値は挨拶しない（いつもの打鍵）
@@ -657,7 +697,7 @@ test("roomMark: ❗ が片付いた瞬間から MARK_CLEAR_SEC 秒だけ ✓（l
 });
 
 test("roomMark と topMarkAt: 印が出た t（since）から 1/6 秒ずつ 2px・1px 上・以後は定位置（開いた瞬間・live でないときはぴょこっとしない）", () => {
-  assert.deepEqual([...MARK_POP], [2, 1]);
+  assert.deepEqual([...MARK_POP], [4, 2]);
   const think = base({ state: "working", kind: "think" });
   const plain = base({ state: "working", kind: "tool" });
   let r = roomMark(think, 10, undefined, LIVE);
@@ -674,8 +714,8 @@ test("roomMark と topMarkAt: 印が出た t（since）から 1/6 秒ずつ 2px�
   const xy = { x: 40, y: 60 };
   const at = (t) => topMarkAt(xy, "think", { since: 11, t }).y;
   const rest = topMarkAt(xy, "think").y;
-  assert.equal(at(11), rest - 2);
-  assert.equal(at(11 + 1 / 6), rest - 1);
+  assert.equal(at(11), rest - 4);
+  assert.equal(at(11 + 1 / 6), rest - 2);
   assert.equal(at(11 + 2 / 6), rest);
   assert.equal(at(12), rest);
   assert.equal(at(10.9), rest, "since より前の t でぴょこっとした");
@@ -726,8 +766,9 @@ test("topPose（R110-S4）: 着いてから SETTLE_SEC は正面の待機コマ�
   assert.equal(SETTLE_SEC, 1 / 3);
   const typing = base({ state: "working" });
   for (const s of [0, 0.1, 1 / 6, 0.3, 1 / 3 - 1e-3]) {
-    assert.deepEqual(topPose(typing, 5, { settled: s }), { cell: "idle0", dir: "S", mirror: false, kind: "settle" }, `settled=${s}`);
+    assert.deepEqual(topPose(typing, 5, { settled: s }), { cell: "idle0", dir: "S", mirror: false, kind: "settle", lift: 0 }, `settled=${s}`);
   }
+  assert.deepEqual([0, 1 / 6, 1 / 3].map((settled) => topPose(typing, 5, { seated: true, settled }).lift ?? 0), [0, -2, 0]);
   for (const s of [1 / 3, 0.34, 1, 600]) assert.equal(topPose(typing, 5, { settled: s }).kind, "type", `settled=${s}`);
   // 描画の格子（6fps・12fps）で着いた時刻から引いた秒: 一拍はちょうど 2 刻み・4 刻み（浮動小数の誤差で 1 刻み延びない）
   for (const fps of [6, 12]) {
@@ -832,28 +873,39 @@ test("headTopRow（R110-S2）: 列 2..9 に色が 4 つ以上並ぶ最初の行�
 });
 
 test("topPropAt（R110-S2）: 頭の物は頭の上端の行に下端を重ねる（列 2..）・耳の鉛筆・胸の蝶ネクタイ（奥向きは出さない）・W は鏡・lift で上がる", () => {
-  const head0 = [".rrrrrrrrrr.", ...Array(15).fill("rrrrrrrrrrrr")];
-  const head1 = ["............", ".rrrrrrrrrr.", ...Array(14).fill("rrrrrrrrrrrr")];
-  assert.deepEqual(topPropAt([20, 30], "video", head0), { tile: "propBeret", x: 22, y: 28, w: 8, h: 3, flip: false });
-  assert.deepEqual(topPropAt({ x: 20, y: 30 }, "video", head1), { tile: "propBeret", x: 22, y: 29, w: 8, h: 3, flip: false },
+  const head0 = Array(32).fill("r".repeat(24));
+  const head1 = [".".repeat(24), ".".repeat(24), ...head0.slice(2)];
+  assert.deepEqual(topPropAt([40, 60], "video", head0), { tile: "propBeret", x: 44, y: 56, w: 16, h: 6, flip: false });
+  assert.deepEqual(topPropAt({ x: 40, y: 60 }, "video", head1), { tile: "propBeret", x: 44, y: 58, w: 16, h: 6, flip: false },
     "頭が 1px 下がるコマで小道具が付いてこない");
-  assert.deepEqual(topPropAt([20, 30], "research", head0), { tile: "propMortar", x: 22, y: 29, w: 8, h: 2, flip: false });
-  assert.deepEqual(topPropAt([20, 30], "support", head0, { mirror: true }), { tile: "propHeadsetMic", x: 21, y: 29, w: 9, h: 2, flip: true },
+  assert.deepEqual(topPropAt([40, 60], "research", head0), { tile: "propMortar", x: 44, y: 58, w: 16, h: 4, flip: false });
+  assert.deepEqual(topPropAt([40, 60], "support", head0, { mirror: true }), { tile: "propHeadsetMic", x: 42, y: 58, w: 18, h: 4, flip: true },
     "W（鏡）でマイクが左へ出ない");
-  assert.deepEqual(topPropAt([20, 30], "writer", head0), { tile: "propPencil", x: 27, y: 30, w: 3, h: 1, flip: false });
-  assert.deepEqual(topPropAt([20, 30], "writer", head0, { mirror: true }), { tile: "propPencil", x: 22, y: 30, w: 3, h: 1, flip: true });
+  assert.deepEqual(topPropAt([40, 60], "writer", head0), { tile: "propPencil", x: 54, y: 60, w: 6, h: 2, flip: false });
+  assert.deepEqual(topPropAt([40, 60], "writer", head0, { mirror: true }), { tile: "propPencil", x: 44, y: 60, w: 6, h: 2, flip: true });
   // 胸は頭の上下に付いていかない（胴は動かない）・奥へ歩く（N）ときは出さない
-  assert.deepEqual(topPropAt([20, 30], "ops", head0), { tile: "propBowtie", x: 24, y: 37, w: 4, h: 2, flip: false });
-  assert.deepEqual(topPropAt([20, 30], "ops", head1), topPropAt([20, 30], "ops", head0));
-  assert.equal(topPropAt([20, 30], "ops", head0, { dir: "N" }), null);
-  assert.ok(topPropAt([20, 30], "video", head0, { dir: "N" }), "頭の物は奥向きでも出す");
+  assert.deepEqual(topPropAt([40, 60], "ops", head0), { tile: "propBowtie", x: 48, y: 80, w: 8, h: 4, flip: false });
+  assert.deepEqual(topPropAt([40, 60], "ops", head1), topPropAt([40, 60], "ops", head0));
+  assert.equal(topPropAt([40, 60], "ops", head0, { dir: "N" }), null);
+  assert.ok(topPropAt([40, 60], "video", head0, { dir: "N" }), "頭の物は奥向きでも出す");
   // 挨拶の跳ね・立ち上がり（lift）でロボと一緒に上がる
-  assert.equal(topPropAt([20, 30], "video", head0, { lift: 1 }).y, 27);
-  assert.equal(topPropAt([20, 30], "video", head0, { lift: -2 }).y, 28, "負の lift で下げた");
+  assert.equal(topPropAt([40, 60], "video", head0, { lift: 2 }).y, 54);
+  assert.equal(topPropAt([40, 60], "video", head0, { lift: -2 }).y, 58, "着席で小道具も1px沈む");
+  assert.equal(topPropAt([40, 60], "video", head0, { lift: -4 }).y, 56, "負の lift で下げた");
   // 付けない・壊れた入力
-  for (const prop of ["dev", "generic", "", undefined, "toString", "__proto__"]) assert.equal(topPropAt([20, 30], prop, head0), null, String(prop));
+  for (const prop of ["dev", "generic", "", undefined, "toString", "__proto__"]) assert.equal(topPropAt([40, 60], prop, head0), null, String(prop));
   assert.equal(topPropAt([NaN, 30], "video", head0), null);
   assert.equal(topPropAt(null, "video", head0), null);
   // 座標は整数に丸める（人の左上は整数だが念のため）
   assert.deepEqual(topPropAt([20.4, 29.6], "video", head0), topPropAt([20, 30], "video", head0));
+});
+
+test("待機席と立ち枠の順番・枠・指示待ちの印が作業のポーズより優先する", () => {
+  for (const zone of ["wait", "standby"]) {
+    for (const k of ["turn", "quota", "idle"]) {
+      const actor = base({ zone, want: "wait", state: "working", kind: "tool", verb: "読込中", wait: { k } });
+      assert.equal(topPose(actor, 0, {}).kind, "idle");
+      assert.equal(roomMark(actor, 0, undefined, {}).mark, k);
+    }
+  }
 });

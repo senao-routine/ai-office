@@ -1,0 +1,899 @@
+{
+  "name": "R142-S3a 置き場の地図とターミナルの前面化",
+  "mutations": [
+    {
+      "id": "M1",
+      "title": "許可表の外の命令を足す（表に new-window）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "READ_COMMANDS = (\"list-sessions\", \"has-session\", \"list-panes\", \"list-windows\", \"list-clients\",",
+          "new": "READ_COMMANDS = (\"list-sessions\", \"has-session\", \"list-panes\", \"list-windows\", \"list-clients\", \"new-window\","
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_tmux_gate"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M1b",
+      "title": "許可表の外の命令を打つ所を足す（kill-server）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "            rc, out = _tmux(path, \"list-panes\", \"-a\", \"-F\", PANE_FMT, timeout=min(TMUX_TIMEOUT, left))\n",
+          "new": "            rc, out = _tmux(path, \"list-panes\", \"-a\", \"-F\", PANE_FMT, timeout=min(TMUX_TIMEOUT, left))\n            _tmux(path, \"kill-server\")\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_tmux_gate"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M2",
+      "title": "select-window の修飾を外す（宛先を @<窓> だけに）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    target = \"=%s:%s\" % (client[2], row.win)\n    if not TARGET_RE.match(target):",
+          "new": "    target = row.win\n    if not target:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M2b",
+      "title": "実行の時の宛先の確かめを外す",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        if cmd == \"select-window\" and not (len(args) == 2 and args[0] == \"-t\" and TARGET_RE.match(args[1])):\n            return None, \"\"\n",
+          "new": "        pass\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_tmux_gate",
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M3",
+      "title": "2 秒の間引きを外す",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "FOCUS_GAP = 2.0 ",
+          "new": "FOCUS_GAP = 0.0 "
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M4",
+      "title": "unlisted を by_sid に出す",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        if sid and sid not in by_sid and key in alive and key not in listed:\n            seen[sid] = (key, started)\n",
+          "new": "        if sid and sid not in by_sid and key in alive and key not in listed:\n            seen[sid] = (key, started)\n            by_sid[sid] = HostRow(\"tmux\", key, KEY_RE.match(key).group(1), False, True, None, None, None)\n            details[sid] = _NO_DETAIL\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M5",
+      "title": "照会の失敗を ok で返す（失敗を数えない）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if failed:\n        why.append(\"query\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M5b",
+      "title": "照会の失敗を「pane 0 本で成功」と読む",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "            parsed = _parse_panes(name, path, out) if rc == 0 else None\n",
+          "new": "            parsed = _parse_panes(name, path, out) if rc is not None else None\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts",
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M6",
+      "title": "地図を office_json に載せる",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "            data = scan_office()\n        except BaseException:",
+          "new": "            data = dict(scan_office(), hosts=office_hosts.hosts_json())\n        except BaseException:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M7",
+      "title": "型 A へも select-window を許す",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "WRITE_COMMANDS = {\"select-window\": (\"user\",)}",
+          "new": "WRITE_COMMANDS = {\"select-window\": (\"user\", \"own\")}"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_tmux_gate",
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M8",
+      "title": "止め札を見ない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    return os.path.lexists(str((home or _home()) / \".claude\" / OFF_NAME))\n",
+          "new": "    return False\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M9",
+      "title": "Origin の門から /api/terminal/ を外す",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "\"/api/term/\", \"/api/host/\", \"/api/terminal/\", \"/api/funnel\",",
+          "new": "\"/api/term/\", \"/api/host/\", \"/api/funnel\","
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M10",
+      "title": "終わった pane の pid にも結ぶ",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        if rec.dead:\n            continue",
+          "new": "        if False:\n            continue"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M11",
+      "title": "試験の HOME でも本物の tmux のフォルダを見る",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if os.environ.get(\"OFFICE_HOME\"):\n        return None\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M12",
+      "title": "共有の pane にも鍵を付ける",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        shared = len(users.get(rec.key, ())) > 1\n",
+          "new": "        shared = False\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "M13",
+      "title": "台帳のリンクを辿る（O_NOFOLLOW を外す）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK",
+          "new": "os.O_RDONLY | os.O_NONBLOCK"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1a",
+      "title": "鍵の無い行へも打つ（鍵の確かめを外す）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if not row.key:\n        return {\"ok\": False, \"why\": det.reason or \"no_pane\"}   # 鍵の無い会話（共有の pane など）へは打たない\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1b",
+      "title": "共有の pane を選べる理由に戻す（鍵の確かめも外す）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if not row.key:\n        return {\"ok\": False, \"why\": det.reason or \"no_pane\"}   # 鍵の無い会話（共有の pane など）へは打たない\n",
+          "new": ""
+        },
+        {
+          "file": "server/office_hosts.py",
+          "old": "FOCUS_REASONS = (\"\", \"panes\")",
+          "new": "FOCUS_REASONS = (\"\", \"panes\", \"shared\")"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2a",
+      "title": "前に出たと確かめずに窓を選ぶ",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    if not (ok and confirmed):",
+          "new": "    if not ok:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "2b",
+      "title": "Terminal のタブが見つかった印を見ない",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        confirmed = rc == 0 and (not tty or out.strip() == \"ok\")",
+          "new": "        confirmed = rc == 0"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "3",
+      "title": "stale の会話を今までの道へ落とす（stale の確かめを外す）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if session in hosts.stale:\n        return {\"ok\": False, \"why\": \"stale\"}",
+          "new": "    if False:\n        return None"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "4",
+      "title": "一覧が ok でない回の地図から計画を作る",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if not snap.live_ok:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "5a",
+      "title": "地図の時刻を照会の開始時刻にする（一番古い観測を見ない）",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "math.isfinite(at) and at < started:\n        return float(at)\n",
+          "new": "math.isfinite(at) and at < started:\n        return started\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "5b",
+      "title": "走っている照会を待った後、出来た地図をそのまま受け取る",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "            # 出来た地図を、上の頭で地図の時刻によって見直す（古い一覧から作られていれば自分で引き直す）\n",
+          "new": "            if _STATE[\"snap\"] is not None:\n                return _STATE[\"snap\"]\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "6",
+      "title": "打つ直前の確かめを外す",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        if not same:",
+          "new": "        if False:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "7",
+      "title": "link された窓の候補を代表のセッションだけにする",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "_pick_client(_parse_clients(out), det.sessions or (det.session,), snap.tree)",
+          "new": "_pick_client(_parse_clients(out), (det.session,), snap.tree)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "8a",
+      "title": "ソケットを確かめられない間の unlisted を stale に入れない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    stale |= set(kept)\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "8b",
+      "title": "unlisted を期限なしで引き継ぐ",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "if keep(sid, v[0]) and started - v[1] <= STALE_MAX}",
+          "new": "if keep(sid, v[0])}"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "8c",
+      "title": "一覧が読めない回の unlisted を stale に入れない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "frozenset(by_sid) | frozenset(unlisted))",
+          "new": "frozenset(by_sid))"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "9a",
+      "title": "判断できない connect を「無い」と同じに扱う",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        return \"unknown\"\n    finally:",
+          "new": "        return \"gone\"\n    finally:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "9b",
+      "title": "判断できなかったソケットを照会の失敗に数えない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    for name in unsure:\n",
+          "new": "    for name in ():\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "10a",
+      "title": "tmux の子に締切の残りを渡さない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "timeout=min(TMUX_TIMEOUT, left))",
+          "new": "timeout=TMUX_TIMEOUT)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "10b",
+      "title": "connect に締切の残りを渡さない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "state = _probe(path, min(PROBE_TIMEOUT, left)) if left > 0 else \"unknown\"",
+          "new": "state = _probe(path, PROBE_TIMEOUT)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "11",
+      "title": "間引いた押下で直前の結果を返さない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        return {\"throttled\": True, \"result\": last[1] or \"pending\"}",
+          "new": "        return {\"throttled\": True, \"result\": None}"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "12",
+      "title": "浮動小数に収まらない数で例外を出す",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    try:\n        out = float(value)\n    except (OverflowError, ValueError):\n        return 0.0\n",
+          "new": "    out = float(value)\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R1",
+      "title": "ps の木が無い回を「行が無い」と同じに扱う",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if snap.tree is None:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R2",
+      "title": "登録簿の sid の食い違いを見ない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "        elif _switching(registry, row):",
+          "new": "        elif False:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts",
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R3",
+      "title": "dup の行を pane の利用に数えない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "                users.setdefault(rec.key, set()).add(row.pid)",
+          "new": "                users.setdefault(rec.key, set()).add(row.pid) if row.sid not in live.dups else None"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts",
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R4a",
+      "title": "拡大表示で隠れた pane を見ない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    return rec.panes > 1 and rec.zoomed and not rec.active",
+          "new": "    return False"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts",
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R4b",
+      "title": "打つ直前に隠れていないかを見ない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "and not r.dead and not _hidden(r) for r in recs or ())",
+          "new": "and not r.dead for r in recs or ())"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R5",
+      "title": "打つ直前に同じクライアントかを見ない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "any(c[0] == client[0] and c[1] == client[1] and c[3] == m.group(1)",
+          "new": "any(c[3] == c[3]"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus",
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R6a",
+      "title": "処理中の押下を成功と返す",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        if last == \"ok\":",
+          "new": "        if last in (\"ok\", \"pending\"):"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R6b",
+      "title": "select_window の確定前を ok と返す",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "            return last[1] or \"pending\"",
+          "new": "            return last[1] or \"ok\""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R6c",
+      "title": "focus_plan の確定前を ok と返す",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "\"result\": last[1] or \"pending\"}",
+          "new": "\"result\": last[1] or \"ok\"}"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R7",
+      "title": "一覧の形が破れた回に、落ちた行を残さない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if live.why == \"bad_row\":",
+          "new": "    if False:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R8a",
+      "title": "tmux が使えない回の unlisted を残さない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "(bool(sock_why) or no_tmux\n",
+          "new": "(bool(sock_why) or False\n"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R8b",
+      "title": "tmux が使えない回を照会の失敗に数えない",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    unsure = bool(failed or sock_why or no_tmux)",
+          "new": "    unsure = bool(failed or sock_why)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R9",
+      "title": "lstat の権限・入出力の誤りを黙って飛ばす",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "            unsure.append(name)           # 権限",
+          "new": "            pass           # 権限"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_office_hosts"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "R10",
+      "title": "読み手が無い回もソケットを探してから分岐する",
+      "edits": [
+        {
+          "file": "server/office_hosts.py",
+          "old": "    if _reader_absent():",
+          "new": "    if False:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_terminal_focus"
+          ]
+        }
+      ]
+    }
+  ]
+}

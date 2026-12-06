@@ -89,8 +89,24 @@ def bake(gltf, bin_chunk, p):
             cols += [to_srgb(to_lin[r] * factor[0]), to_srgb(to_lin[g] * factor[1]), to_srgb(to_lin[b] * factor[2])]
     return base64.b64encode(bytes(cols)).decode("ascii")
 
+def clip_windows(specs):
+    windows = {}
+    for spec in specs:
+        try:
+            name, interval = spec.split("=", 1)
+            start, end = map(float, interval.split(":"))
+            if not name or name in windows or not 0 <= start < end or not math.isfinite(end):
+                raise ValueError
+        except ValueError:
+            sys.exit(f"--window {spec}: name=始め:終わり（秒・各 clip 1 回）で指定する")
+        windows[name] = start, end
+    return windows
+
 def clips(a):
     out = {"kind": "clips", "fps": a.fps, "clips": {}}
+    only = {name for group in a.only for name in group.split(",")}
+    windows = clip_windows(a.window)
+    loops = set(a.loop)
     joints_ref = None
     for spec in a.clip:
         name, path = spec.split("=", 1)
@@ -108,6 +124,29 @@ def clips(a):
         # 1 本なら name、複数（≤5 まとめの retarget 出力）なら animation 名の末尾（preset:biped:walk → walk）
         for c in cl:
             cname = name if len(cl) == 1 and name != "*" else c["name"].split(":")[-1]
+            if only and cname not in only: continue
+            # Hip の上下動は元 clip の先頭を基準にする。切り出しても姿勢を変えない。
+            origins = {node: rec["t"][0] for node, rec in c["tracks"].items() if "t" in rec}
+            if cname in windows:
+                start, end = windows[cname]
+                first, last = round(start * a.fps), round(end * a.fps)
+                if end > c["duration"] or not 0 <= first < last < c["frames"]:
+                    sys.exit(f"{cname}: 指定区間 {start}:{end} は {c['duration']} 秒・{a.fps} fps で切り出せない")
+                for rec in c["tracks"].values():
+                    for key in ("r", "t"):
+                        if key in rec: rec[key] = rec[key][first:last + 1]
+                c["frames"] = last - first + 1
+                c["duration"] = round((last - first) / a.fps, 4)
+            if cname in loops:
+                # 末尾の短い区間だけ継ぎ目を閉じる。席に戻る一発の所作には掛けない。
+                blend = min(c["frames"] - 1, max(1, round(.13 * a.fps)))
+                for rec in c["tracks"].values():
+                    for key in ("r", "t"):
+                        if key not in rec: continue
+                        seq = rec[key]
+                        for i in range(1, blend + 1):
+                            idx, w = len(seq) - blend - 1 + i, i / blend
+                            seq[idx] = G._slerp(seq[idx], seq[0], w) if key == "r" else [x + (y - x) * w for x, y in zip(seq[idx], seq[0])]
             if a.max_seconds and c["duration"] > a.max_seconds:
                 cut = int(round(a.max_seconds * a.fps)) + 1
                 blend = max(1, int(round(0.5 * a.fps)))   # 末尾 0.5 秒を先頭フレームへ寄せてループの継ぎ目を消す
@@ -137,11 +176,13 @@ def clips(a):
                 if "t" in rec:
                     # 平行移動は「その clip の先頭フレームからの差分」で持つ（rest に足して使う）。
                     # in_place の retarget は Hip の絶対値が 0 付近（rest は 0.137）＝絶対値で置くと体が腰の高さぶん沈む（実測）。上下の揺れ（差分）だけを使う。
-                    base = rec["t"][0]
+                    base = origins[node]
                     vals = [(v - base[i]) * k for v3 in rec["t"] for i, v in enumerate(v3)]; m = max(abs(v) for v in vals) or 1.0
                     t["t"] = b64("h", [int(round(v / m * 32767)) for v in vals]); t["tScale"] = m / 32767.0
                 if t: tracks[str(ji)] = t
             out["clips"][cname] = {"duration": c["duration"], "frames": c["frames"], "tracks": tracks}
+    missing = (only | windows.keys() | loops) - out["clips"].keys()
+    if missing: sys.exit("出力にない clip: " + ", ".join(sorted(missing)))
     return out
 
 def main():
@@ -149,6 +190,9 @@ def main():
     b = sub.add_parser("body"); b.add_argument("glb"); b.add_argument("--name", default="robot_body"); b.add_argument("--out", default="ui/iso/gen")
     b.add_argument("--fit-height", type=float, default=None); b.add_argument("--bake-color", action="store_true"); b.add_argument("--cut-above", type=float, default=None, help="この高さ（fit 後の単位）以上の三角形を落とす＝頭を外す（ハイブリッド C）"); b.add_argument("--max-kb", type=float, default=160); b.add_argument("--dry", action="store_true")
     c = sub.add_parser("clips"); c.add_argument("clip", nargs="+", help="name=path.glb"); c.add_argument("--name", default="robot_clips"); c.add_argument("--out", default="ui/iso/gen")
+    c.add_argument("--only", action="append", default=[], help="出力する clip 名（カンマ区切り・複数回可）")
+    c.add_argument("--window", action="append", default=[], metavar="NAME=START:END", help="秒を最寄りのコマに丸め両端を含める（複数回可）")
+    c.add_argument("--loop", action="append", default=[], metavar="NAME", help="指定 clip の末尾を先頭の姿勢へつなぐ")
     c.add_argument("--fps", type=int, default=15); c.add_argument("--max-seconds", type=float, default=0, help="長い clip（idle 15s 等）を先頭で切る"); c.add_argument("--fit-height", type=float, default=None); c.add_argument("--max-kb", type=float, default=160); c.add_argument("--dry", action="store_true")
     a = ap.parse_args()
     mod = body(a) if a.cmd == "body" else clips(a)

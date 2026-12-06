@@ -10,6 +10,10 @@
 # 掟（office-inbox-wait.sh / office-statusline-capture.sh と同じ）:
 #   - どんな失敗でも無出力 exit 0（セッションを絶対に邪魔しない・stderr も沈黙）
 #   - python3 起動は1回だけ（毎ツール呼び出しで走るので軽く保つ。実測 <150ms が受入条件）
+#     R146-P1（2026-12-03）: python は「軽い半分（fd 3）」と「重い半分（fd 4＝Bash の分類）」に分けて渡し、重い半分は
+#     要る形の時だけ翻訳して走らせる。軽い半分は json・re・datetime を読み込まない（/usr/bin/python3〔3.9〕で
+#     `import json` は re まで読み込んで約 28 ms・重い半分の翻訳は約 12 ms）。bash の側は python の前に子を起こさず、
+#     python の文を変数へ読まない（下の起動の所）。測る道具＝ tools/hook_clock.py。
 #   - **本文を1バイトも書かない**: prompt 本文・コマンド文字列・transcript_path は読まない。
 #     書くのは種別（hook 名・ツール名）と、ファイル名の basename・スキル名・エージェント種別・
 #     「git commit/push だったか」の分類・既知の分類値・件数・長さだけ（タスク件名や reason の自由記述も書かない）。allowlist 抽出は**この hook 側**で行う
@@ -33,7 +37,8 @@ H="${OFFICE_HOME:-$HOME}"
 OFFICE_PY=""
 OFFICE_PY_CACHE="${OFFICE_HOME:-$HOME}/.claude/.office_python"
 if [ -s "$OFFICE_PY_CACHE" ]; then
-  OFFICE_PY=$(cat "$OFFICE_PY_CACHE" 2>/dev/null || true)
+  # R146-P1: cat を起こさない（毎ツール呼び出しで走る＝子 1 つが 2〜3 ms）。控えの末尾に改行は無い＝read は 1 を返す
+  { IFS= read -r OFFICE_PY < "$OFFICE_PY_CACHE"; } 2>/dev/null || true
   [ -n "$OFFICE_PY" ] && [ -x "$OFFICE_PY" ] || OFFICE_PY=""
 fi
 if [ -z "$OFFICE_PY" ]; then
@@ -55,20 +60,87 @@ if [ -z "$OFFICE_PY" ]; then
   chmod 600 "$OFFICE_EVD/hook_errors.jsonl" 2>/dev/null || true
   exit 0
 fi
+# R100-0: 割り方の正本 office_shell_lex.py はこの hook と同じ場所（~/.claude/hooks・リポジトリの hooks/）に置く
+# R146-P1: 絶対の道で呼ばれた時（配線は `bash "$HOME/.claude/hooks/office-event.sh"`）は子を起こさずに決める
+case "$0" in
+  /*) OFFICE_HOOK_DIR="${0%/*}" ;;
+  *)  OFFICE_HOOK_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)" ;;
+esac
 # payload は python が stdin から直接読む（環境変数経由だと大きな tool_response で ARG_MAX を超え、
-# python が起動できずイベントが落ちる＝Astra レビュー指摘）。プログラム本体は -c で渡す。
-read -r -d '' PY <<'PYEOF'
-import datetime
-import hashlib
-import json
+# python が起動できずイベントが落ちる＝Astra レビュー指摘）。
+# R146-P1: python の文は bash の変数へ読まない（`read -r -d ''` は 1 バイトずつ読む＝ 2 本で約 27 ms 掛かっていた）。
+# ヒアドキュメントを fd で渡す: fd 3＝軽い半分（いつも走る）・fd 4＝重い半分（軽い半分が要る時だけ読んで翻訳する）。
+# 文は bytes で読んで翻訳する（UTF-8・その機のロケールに左右されない）。
+# -I＝隔離（cwd や環境の同名モジュールを読まない）・-S＝ site を読み込まない（標準ライブラリだけを使う＝要らない・約 10 ms）。
+{ OFFICE_HOME="$H" OFFICE_HOOK_DIR="$OFFICE_HOOK_DIR" "$OFFICE_PY" -I -S -c 'exec(compile(open(3, "rb").read(), "<office-event>", "exec"))' 3<<'PYEOF' 4<<'PYHEOF' >/dev/null 2>&1
 import os
-import re
 import sys
 import time
 
 MAX_LINE = 1500
+
+
+def _loads(text):
+    """json.loads と同じ結果を、C の読み手（json が中で使っている物）を直接呼んで得る。`import json` は re まで
+    読み込む（上の掟）。少しでも外れた形（前後の空白のほかに残りが在る・NaN や Infinity・部品が無い・属性が違う）は
+    例外にして json.loads に任せる＝読めた時の結果は json.loads と同じ・読めない物は json.loads が断る。"""
+    try:
+        from _json import make_scanner
+
+        class _Ctx:
+            strict = True
+            object_hook = None
+            object_pairs_hook = None
+            parse_float = float
+            parse_int = int
+            parse_constant = None
+
+        body = text.strip(" \t\n\r")
+        obj, end = make_scanner(_Ctx)(body, 0)
+        if end != len(body):
+            raise ValueError("extra data")
+        return obj
+    except Exception:
+        import json
+        return json.loads(text)
+
+
+def _dumps(rec):
+    """json.dumps(rec, ensure_ascii=False, separators=(",", ":")) と同じ 1 行（rec は str・int・float・bool だけの平たい dict）。
+    字の逃がしは json が中で使っている C の関数。部品が無い・思わぬ型が在る時は json.dumps に任せる。"""
+    try:
+        from _json import encode_basestring as quote
+        parts = []
+        for key, value in rec.items():
+            if value is True:
+                text = "true"
+            elif value is False:
+                text = "false"
+            elif type(value) is str:
+                text = quote(value)
+            elif type(value) is int:
+                text = repr(value)
+            elif type(value) is float and value == value and value not in (float("inf"), float("-inf")):
+                text = repr(value)
+            else:
+                raise TypeError(key)
+            parts.append(quote(key) + ":" + text)
+        return "{" + ",".join(parts) + "}"
+    except Exception:
+        import json
+        return json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
+
+
+def _sha1_hex(text):
+    try:
+        from _sha1 import sha1
+    except Exception:
+        from hashlib import sha1
+    return sha1(text.encode("utf-8")).hexdigest()
+
+
 try:
-    d = json.load(sys.stdin)
+    d = _loads(sys.stdin.read())
 except Exception:
     sys.exit(0)
 if not isinstance(d, dict):
@@ -78,7 +150,7 @@ if not sid or len(sid) > 64 or any(
         c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in sid):
     sys.exit(0)
 ev = str(d.get("hook_event_name") or "")
-if not ev or len(ev) > 40 or not re.fullmatch(r"[A-Za-z]+", ev):
+if not ev or len(ev) > 40 or not (ev.isascii() and ev.isalpha()):   # 英字だけ（re を読み込まない）
     sys.exit(0)
 
 
@@ -111,6 +183,76 @@ elif tool in ("Glob", "Grep"):
 kind = ""
 ok_override = None                              # R106: 実データの事実（HEAD・ランナー自身の要約）で ok を決め直す
 
+home = os.environ.get("OFFICE_HOME") or os.path.expanduser("~")
+
+# R146-P1（2026-12-03）: 重い半分（Bash の分類＝re・json・hashlib・割り方の部品・約 800 行）は、要る時だけ翻訳して走らせる。
+# この hook は毎ツール呼び出しで 2 回走る（本人の実データ 12/02＝1 日 39,028 回）。重い半分は fd 4 に在る
+# （この hook 自身の 2 本目のヒアドキュメント。環境変数や外のファイルからは読まない）。要るのは 2 つの形だけ:
+#   後の行（PostToolUse／PostToolUseFailure）で、コマンドに分類の語（git・test・jest・mocha・verify.sh・dev.sh）が在る
+#   前の行（PreToolUse）で、tool_use_id が在り、コマンドに git と commit の語が在る（R106 の HEAD の控え）
+# 語は書かれたままの文字で探す（`g"i"t` のように語の途中を引用した形は見つけない＝分類しないだけ・嘘にはならない）。
+# kind が付くのは後の行だけ（読み手＝台帳の証拠列・日報・見張りは、どれも後の行しか見ない）。
+_R106_MAX_CMD = 200_000
+_HEAVY_WORDS = ("git", "test", "jest", "mocha", "verify.sh", "dev.sh")
+_cmd = str(ti.get("command") or "") if tool == "Bash" and not background else ""
+if _cmd and len(_cmd) <= _R106_MAX_CMD and (
+        (ev in ("PostToolUse", "PostToolUseFailure") and any(w in _cmd for w in _HEAVY_WORDS))
+        or (ev == "PreToolUse" and d.get("tool_use_id") and "git" in _cmd and "commit" in _cmd)):
+    exec(compile(open(4, "rb").read(), "<office-event:bash>", "exec"))
+
+# 自由記述（task_input.subject/description・reason 等）は秘密やパスを含みうるので記録しない。
+# src は Claude Code が使う既知の分類値だけ（それ以外は空）。
+SRC_ALLOWED = {"startup", "resume", "clear", "compact", "logout", "prompt_input_exit", "other", "manual", "auto"}
+src_raw = d.get("source") or d.get("reason") or d.get("end_reason") or d.get("trigger")
+rec = {
+    "v": 1,
+    "ts": round(time.time(), 3),
+    "ev": ev,
+    "sid": sid,
+    "cwdh": _sha1_hex(str(d.get("cwd") or ""))[:12],
+    "tool": tool,
+    "tgt": clip(tgt, 80),
+    "kind": kind,
+    "nt": clip(d.get("notification_type"), 40),
+    "sub": clip(d.get("agent_id"), 40) if ev.startswith("Subagent") else "",
+    # R102-4: サブエージェントの中の道具か（0/1 だけ・ID は載せない）。裏のサブエージェントは親のターンが終わった後も
+    # 道具を使う＝親の「ターンが開いている（作業中）」の判定に混ぜない
+    "ag": 1 if (d.get("agent_id") and not ev.startswith("Subagent")) else 0,
+    "task": clip(d.get("task_id"), 40),
+    # R106: 実際に起きたことが分かったとき（HEAD が動いた／ランナー自身の要約が読めた）はそれを使う。
+    "ok": ok_override if ok_override is not None else ev not in ("PostToolUseFailure", "StopFailure", "PermissionDenied"),
+    "src": src_raw if isinstance(src_raw, str) and src_raw in SRC_ALLOWED else "",
+    "plen": len(str(d.get("prompt_text") or d.get("prompt") or "")) if ev == "UserPromptSubmit" else 0,
+}
+line = _dumps(rec) + "\n"
+for drop in ("tgt", "nt", "sub"):          # 長すぎたら情報の薄い順に落として 1500B に収める
+    if len(line.encode("utf-8")) <= MAX_LINE:
+        break
+    rec[drop] = ""
+    line = _dumps(rec) + "\n"
+if len(line.encode("utf-8")) > MAX_LINE:
+    sys.exit(0)
+
+dirp = os.path.join(home, ".claude", "office_events")
+try:
+    os.makedirs(dirp, mode=0o700, exist_ok=True)
+    try:
+        os.chmod(dirp, 0o700)
+    except OSError:
+        pass
+    day = time.strftime("%Y-%m-%d")              # その機の暦の日（datetime.date.today() と同じ・datetime を読み込まない）
+    fd = os.open(os.path.join(dirp, day + ".jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    try:
+        os.write(fd, line.encode("utf-8"))
+    finally:
+        os.close(fd)
+except Exception:
+    pass
+PYEOF
+import hashlib
+import json
+import re
+
 # R100-0: 割り方の正本は hooks/office_shell_lex.py（R100-1b の許可判定と共有する＝ここへ写さない）。
 # sys.path は使わず**ファイルの場所で**読む（python -c の sys.path[0] は cwd＝ユーザーのプロジェクト。
 # 同名のファイルがあっても拾わない）。読めなければ「証拠にできない」（unsafe）に倒す＝失敗を成功で上書きしない。
@@ -121,7 +263,6 @@ ok_override = None                              # R106: 実データの事実（
 # 赤チーム（2026-10-04）: 文字単位の割り方は 1MB で 2.7 秒・10MB で 9.7 秒（hook の timeout 10 秒を超えて記録ごと消える）、
 # `&&` や `;` の段が数千あると旧判定の鎖の再走査が二乗。実務のコマンドはこの何分の 1 も無い＝大きすぎる・段が多すぎる形は
 # **分類しない**（分からないときは何も言わない）。同じ文字列は 1 回だけ割る（旧判定・R106 の test・commit で共有）。
-_R106_MAX_CMD = 200_000
 _R106_MAX_SEGS = 300
 _office_split = None
 if tool == "Bash" and not background and len(str(ti.get("command") or "")) <= _R106_MAX_CMD:
@@ -151,7 +292,9 @@ if tool == "Bash" and not background and len(str(ti.get("command") or "")) <= _R
             _split_memo[text] = r
         return r
 
-if tool == "Bash" and not background and not nonzero_ok and _office_split is not None:
+# R146-P1: kind を付けるのは後の行だけ（前の行でここへ来るのは HEAD の控えの時だけ＝分類はしない）
+if (tool == "Bash" and not background and not nonzero_ok and _office_split is not None
+        and ev in ("PostToolUse", "PostToolUseFailure")):
     cmd = str(ti.get("command") or "")
     _split = _office_split
     # R98: Bash の分類は **git も test も同じ 1 本の判定**を通す（分類だけ・コマンド本文は捨てる）。
@@ -410,7 +553,6 @@ if tool == "Bash" and not background and not nonzero_ok and _office_split is not
 # test は「—」のまま）＝失敗を成功で上書きしない。
 if kind == "test":
     kind = ""                                               # old の文字形だけの test 判定はもう信用しない
-home = os.environ.get("OFFICE_HOME") or os.path.expanduser("~")  # R106 の控えファイルが要るので先に確定させる
 
 if tool == "Bash" and not background and _office_split is not None:
     _r106_split = _office_split  # 旧判定と同じ 1 回のロードを共有する（上の _office_split）
@@ -886,57 +1028,6 @@ if tool == "Bash" and not background and _office_split is not None:
                             ok_override = True
                 except Exception:
                     pass
-
-# 自由記述（task_input.subject/description・reason 等）は秘密やパスを含みうるので記録しない。
-# src は Claude Code が使う既知の分類値だけ（それ以外は空）。
-SRC_ALLOWED = {"startup", "resume", "clear", "compact", "logout", "prompt_input_exit", "other", "manual", "auto"}
-src_raw = d.get("source") or d.get("reason") or d.get("end_reason") or d.get("trigger")
-rec = {
-    "v": 1,
-    "ts": round(time.time(), 3),
-    "ev": ev,
-    "sid": sid,
-    "cwdh": hashlib.sha1(str(d.get("cwd") or "").encode("utf-8")).hexdigest()[:12],
-    "tool": tool,
-    "tgt": clip(tgt, 80),
-    "kind": kind,
-    "nt": clip(d.get("notification_type"), 40),
-    "sub": clip(d.get("agent_id"), 40) if ev.startswith("Subagent") else "",
-    # R102-4: サブエージェントの中の道具か（0/1 だけ・ID は載せない）。裏のサブエージェントは親のターンが終わった後も
-    # 道具を使う＝親の「ターンが開いている（作業中）」の判定に混ぜない
-    "ag": 1 if (d.get("agent_id") and not ev.startswith("Subagent")) else 0,
-    "task": clip(d.get("task_id"), 40),
-    # R106: 実際に起きたことが分かったとき（HEAD が動いた／ランナー自身の要約が読めた）はそれを使う。
-    "ok": ok_override if ok_override is not None else ev not in ("PostToolUseFailure", "StopFailure", "PermissionDenied"),
-    "src": src_raw if isinstance(src_raw, str) and src_raw in SRC_ALLOWED else "",
-    "plen": len(str(d.get("prompt_text") or d.get("prompt") or "")) if ev == "UserPromptSubmit" else 0,
-}
-line = json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n"
-for drop in ("tgt", "nt", "sub"):          # 長すぎたら情報の薄い順に落として 1500B に収める
-    if len(line.encode("utf-8")) <= MAX_LINE:
-        break
-    rec[drop] = ""
-    line = json.dumps(rec, ensure_ascii=False, separators=(",", ":")) + "\n"
-if len(line.encode("utf-8")) > MAX_LINE:
-    sys.exit(0)
-
-dirp = os.path.join(home, ".claude", "office_events")
-try:
-    os.makedirs(dirp, mode=0o700, exist_ok=True)
-    try:
-        os.chmod(dirp, 0o700)
-    except OSError:
-        pass
-    day = datetime.date.today().isoformat()
-    fd = os.open(os.path.join(dirp, day + ".jsonl"), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-    try:
-        os.write(fd, line.encode("utf-8"))
-    finally:
-        os.close(fd)
-except Exception:
-    pass
-PYEOF
-# R100-0: 割り方の正本 office_shell_lex.py はこの hook と同じ場所（~/.claude/hooks・リポジトリの hooks/）に置く
-OFFICE_HOOK_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
-OFFICE_HOME="$H" OFFICE_HOOK_DIR="$OFFICE_HOOK_DIR" "$OFFICE_PY" -I -c "$PY" >/dev/null 2>&1
+PYHEOF
+} 2>/dev/null
 exit 0

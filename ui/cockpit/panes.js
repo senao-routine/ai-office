@@ -31,8 +31,9 @@ const px = (v) => `${Math.round(v)}px`;
  * @param {(splitId: string, ratio: number) => void} o.onRatio 境目を離した
  * @param {() => {w: number, h: number}} o.cell 1 文字の幅・丈（term.js の cell）
  * @param {() => void} o.onResize 窓の大きさが変わった（次のフレームで描き直してもらう）
+ * @param {(leafId: string) => void} o.onSwitch R144-M3-S1c: 見出しの［切り替える］（結んだ端末が新しい会話へ移った葉＝meta.moved）
  */
-export function init({ root, T, onFocus, onSplit, onClose, onRatio, cell, onResize = () => {} }) {
+export function init({ root, T, onFocus, onSplit, onClose, onRatio, cell, onResize = () => {}, onSwitch = () => {} }) {
   const nodes = new Map();          // leafId → { pane, head, body, hint, sig }
   const bars = new Map();           // splitId → 要素
   let lastTree = null;
@@ -99,23 +100,34 @@ export function init({ root, T, onFocus, onSplit, onClose, onRatio, cell, onResi
       const head = el("div", "cppane-head");
       const dot = el("i", "dot");
       const nm = el("span", "nm");
+      // R144-M3-S1c: 結んだ端末が新しい会話へ移った 1 行と［切り替える］（押すまで葉の相手は替えない＝本人の裁定 2026-11-27）
+      const moved = el("span", "cppane-moved");
+      moved.setAttribute("role", "status");
+      moved.hidden = true;
+      const go = el("button", "cppane-moved-go");
+      go.type = "button";
+      go.addEventListener("click", (e) => { e.stopPropagation(); onSwitch(leafId); });
+      moved.append(el("span", "cppane-moved-text"), go);
       const acts = el("span", "cpacts");
       acts.append(
         button("cppane-split-h", "⫿", "cp_pane_split_h", () => onSplit(leafId, "h")),
         button("cppane-split-v", "⫽", "cp_pane_split_v", () => onSplit(leafId, "v")),
         button("cppane-close", "✕", "cp_pane_close", () => onClose(leafId)));
-      head.append(dot, nm, acts);
+      head.append(dot, nm, moved, acts);
       n.head = head;
       n.pane.prepend(head);
       n.sig = "";
     }
-    const sig = JSON.stringify([meta.name, meta.title, meta.tint, count, max, T("cp_pane_close")]);
+    const sig = JSON.stringify([meta.name, meta.title, meta.tint, Boolean(meta.moved), count, max, T("cp_pane_close"), T("term_moved")]);
     if (n.sig === sig) return;
     n.sig = sig;
-    const [dot, nm, acts] = n.head.children;
+    const [dot, nm, moved, acts] = n.head.children;
     dot.style.setProperty("--session", meta.tint || "transparent");
     nm.textContent = meta.name || "";
     nm.title = meta.title || meta.name || "";
+    moved.hidden = !meta.moved;
+    moved.firstChild.textContent = T("term_moved");
+    moved.lastChild.textContent = T("term_moved_go");
     for (const b of acts.querySelectorAll(".cppane-split-h, .cppane-split-v")) b.disabled = count >= max;
     acts.querySelector(".cppane-close").hidden = count <= 1;     // 最後の 1 つは閉じない
     for (const [cls, key] of [[".cppane-split-h", "cp_pane_split_h"], [".cppane-split-v", "cp_pane_split_v"],

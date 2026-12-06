@@ -100,6 +100,11 @@ def diff_dots(a, b):
     return sum(1 for ra, rb in zip(a, b) for ca, cb in zip(ra, rb) if ca != cb)
 
 
+def silhouette_diff(a, b):
+    """輪郭で種類を見分ける。殻・反射・目の色だけが違う画素は数えない。"""
+    return sum((ca == ".") != (cb == ".") for ra, rb in zip(a, b) for ca, cb in zip(ra, rb))
+
+
 def main():
     if "--cockpit" in sys.argv:
         return cockpit_main(sys.argv[1:])
@@ -180,13 +185,13 @@ UNDEF = "__undefined__"
 IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".avif", ".ico")
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 WALK_CELL = re.compile(r"^walk([A-Z])(\d+)$")
-MIN_WALK_DIFF = 6          # 同じ向きの隣の歩行コマの差（これ未満は止まって見える）
-MIN_VENDOR_DIFF = 10       # ベンダー同士の idle0 の差（個体色はプロジェクトの色＝ベンダーはシルエットで見分ける）
+MIN_WALK_DIFF = 24          # 同じ向きの隣の歩行コマの差（これ未満は止まって見える）
+MIN_VENDOR_DIFF = 40       # ベンダー同士の idle0 の差（個体色はプロジェクトの色＝ベンダーはシルエットで見分ける）
 # 契約のタイルのうち、**ほかに正本が無いもの**の寸法（幅, 高さ）＝Codex への委譲の契約の表。
 # 印の名前と寸法は ui/core/pxtop.js・扉の寸法は ui/core/pxroom.js の DOOR が正本（ここに書き写さない）。
 # 会議室の開口の位置（タイル内 x 50〜61・12 幅）の契約は ui/core/pxroom.test.js が GLASS_OPENING でピン留めしていて、
 # ここはドットがその GLASS_OPENING と一致するかを見る（数字を 2 か所に持たない）。
-TILE_CONTRACT = {"footstep": (2, 2), "glassWallDoor": (64, 26)}
+TILE_CONTRACT = {"bench": (76, 22), "footstep": (4, 4), "glassWallDoor": (128, 52)}
 MARK_SIZE_EXPORT = "TOP_MARK_SIZE"   # ui/core/pxtop.js の印の寸法の表の名前（{タイル名: [幅, 高さ]}）
 # ui/core/pxtop.js の、描画のコードが表を引いて描くタイルの表（{職業: タイル名}）。R110: 職業の小道具（頭・胸）と机の小物
 PROP_TABLE_EXPORTS = ("TOP_ARCH_TILES", "TOP_DESK_TILES")
@@ -483,6 +488,7 @@ COCKPIT_MODULES = (
     ("tiles", "ui/cockpit/tiles.js", "PX_TILES"),
     ("palette", "ui/cockpit/palette.js", "PALETTE,TILE_PALETTE,SESSION_COLORS,RAMP"),
     ("pxroom", "ui/core/pxroom.js", "ROOM,FURNITURE,DOOR,GLASS_OPENING"),
+    ("details", "ui/core/room_details.js", "MONTH_TILES,BADGE_TILES,DETAIL_SIZES"),
     ("pxtop", "ui/core/pxtop.js", f"TOP_CELLS,TOP_VENDORS,TOP_MARK_TILES,{MARK_SIZE_EXPORT},{','.join(PROP_TABLE_EXPORTS)}"),
 )
 # 評価できないと検査の節が丸ごと飛ぶモジュール（値が無い・__error__ なら必ず赤）。pxtop は「未作成」を別に名指しする
@@ -601,6 +607,12 @@ def prop_tiles(data):
     return out, bad
 
 
+def detail_tiles(data):
+    source = _ok(data, "details") or {}
+    return {n for key in ("MONTH_TILES", "BADGE_TILES") for n in source.get(key, [])
+            if isinstance(source.get(key), list) and isinstance(n, str)}
+
+
 def contract_tiles(data):
     """契約のタイル → ((幅, 高さ), 寸法の出どころ) の順序つき dict と、契約そのものを読めない問題のリスト。
     並び＝コンタクトシートの並び（印 → 足跡 → 扉 → 開口つきガラス）。寸法の正本: 印＝ui/core/pxtop.js・
@@ -634,6 +646,15 @@ def contract_tiles(data):
         else:
             bad.append(f"ui/core/pxroom.js の DOOR が {{x, y, w, h}} の整数でない・export されていない（{str(door)[:40]}）")
     out["glassWallDoor"] = (TILE_CONTRACT["glassWallDoor"], "委譲の契約（tools/px_lint.py の TILE_CONTRACT）")
+    sizes = (_ok(data, "details") or {}).get("DETAIL_SIZES")
+    if not isinstance(sizes, dict) or not sizes:
+        bad.append("ui/core/room_details.js の DETAIL_SIZES が無い")
+    else:
+        for name, wh in sizes.items():
+            if isinstance(wh, list) and len(wh) == 2 and all(_is_int(x) and x > 0 for x in wh):
+                out[name] = (tuple(wh), "ui/core/room_details.js の DETAIL_SIZES")
+            else:
+                bad.append(f"DETAIL_SIZES.{name} の寸法が不正")
     return out, bad
 
 
@@ -834,7 +855,7 @@ def cockpit_problems(data):
                     ga = (px.get(va) or {}).get("idle0")
                     gb = (px.get(vb) or {}).get("idle0")
                     if _is_grid(ga) and _is_grid(gb):
-                        diff = diff_dots(ga, gb)
+                        diff = silhouette_diff(ga, gb)
                         if diff < MIN_VENDOR_DIFF:
                             add("③", f"{va} と {vb} の idle0 の差が {diff} ドット（{MIN_VENDOR_DIFF} 以上＝"
                                      "個体色はプロジェクトの色なので、ベンダーはシルエットで見分ける）")
@@ -903,7 +924,7 @@ def cockpit_problems(data):
         # 置かなくてよいのは pxtop の TOP_MARK_TILES の値（mark で始まる名前でも、表に無い印は誰も描かない）と、
         # 描画のコードが表を引いて描く小道具・机の小物（TOP_ARCH_TILES・TOP_DESK_TILES の値）だけ
         unused = [n for n in pt if n not in used and n not in drawn and n not in marks and n not in props
-                  and n not in UNUSED_TILE_ALLOW]
+                  and n not in detail_tiles(data) and n not in UNUSED_TILE_ALLOW]
         if unused:
             add("⑤", f"どこにも置かれていないタイル {' '.join(unused)}（FURNITURE に置く／頭上の印なら ui/core/pxtop.js の "
                      "TOP_MARK_TILES へ／描画のコードが直接描くなら ui/cockpit の tileSprite(\"名前\")・T(\"名前\") の字面で"

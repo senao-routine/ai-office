@@ -11,6 +11,8 @@
   - `type`: `"user"` / `"assistant"` を状態推定に使用。ほかに `"file-history-snapshot"` 等が混在（無視）
   - `cwd`: 作業ディレクトリ（社員の部署判定に使用）／`gitBranch`: ブランチ表示
   - `message.role` / `message.content`
+  - `assistant` 行の `message.model` は応答したモデルの ID。合成行の `<synthetic>` は除く。`requestedModel` は要求時の値。
+  - 行のトップレベルの `effort` は推論の強度（例 `xhigh`）。ローカルの一覧は末尾で最後に現れた有効な文字列を `model`、`effort` ごとに採用し、値がない項目は省く。
 - `message.content` の形:
   - assistant → ブロック配列: `{type:"text",text}` / `{type:"thinking"}` / `{type:"tool_use", name, input}`
   - user → **文字列**（人間の指示）または ブロック配列（`{type:"tool_result"}` を含む=ツール結果返却）
@@ -89,6 +91,16 @@
   `interruptedAt`（ローカル専用）＝フックのイベントで追うターン（`office_events.turn_live`）を閉じたものとして読む。
   フィクスチャ= `tests/fixtures/interrupted_tool.jsonl`。
 
+## 人の発話の出どころの鍵（R142-S1-0 ②・2026-11-20観測・`tools/funnel_report.py`）
+
+`user` の行（サイドチェーンの外・`isMeta` でない・tool_result でない）は、出どころを次の鍵で持つ（本文は読まない＝鍵だけで数える）:
+- `entrypoint`: `"cli"`＝人が端末で開いた対話／`"sdk-cli"`＝`claude -p` やワークフロー等の非対話（各行にある）
+- `origin.kind`: `"human"`＝人の発話。ほかに他の会話からの送信・タスクの知らせなど
+- `promptSource`: `"typed"`（入力欄に打った）／`"queued"`（作業中に積んだ＝キーボードかスマホかアプリかは見分けられない）／
+  `"suggestion_accepted"`／`"sdk"`／`"system"`。スラッシュコマンドの行には無い
+`tools/funnel_report.py` は「指示」の分母を `entrypoint=cli`・`origin.kind=human`・`promptSource=typed` の行の数とする（queued は別に出す）。
+鍵が無い古い版の記録は数えない（分母が 0 に寄る＝データ不足の側に倒れる）。
+
 ## 推定ロジックが依存している暗黙の前提
 
 1. 最後のイベントが assistant の tool_use のまま時間が経つ ＝ ツール実行中 or **権限ダイアログ待ち**（75秒閾値）
@@ -105,3 +117,4 @@
 - 2026-11-09: ai-title を別の欄 aiTitle として採用（R123-A・一覧の名前の 2 番手・中継には載せない）
 - 2026-09-30: 合成のエラー行（isApiErrorMessage）と中断の行・ターンの追跡（R102-4）
 - 2026-10-08: ターミナル画面の行の cwd・考えの数え方・子 transcript の agentId（R113-B）
+- 2026-11-20: 人の発話の出どころの鍵（entrypoint・origin.kind・promptSource）を計器の分母に使う（R142-S1-0 ②）

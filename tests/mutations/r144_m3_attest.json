@@ -1,0 +1,445 @@
+{
+  "name": "R144-M3 実物の形のフィクスチャと確かめた事実（attest）をいつも同じ採取の回の値にする（2026-11-24）",
+  "mutations": [
+    {
+      "id": "AT1",
+      "title": "probe_cli --capture が rc 0 の回にも採取へ attest.json を書かない",
+      "edits": [
+        {
+          "file": "tools/probe_cli.py",
+          "old": "        where = write_capture(cap, target, attest=doc)\n",
+          "new": "        where = write_capture(cap, target)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_capture_writes_the_attest_only_on_rc0"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT2",
+      "title": "probe_cli が rc≠0 の回にも attest を作って採取へ書く",
+      "edits": [
+        {
+          "file": "tools/probe_cli.py",
+          "old": "    doc = attest_of(summary, cap[\"attested\"]) if rc == 0 and (args.capture is not None or args.write_attest) else None\n",
+          "new": "    doc = attest_of(summary, cap[\"attested\"]) if (args.capture is not None or args.write_attest) else None\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_capture_writes_the_attest_only_on_rc0"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT3",
+      "title": "採取の attest.json を 0600 でなく既定の権限で書く（--write-attest と同じ書き方に戻す）",
+      "edits": [
+        {
+          "file": "tools/probe_cli.py",
+          "old": "        put(\"attest.json\", attest_text(attest))\n",
+          "new": "        (target / \"attest.json\").write_text(attest_text(attest), encoding=\"utf-8\")\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_capture_writes_the_attest_only_on_rc0"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT4",
+      "title": "attest.json の無い採取を「無い」と言って断らない（読めない扱いに落ちる）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if not path.is_file():\n        raise SystemExit(\"✗ 採取に attest.json が無い",
+          "new": "    if False:\n        raise SystemExit(\"✗ 採取に attest.json が無い"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_refuses_a_capture_without_the_attest"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT5",
+      "title": "採取の attest.json を検めずに写す（無ければ空・数も置ける値も見ない＝前の版の切り出しに戻る）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    attest = live_attest(src)\n",
+          "new": "    attest = json.loads((src / LIVE_ATTEST).read_text(encoding=\"utf-8\")) if (src / LIVE_ATTEST).is_file() else {}\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_refuses_a_capture_without_the_attest",
+                            "tests.test_live_contract.CaptureAttestPairTest.test_refuses_counts_that_differ_from_the_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT6",
+      "title": "attest の置けない値（null・版の形でない字）を検めない（比べない鍵に入ると素通り）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    bad = pc.attest_problems(doc)\n    if bad:\n",
+          "new": "    bad = pc.attest_problems(doc)\n    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_refuses_values_the_attest_cannot_hold"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT7",
+      "title": "採取から数え直した値と attest を比べない（11-20 の attest と 11-24 のフィクスチャが並ぶ形に戻る）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if wrong:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_refuses_counts_that_differ_from_the_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT8",
+      "title": "比べるときに型を見ない（true と 1 を同じにする）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": " or type(have[k]) is not type(want[k]) or have[k] != want[k]]",
+          "new": " or have[k] != want[k]]"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_refuses_counts_that_differ_from_the_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT9",
+      "title": "attest に在る鍵だけを比べる（鍵の欠けた attest を通す）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    keys = sorted((set(have) | set(want)) - LIVE_ATTEST_NOT_IN_CAPTURE)\n",
+          "new": "    keys = sorted(set(have) - LIVE_ATTEST_NOT_IN_CAPTURE)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_refuses_counts_that_differ_from_the_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT10",
+      "title": "attest の日付を採取の日と比べない（別の日の attest を通す）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "LIVE_ATTEST_NOT_IN_CAPTURE = frozenset((\"/claude/help/permission_mode_choices\",",
+          "new": "LIVE_ATTEST_NOT_IN_CAPTURE = frozenset((\"/attested\", \"/claude/help/permission_mode_choices\","
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_refuses_counts_that_differ_from_the_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT11",
+      "title": "漏れの門（元の値の残りを数える）を attest にかけない",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    leaks = _leaks(texts.values(), red) + _leaks([attest_body], red, public=(attest.get(\"attested\"),))\n",
+          "new": "    leaks = _leaks(texts.values(), red)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_leak_gate_counts_the_attest_too"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT11b",
+      "title": "attest の日付（採取の日と一致を確かめた公開の事実）まで漏れと数える（捨てた引数が採取の日と同じ字の採取を切り出せない）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    leaks = _leaks(texts.values(), red) + _leaks([attest_body], red, public=(attest.get(\"attested\"),))\n",
+          "new": "    leaks = _leaks(texts.values(), red) + _leaks([attest_body], red)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_capture_fixture_writes_the_pair"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "AT12",
+      "title": "切り出しがフィクスチャだけを書き、attest を対で書かない",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    attest_path.write_text(attest_body, encoding=\"utf-8\")\n",
+          "new": "    pass\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_capture_fixture_writes_the_pair"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "AT13a",
+      "title": "--out を別に指した試しの回でも attest の書き先を server/cli_attest.json にする",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if Path(out_dir).resolve() == LIVE_DIR.resolve():\n",
+          "new": "    if True:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_attest_out_defaults"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT13b",
+      "title": "既定の --out（tests/fixtures/live）でも attest を server/cli_attest.json へ書かない",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if Path(out_dir).resolve() == LIVE_DIR.resolve():\n        return LIVE_SERVER_ATTEST\n",
+          "new": ""
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_attest_out_defaults"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT13c",
+      "title": "--attest-out の指定を見ない",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "    if attest_out:\n        return Path(attest_out)\n",
+          "new": ""
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_attest_out_defaults"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT13d",
+      "title": "CLI が --out を別に指した回も server/cli_attest.json を書き換える（試験の後始末と道具の復元が本物の attest を戻す）",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "        done = capture_live(Path(args.paths[0]), out, args.attest_out)\n",
+          "new": "        done = capture_live(Path(args.paths[0]), out, LIVE_SERVER_ATTEST)\n"
+        },
+        {
+          "file": "server/cli_attest.json",
+          "old": "  \"schema\": 1,\n",
+          "new": "  \"schema\": 1 ,\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.CaptureAttestPairTest.test_capture_fixture_writes_the_pair"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "AT14a",
+      "title": "attest の interactive の行数だけ前の採取の値（21）のまま（11-24 まで実際に並んでいた形）",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "      \"interactive_rows\": 23,\n",
+          "new": "      \"interactive_rows\": 21,\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT14b",
+      "title": "attest の background の行数がフィクスチャと違う",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "      \"background_rows\": 5,\n",
+          "new": "      \"background_rows\": 4,\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT14c",
+      "title": "attest の interactive_minus_expected_rows がフィクスチャの木と一覧の差と違う（±1 の骨の検査は通る値）",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "      \"interactive_minus_expected_rows\": 0\n",
+          "new": "      \"interactive_minus_expected_rows\": 1\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT14d",
+      "title": "attest の claude の版がフィクスチャの自己申告と違う",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "    \"version\": \"2.1.321\",\n",
+          "new": "    \"version\": \"2.1.320\",\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT14e",
+      "title": "attest の codex の版がフィクスチャの自己申告と違う",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "    \"version\": \"0.169.0\",\n",
+          "new": "    \"version\": \"0.168.0\",\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT14f",
+      "title": "attest の models_cache の行数がフィクスチャと違う",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "    \"models_in_cache\": 12,\n",
+          "new": "    \"models_in_cache\": 13,\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT14g",
+      "title": "attest の ultra の無い models の数がフィクスチャと違う",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "    \"models_without_ultra\": 4,\n",
+          "new": "    \"models_without_ultra\": 3,\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT14h",
+      "title": "attest の effort の列の数がフィクスチャの自己申告と違う",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "      \"effort_levels\": 5,\n",
+          "new": "      \"effort_levels\": 6,\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT14i",
+      "title": "attest の登録簿の事実（interactive の行ごとに 1 つ）がフィクスチャの登録簿の数と違う",
+      "edits": [
+        {
+          "file": "server/cli_attest.json",
+          "old": "      \"json_per_interactive_row\": true,\n",
+          "new": "      \"json_per_interactive_row\": false,\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.SelfReportAndAttestTest.test_attest_and_fixture_are_the_same_capture"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT15a",
+      "title": "実物の部屋の子が居る木にも記録された形を足す（実物と足した行が重なる）",
+      "edits": [
+        {
+          "file": "tests/_live_recorded.py",
+          "old": "    if real:\n        return [], real\n",
+          "new": "    if False:\n        return [], real\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.RecordedShapesTest.test_real_room_children_are_returned_instead_of_added"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT15b",
+      "title": "部屋の子を --sdk-url だけで見分ける（--print の無い claude も実物の部屋の子と取る）",
+      "edits": [
+        {
+          "file": "tests/_live_recorded.py",
+          "old": "    return rest is not None and \"--print\" in rest and \"--sdk-url\" in rest\n",
+          "new": "    return rest is not None and \"--sdk-url\" in rest\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.RecordedShapesTest.test_room_children_are_added_only_when_the_tree_has_none"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT16a",
+      "title": "実物の待っている行が居ても記録された形を当てる（実物の行を書き換える）",
+      "edits": [
+        {
+          "file": "tests/_live_recorded.py",
+          "old": "    if waiting or not inter:\n",
+          "new": "    if not inter:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.RecordedShapesTest.test_waiting_rows_use_the_real_rows_when_present"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT16b",
+      "title": "待っている行の居ない採取に記録された形を当てない（overlay の待ちの枝を見ない試験になる）",
+      "edits": [
+        {
+          "file": "tests/_live_recorded.py",
+          "old": "    inter[0].update(WAITING_FIELDS)\n    return rows, {inter[0].get(\"sessionId\")}\n",
+          "new": "    return rows, waiting\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_live_contract.AgentsContractTest.test_overlay_index_keeps_every_real_interactive_row"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "AT17",
+      "title": "採り直しで名指しの pid の役がずれる（部屋の本体だった行が別の形になる）",
+      "edits": [
+        {
+          "file": "tests/fixtures/live/ps.txt",
+          "old": "  148   147 ttys018  Sun Dec 31 04:41:51 2000     /fixture/bin/claude remote-control",
+          "new": "  148   147 ttys018  Sun Dec 31 04:41:51 2000     /fixture/bin/claude --remote-control"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_session_identity.WhereLabelTest.test_named_real_pids_keep_their_roles"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    }
+  ]
+}

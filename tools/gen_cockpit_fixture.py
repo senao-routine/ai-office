@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""コックピット（R99）の固定ワールド 2 本を作り直す。**この 2 本の正本はこのスクリプト**（JSON を手で直さない）。
+"""コックピット（R99）の固定ワールドを作り直す。**これらの正本はこのスクリプト**（JSON を手で直さない）。
 
-  tests/fixtures/world/cockpit.json       golden 用（18 セッション・部屋に全員が入る・語彙が全部そろう・💬 の 600 秒の境の外も 1 人）
+  tests/fixtures/world/cockpit.json       golden 用（22 セッション・部屋に全員が入る・語彙が全部そろう・💬 の 600 秒の境の外も 1 人）
   tests/fixtures/world/cockpit_peak.json  ピーク用（47 セッション・部屋の定員を超える＝あふれを証明する）
 
 使い方:
-  python3 tools/gen_cockpit_fixture.py           2 本を書き直す
+  python3 tools/gen_cockpit_fixture.py           固定ワールドを書き直す
   python3 tools/gen_cockpit_fixture.py --check   書かずに比べるだけ（違えば exit 1）＝tests/cockpit_fixture.test.mjs が呼ぶ
 
 なぜ生成器か: 手で書いた fixture は「サーバーが出さない形」を黙って混ぜる（第 1 波で実測: 思考中の人の
@@ -187,7 +187,7 @@ class Maker:
         self.openclaw = rows
 
     # ── scan_office と同じ順・同じ採番で並べ、roster を server に作らせる ─────
-    def office(self, note, evidence, history, today):
+    def office(self, note, evidence, history, today, waits=None):
         srv = self.srv
         # scan_office: Claude は mtime の新しい順に並べて採番 → OpenClaw → Codex は source_codex が
         # threads を ORDER BY id で返した順のまま採番して並べる（session=cx-<id>＝同じ順）。
@@ -206,6 +206,10 @@ class Maker:
         if len(set(sessions)) != len(sessions):
             raise ValueError("session が重複している")
         roster = srv.group_by_project(employees, "ja", mode="session")
+        for row in employees + roster:
+            wait = (waits or {}).get(row["session"])
+            if wait:
+                row["wait"] = wait
         for e in employees:
             if e["session"] in evidence:
                 e["evidence"] = evidence[e["session"]]
@@ -245,7 +249,7 @@ NOTE_TAIL = (f"正本は tools/gen_cockpit_fixture.py（手で直さない・作
 
 
 def build_cockpit(srv):
-    """golden 用: 語彙が全部そろい、部屋（定員 26）に全員が入る 18 セッション。"""
+    """golden 用: 語彙が全部そろい、部屋（定員 26）に全員が入る 22 セッション。"""
     m = Maker(srv)
     c = m.claude
     # ── atlas-api: 3 本並走（claude 2 ＋ codex 1）＝同じフォルダの別ベンダー ──
@@ -309,10 +313,18 @@ def build_cockpit(srv):
     # ── データ整形（codex だけのプロジェクト）: 報告して待機 と 休憩 ──
     m.codex("cp0000000000b1", W + "data-pipe", "データ整形", "vscode", 300, "waiting", "報告中", tokens=12000)
     m.codex("cp0000000000b2", W + "data-pipe", "データ整形", "cli", 2400, "resting", "編集中", tokens=3000)
+    waits = {"sess-cp-12": {"k": "turn", "n": 1, "lane": "verify-heavy"},
+             "cx-cp0000000000a3": {"k": "turn", "n": 2, "lane": "verify-heavy"}}
+    for n in range(4):
+        row = m.codex(f"cp0000000000d{n}", W + "data-pipe", "検査", "cli", 310 + n, "waiting", "報告中")
+        waits[row["session"]] = {"k": "idle"} if n else {"k": "quota"}
+        if not n:
+            row["err"] = {"k": "limit", "ago": 310}
     m.openclaw_agents([{"id": "helper-1", "name": "OpenClaw", "state": "working", "verb": "応答中",
                         "channel": "chat", "age": 15}])
     return m.office(
         "R99 cockpit 用の固定ワールド（Phase 3 の印・動き・ポーズを golden とユニットで証明するため）。" + NOTE_TAIL,
+        waits=waits,
         evidence={"sess-cp-01": {"kind": "tested", "ago": 180},
                   "sess-cp-05": {"kind": "committed", "ago": 900},
                   "sess-cp-12": {"kind": "failed", "ago": 60}},
@@ -450,6 +462,8 @@ def build_peak(srv):
     return m.office(
         "R99 cockpit のピーク時の固定ワールド（部屋の定員 26 を超える 47 セッション＝机・ソファ・会議室・"
         "ラック前のあふれ・受付の standby・部屋の外を roomLayout で証明するため。golden には使わない）。" + NOTE_TAIL,
+        waits={"sess-pk-01": {"k": "turn", "n": 1}, "sess-pk-10": {"k": "turn", "n": 2},
+               "sess-pk-03": {"k": "idle"}, "sess-pk-18": {"k": "idle"}, "cx-pk0000000000c2": {"k": "idle"}},
         evidence={"sess-pk-01": {"kind": "tested", "ago": 120},
                   "sess-pk-10": {"kind": "tested", "ago": 600},
                   "sess-pk-17": {"kind": "failed", "ago": 40},
@@ -462,7 +476,34 @@ def build_peak(srv):
     )
 
 
-BUILDERS = {"cockpit": build_cockpit, "cockpit_peak": build_peak}
+def build_waiting_xl22(srv):
+    """待機席を超えた22人。同じ人数の旧式画面用 xl22 は専用の配置資料として残す。"""
+    m = Maker(srv)
+    waits = {}
+    for i in range(22):
+        session = f"sess-xl-{i:04d}"
+        group = i % 2 if 2 <= i < 12 else i
+        cwd = W + f"room-{group:02d}"
+        dept = f"制作 {i + 1}"
+        if i < 2:
+            m.claude(session, cwd, dept, "検査", 90, "tool", "実行中", "check", prompts=True)
+        elif i < 12:
+            m.claude(session, cwd, dept, "編集", 320, "said", "報告中", "次の指示を待っています")
+            waits[session] = {"k": "idle"}
+        elif i == 12:
+            m.codex(session, cwd, dept, "cli", 250, "waiting", "報告中")["err"] = {"k": "limit", "ago": 250}
+            waits["cx-" + session] = {"k": "quota"}
+        elif i < 17:
+            m.claude(session, cwd, dept, "検査", 10, "tool", "実行中", "check")
+            waits[session] = {"k": "turn", "n": i - 12, "lane": "verify-heavy"}
+        elif i == 17:
+            m.claude(session, cwd, dept, "休憩", 2000, "said", "報告中")
+        else:
+            m.claude(session, cwd, dept, "編集", 10, "tool", "編集中", "notes.md")
+    return m.office("待機15人、机4人、受付2人、休憩1人の固定ワールド。", {}, [], {}, waits)
+
+
+BUILDERS = {"cockpit": build_cockpit, "cockpit_peak": build_peak, "cockpit_xl22": build_waiting_xl22}
 
 
 def render(office):

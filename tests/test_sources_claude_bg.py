@@ -16,6 +16,10 @@ TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 FX = TESTS / "fixtures" / "claude_bg"
 NOW = 1700000030.0
+# fixtures/claude_bg/agents.json（R144-M3-S1b で実物の形へ）の interactive の 2 行の sid
+IDLE = "00000001-0000-4000-8000-000000000001"
+WAIT = "00000002-0000-4000-8000-000000000002"
+LEDGER = "0000000b-0000-4000-8000-00000000000b"     # pid の無い background（止まった台帳）
 _spec = importlib.util.spec_from_file_location(
     "source_claude_bg_t", ROOT / "server" / "source_claude_bg.py")
 source = importlib.util.module_from_spec(_spec)
@@ -144,32 +148,52 @@ class ParseRosterAgentsTest(unittest.TestCase):
             self.assertEqual(source.parse_roster(raw), {})
 
     def test_agents_golden_includes_interactive_waiting(self):
+        """R144-M3-S1b: 実物の形（interactive に state が無い・background の台帳に pid も status も無い）から索引を作る。
+        台帳の行は入らない（待ちも pid も無い）・名前と waitingFor の文は索引に写さない。"""
         expected = {
-            "session-launch-1": {"id": "b0000001", "kind": "background", "pid": 456,
-                                 "name": "fixture-bot", "status": "running", "state": "working",
-                                 "waiting": False, "cwd": "/fixture/project", "startedAt": 1699999400.0},
-            "session-interactive-1": {"id": "i0000001", "kind": "interactive", "pid": 789,
-                                      "name": "fixture-interactive", "status": "idle", "state": "blocked",
-                                      "waiting": True, "cwd": "/fixture/interactive", "startedAt": 1699999500.0},
+            IDLE: {"kind": "interactive", "pid": 456, "status": "idle", "waiting": False,
+                   "cwd": "/fixture/project", "startedAt": 1699999450.0},
+            WAIT: {"kind": "interactive", "pid": 789, "status": "waiting", "waiting": True,
+                   "cwd": "/fixture/interactive", "startedAt": 1699999500.0},
         }
         raw = fixture("agents.json")
         self.assertEqual(source.parse_agents_json(raw), expected)
         self.assertEqual(source.parse_agents_json(json.dumps(raw)), expected)
-        self.assertNotIn("waitingFor", json.dumps(expected))
+        self.assertEqual(source.parse_agents_json(json.dumps(raw).encode("utf-8")), expected)
+        dumped = json.dumps(source.parse_agents_json(raw))
+        for word in ("waitingFor", "input needed", "fixture-idle", "fixture-interactive", "fixture-ledger", LEDGER):
+            self.assertNotIn(word, dumped)
 
     def test_agents_waiting_status_without_waiting_for(self):
-        raw = dict(fixture("agents.json")[0], status="waiting", waitingFor="")
+        raw = dict(fixture("agents.json")[1], status="waiting", waitingFor="")
         self.assertIs(source.parse_agents_json([raw])[raw["sessionId"]]["waiting"], True)
-        raw.update(status="running", waitingFor=None)
+        raw.update(status="busy", waitingFor=None)
         self.assertIs(source.parse_agents_json([raw])[raw["sessionId"]]["waiting"], False)
+        raw.update(status="idle", waitingFor="permission prompt")          # waitingFor だけでも待ち
+        self.assertIs(source.parse_agents_json([raw])[raw["sessionId"]]["waiting"], True)
 
     def test_agents_discard_poison_rows(self):
         good = fixture("agents.json")
-        for bad in (None, "dummy", [], {}, dict(good[0], sessionId=""), dict(good[0], kind="unknown"),
-                    dict(good[0], state="unknown"), dict(good[0], pid=[]), dict(good[0], pid=True)):
+        row = good[1]
+        for bad in (None, "dummy", [], {}, dict(row, sessionId=""), dict(row, kind="unknown"),
+                    dict(row, pid=[]), dict(row, pid=True), dict(row, pid=0), dict(row, pid=-1), dict(row, pid="456")):
             self.assertEqual(source.parse_agents_json(good + [bad]), source.parse_agents_json(good))
         for raw in (None, {}, "{bad", '"dummy"', "null"):
             self.assertEqual(source.parse_agents_json(raw), {})
+
+    def test_interactive_needs_no_state_and_background_is_read_by_parse_live(self):
+        """R144-M3-S1b: interactive は state を問わない（実物は持たない・あっても索引は同じ）。background は parse_live のまま:
+        pid があれば動いている裏のセッション＝索引に入る・無ければ止まった台帳＝入らない。"""
+        good = fixture("agents.json")
+        self.assertEqual(source.parse_agents_json([dict(good[1], state="unknown")]), source.parse_agents_json([good[1]]))
+        self.assertEqual(source.parse_agents_json([good[0]]), {})
+        running = dict(good[0], pid=4242, status="busy")
+        self.assertEqual(source.parse_agents_json([running])[LEDGER],
+                         {"kind": "background", "pid": 4242, "status": "busy", "waiting": False,
+                          "cwd": "/fixture/project", "startedAt": 1699999400.0})
+        live = source.parse_live(good)
+        self.assertEqual(set(source.parse_agents_json(good)), {r.sid for r in live.rows})   # parse_live の行と同じ集合
+        self.assertEqual(live.ledger, 1)
 
 
 class FileSourceTest(unittest.TestCase):
@@ -183,7 +207,8 @@ class FileSourceTest(unittest.TestCase):
         })
         self.env.start()
         self.addCleanup(self.env.stop)
-        self.cli = mock.patch.object(source.subprocess, "run", side_effect=AssertionError("real CLI forbidden"))
+        # R144-M3-S1a: CLI は office_proc.run_capture（一覧の読み手）だけが起こす＝そこを塞げば本物は呼ばれない
+        self.cli = mock.patch.object(source.office_proc, "run_capture", side_effect=AssertionError("real CLI forbidden"))
         self.cli.start()
         self.addCleanup(self.cli.stop)
 
@@ -271,6 +296,103 @@ class FileSourceTest(unittest.TestCase):
             self.assertEqual(source.agents_cli(self.home, NOW), {})
 
 
+class AgentsCliReaderTest(unittest.TestCase):
+    """R144-M3-S1a: agents_cli を一覧の読み手（read_live と同じ _fetch）へ載せ替えても、返す辞書・呼ぶ頻度・
+    「now で 10 秒のキャッシュの寿命を決める」意味は変わらない（見える変化 0）。CLI は偽の run_capture で置き換える。"""
+
+    BIN = sys.executable                  # 実在して実行できる道筋（中身は呼ばれない＝run_capture を差し替える）
+    ENV = {"PATH": "/usr/bin:/bin", "HOME": "/fixture/home", "LANG": "en_US.UTF-8", "TERM": "dumb"}
+
+    def setUp(self):
+        source._AGENTS_CACHE.clear()
+        source._LIVE_STATE.clear()
+        self.addCleanup(source._AGENTS_CACHE.clear)
+        self.addCleanup(source._LIVE_STATE.clear)
+        patcher = mock.patch.dict(os.environ, {"OFFICE_AGENTS_CLI": "", "OFFICE_AGENTS_FIXTURE": ""})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.outputs = []
+        self.calls = []
+
+        def fake(argv, timeout, env, limit=None):
+            self.calls.append((list(argv), timeout, dict(env)))
+            return self.outputs.pop(0) if self.outputs else (0, b"[]", b"", "")
+        runner = mock.patch.object(source.office_proc, "run_capture", side_effect=fake)
+        runner.start()
+        self.addCleanup(runner.stop)
+
+    def call(self, now, home="/fixture/home-a", **kw):
+        kw.setdefault("bin_", self.BIN)
+        kw.setdefault("env", self.ENV)
+        return source.agents_cli(home, now, **kw)
+
+    def test_returned_dict_is_parse_agents_json_of_the_cli_output(self):
+        """返す辞書は parse_agents_json（R144-M3-S1b から実物の形を 0 件にしない＝interactive の行は全部入る）。"""
+        old = (FX / "agents.json").read_bytes()
+        self.outputs = [(0, old, b"", "")]
+        self.assertEqual(self.call(NOW), source.parse_agents_json(fixture("agents.json")))
+        self.assertEqual(set(self.call(NOW)), {IDLE, WAIT})                    # キャッシュ（呼ばない）
+        self.assertEqual(len(self.calls), 1)
+        argv, timeout, env = self.calls[0]
+        self.assertEqual((argv, timeout, env), ([self.BIN, "agents", "--json"], 5.0, self.ENV))
+        live = (TESTS / "fixtures" / "live" / "agents.json").read_bytes()
+        self.outputs = [(0, live, b"", "")]
+        rows = json.loads(live)
+        got = self.call(NOW, home="/fixture/home-b")
+        self.assertEqual(got, source.parse_agents_json(rows))
+        self.assertEqual(set(got), {r["sessionId"] for r in rows if r.get("kind") == "interactive"})   # 0 件にしない
+
+    def test_cache_lifetime_follows_now(self):
+        self.outputs = [(0, (FX / "agents.json").read_bytes(), b"", "")] * 4
+        first = self.call(NOW)
+        self.assertEqual(self.call(NOW + 9.99), first)
+        self.assertEqual(len(self.calls), 1)
+        self.call(NOW + 10)                                   # 10 秒たった＝新しい照会
+        self.assertEqual(len(self.calls), 2)
+        self.call(NOW + 5)                                    # 時計が戻った（now − ts < 0）＝新しい照会
+        self.assertEqual(len(self.calls), 3)
+
+    def test_failures_return_and_cache_an_empty_dict(self):
+        for result in ((1, b"[]", b"boom", ""), (None, b"", b"", "timeout"), (None, b"", b"", "no_cli"),
+                       (None, b"", b"", "too_big"), (0, b"{broken", b"", ""), (0, b'{"a": 1}', b"", ""),
+                       (0, b"\xff\xfe", b"", ""), (0, b"null", b"", "")):
+            with self.subTest(result=result[:2]):
+                source._AGENTS_CACHE.clear()
+                source._LIVE_STATE.clear()
+                self.calls.clear()
+                self.outputs = [result]
+                self.assertEqual(self.call(NOW), {})
+                self.assertEqual(self.call(NOW + 1), {})        # 失敗も 10 秒持つ（CLI を起こし直さない）
+                self.assertEqual(len(self.calls), 1)
+
+    def test_runner_exception_never_escapes(self):
+        with mock.patch.object(source.office_proc, "run_capture", side_effect=RuntimeError("boom")):
+            self.assertEqual(self.call(NOW), {})
+
+    def test_result_is_a_deep_copy(self):
+        self.outputs = [(0, (FX / "agents.json").read_bytes(), b"", "")]
+        first = self.call(NOW)
+        first[IDLE]["status"] = "changed"
+        first.clear()
+        self.assertEqual(self.call(NOW + 1)[IDLE]["status"], "idle")
+
+    def test_no_binary_means_no_cli_call(self):
+        for bin_ in (None, "", "/fixture/no-such-claude"):
+            with self.subTest(bin_=bin_):
+                source._AGENTS_CACHE.clear()
+                self.assertEqual(self.call(NOW, bin_=bin_), {})
+        self.assertEqual(self.calls, [])
+        self.assertEqual(source.agents_cli("/fixture/home-c", NOW), {})      # 道筋を渡さない呼び手は起こさない
+        self.assertEqual(self.calls, [])
+
+    def test_disabled_and_fixture_never_call_the_cli(self):
+        with mock.patch.dict(os.environ, {"OFFICE_AGENTS_CLI": "0"}):
+            self.assertEqual(self.call(NOW), {})
+        with mock.patch.dict(os.environ, {"OFFICE_AGENTS_FIXTURE": str(FX / "agents.json")}):
+            self.assertEqual(self.call(NOW + 100), source.parse_agents_json(fixture("agents.json")))
+        self.assertEqual(self.calls, [])
+
+
 class MakeHomeTest(unittest.TestCase):
     def test_make_home_job_and_interactive_agent(self):
         # make_home.py の生成物だけを OFFICE_HOME として使い、実 HOME を読まない。
@@ -290,6 +412,9 @@ class MakeHomeTest(unittest.TestCase):
                 agents = source.agents_cli(home, time.time())
                 self.assertEqual(agents["sess-verify0002"]["kind"], "interactive")
                 self.assertIs(agents["sess-verify0002"]["waiting"], True)
+                # R144-M3-S1b: make_home の一覧も実物の形＝bg の会話の行は止まった台帳（pid が無い）＝索引に入らない
+                self.assertEqual(set(agents), {"sess-verify0002"})
+                self.assertNotIn("name", agents["sess-verify0002"])
 
 
 class OverlayTest(unittest.TestCase):
@@ -297,7 +422,7 @@ class OverlayTest(unittest.TestCase):
         self.info = {"state": "working", "age": 30, "name": "", "title": "transcript title",
                      "listening": True, "ask": None}
         self.bg = source.parse_job_state(fixture("state_working.json"), NOW)
-        self.agent = source.parse_agents_json(fixture("agents.json"))["session-launch-1"]
+        self.agent = source.parse_agents_json(fixture("agents.json"))[IDLE]
 
     def test_ask_preserves_state_above_agent_and_job(self):
         for state in ("working", "waiting", "resting"):
@@ -355,16 +480,46 @@ class OverlayTest(unittest.TestCase):
         self.assertEqual((result["name"], result["pid"]), ("fixture-bot", 456))
         result = source.overlay(dict(self.info, name="existing"), bg, None, NOW)
         self.assertEqual((result["name"], result["pid"]), ("existing", 999))
+        # R144-M3-S1b: agents の行の名前は写さない（bg の名前が空なら名前は空のまま・pid は bg の roster）
         result = source.overlay(self.info, dict(bg, name=""), dict(self.agent, name="from-cli", pid=0), NOW)
-        self.assertEqual((result["name"], result["pid"]), ("from-cli", 999))
+        self.assertEqual((result["name"], result["pid"]), ("", 999))
         result = source.overlay(dict(self.info, pid=321), None, None, NOW)
         self.assertEqual(result["pid"], 321)
 
     def test_interactive_waiting_without_background_job(self):
-        agent = source.parse_agents_json(fixture("agents.json"))["session-interactive-1"]
+        agent = source.parse_agents_json(fixture("agents.json"))[WAIT]
         result = source.overlay(self.info, None, agent, NOW)
-        self.assertEqual((result["state"], result["name"], result["pid"]), ("waiting", "fixture-interactive", 789))
+        # R144-M3-S1b: 名前は agents から写さない（info の名前 "" のまま）
+        self.assertEqual((result["state"], result["name"], result["pid"]), ("waiting", "", 789))
         self.assertNotIn("bg", result)
+
+    def test_agent_name_never_reaches_the_entry(self):
+        """R144-M3-S1b: agents の行が名前を持っていても employees の name へは写さない（中継の許可リストに name がある）。
+        名前の鍵が無い行には足さない・bg の名前は今までどおり写す・元の名前は保つ。"""
+        agent = dict(self.agent, name="agents-only-name", waiting=True)
+        bare = {k: v for k, v in self.info.items() if k != "name"}
+        for info, bg, want in ((bare, None, None), (self.info, None, ""), (dict(self.info, name="mine"), None, "mine"),
+                               (self.info, dict(self.bg, name="from-job"), "from-job")):
+            result = source.overlay(info, bg, agent, NOW)
+            self.assertEqual(result.get("name"), want)
+            self.assertNotIn("agents-only-name", json.dumps(result, ensure_ascii=False))
+
+    def test_state_changes_only_when_agents_say_waiting_without_an_ask(self):
+        """R144-M3-S1b（3.6 の宣言）: ask が無く agents が待ち（status が waiting か waitingFor がある）なら state は waiting。
+        ask があれば state は変えない・agents が待ちでなければ transcript の state のまま。あなたの番（承認まち・質問）は
+        state で決まらない＝overlay は approvalMin と question に触らない。"""
+        rows = fixture("agents.json")
+        only_for = dict(rows[1], status="idle", waitingFor="permission prompt")
+        for raw, waiting in ((rows[2], True), (only_for, True), (rows[1], False), (dict(rows[1], status="busy"), False)):
+            agent = source.parse_agents_json([raw])[raw["sessionId"]]
+            for state in ("working", "waiting", "resting"):
+                info = dict(self.info, state=state, approvalMin=0, question="")
+                with self.subTest(status=raw["status"], waitingFor=raw.get("waitingFor"), state=state):
+                    result = source.overlay(info, None, agent, NOW)
+                    self.assertEqual(result["state"], "waiting" if waiting else state)
+                    self.assertEqual((result["approvalMin"], result["question"]), (0, ""))
+                    asked = source.overlay(dict(info, ask={"kind": "permission"}), None, agent, NOW)
+                    self.assertEqual(asked["state"], state)
 
 
 if __name__ == "__main__":

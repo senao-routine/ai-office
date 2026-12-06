@@ -58,6 +58,7 @@ export function lightStageForHour(hour) {
 /** 部屋の光の段＝iso と同じ localHour()（?hour が優先・固定ページは昼の 11 時）。
  *  ?t は「起動からの経過秒」＝Unix 秒ではない（地域の時刻に直すと golden が端末の時間帯で変わった・検収で修正）。 */
 export function roomLightStage() {
+  if (frozen && !Number.isFinite(Number.parseFloat(params.get("hour")))) return "day";
   return lightStageForHour(localHour());
 }
 

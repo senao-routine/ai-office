@@ -3,6 +3,7 @@
 // 表の形・足元の重なり・人の枠のめり込みは ui/core/pxroom.test.js が見る。ここは「表とドットが食い違っていない」だけ。
 import test from "node:test";
 import assert from "node:assert/strict";
+import "./px2x_equiv.test.mjs";
 import { DOOR, FURNITURE, GLASS_OPENING, ROOM, SLOTS, footRects } from "../ui/core/pxroom.js";
 import { PX_TILES } from "../ui/cockpit/tiles.js";
 import { RAMP } from "../ui/cockpit/palette.js";
@@ -35,13 +36,13 @@ const FOOT_EXCEPTIONS = {
     const { w } = dims(f.tile);
     const b = body(f.tile);
     const top = f.y + b[1];
-    const fy = f.y + b[1] + b[3] - 2;
+    const fy = f.y + b[1] + b[3] - 4;
     const [ox, , ow] = GLASS_OPENING;
     return [
-      [f.x, fy, ox - f.x, 2],
-      [ox + ow, fy, f.x + w - ox - ow, 2],
-      [f.x, top, 1, fy - top],
-      [f.x + w - 1, top, 1, fy - top],
+      [f.x, fy, ox - f.x, 4],
+      [ox + ow, fy, f.x + w - ox - ow, 4],
+      [f.x, top, 2, fy - top],
+      [f.x + w - 2, top, 2, fy - top],
     ];
   },
 };
@@ -95,7 +96,7 @@ test("pxroom tiles: 会議室のガラス（glassWallDoor）は glassWall と同
   // 開口とその左右の枠（扉口の縦の枠）の列の外は glassWall と同じ（囲いの絵を変えていない）
   for (let y = 0; y < h; y += 1) {
     for (let x = 0; x < w; x += 1) {
-      if (x >= c0 - 1 && x <= c1 + 1) continue;
+      if (x >= c0 - 2 && x <= c1 + 2) continue;
       assert.equal(door[y][x], wall[y][x], `開口から離れた (${x},${y}) が glassWall と違う`);
     }
   }
@@ -152,4 +153,34 @@ test("pxroom tiles: 光（glow）の段は RAMP.amber に在る（無い段は�
     }
   }
   assert.ok(n >= 3, `glow が ${n} 件＝検査になっていない`);
+});
+
+test("ベンチは各列の3人を支え、待ち理由の印には違う輪郭がある", () => {
+  const benches = FURNITURE.filter((f) => f.tile === "bench");
+  assert.equal(benches.length, 4);
+  for (const bench of benches) {
+    const { w, h } = dims(bench.tile);
+    const seated = SLOTS.wait.filter((p) => p.x >= bench.x && p.x + ROOM.robot.w <= bench.x + w
+      && p.y + ROOM.robot.h === bench.y + h);
+    assert.equal(seated.length, 3, bench.id);
+  }
+  const outlines = ["markTicket", "markQuota", "markIdle"].map((name) =>
+    rowsOf(name).map((row) => row.replace(/[^.]/g, "#")).join("\n"));
+  assert.equal(new Set(outlines).size, 3);
+});
+
+test("月の飾りとプロジェクトの印は全種類に固有の絵があり、足元と人物枠を増やさない", async () => {
+  const { MONTH_TILES, BADGE_TILES, DETAIL_SIZES } = await import("../ui/core/room_details.js");
+  assert.equal(Object.keys(DETAIL_SIZES).length, 26);
+  assert.equal(MONTH_TILES.length, 12);
+  assert.equal(BADGE_TILES.length, 8);
+  for (const names of [MONTH_TILES, BADGE_TILES, ["steam0", "steam1"], ["spark0", "spark1", "spark2"]]) {
+    assert.equal(new Set(names.map((n) => rowsOf(n).join("\n"))).size, names.length);
+  }
+  for (const [name, [w, h]] of Object.entries(DETAIL_SIZES)) assert.deepEqual(dims(name), { w, h }, name);
+  const plant = FURNITURE.find((f) => f.id === "plantAisle");
+  const x = plant.x - 22, y = plant.y;
+  for (const s of Object.values(SLOTS).flat()) {
+    assert.ok(x + 20 <= s.x || x >= s.x + ROOM.robot.w || y + 24 <= s.y || y >= s.y + ROOM.robot.h);
+  }
 });

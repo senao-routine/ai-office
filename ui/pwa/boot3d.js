@@ -5,7 +5,10 @@
 // このモジュールとは `window.__scene3d` で橋渡しする。app.js は「officeを渡す」
 // 「タップ座標から社員IDを引く」「名札の位置を聞く」の3つしか知らなくてよい。
 import { frozen, now, loop } from "../platform/clock.js";
-import { buildWorld } from "../core/world.js";
+import { motionCadence } from "../platform/motion_cadence.js";
+import { buildWorld, deskViewWorld } from "../core/world.js";
+import { occupiedIslandProjects } from "../core/labels.js";
+import { roomOffice } from "./projects.js";
 import { IsoScene } from "../iso/scene3d.js";
 import { createActivityView } from "../hud/activity.js";
 
@@ -33,7 +36,8 @@ if (host) {
     mobileURL.searchParams.set("quality", "mobile");
     try {
       history.replaceState(history.state, "", mobileURL.href);
-      scene = new IsoScene(host, { quality: "mobile" });
+      // R135: 人と机の範囲を窓いっぱいに（下の余白なし・空いた床の角は切る）。全画面の 3D（?ui=iso）の構図は変えない
+      scene = new IsoScene(host, { quality: "mobile", frame: "fill" });
     } finally {
       history.replaceState(history.state, "", originalURL);
     }
@@ -90,15 +94,9 @@ if (host && scene) {
   if (wrap) wrap.style.background = "var(--a-selected)";
 
 
-  // 縦長ほど寄せる。全景フィットのままだと上下に大きな余白が出てロボットが豆粒になる
-  // （390x460 で実測）。左右の端＝装飾帯が少し切れるのは許容し、主役を大きく見せる。
-  const fitForPortrait = () => {
-    const w = host.clientWidth || 1;
-    const h = host.clientHeight || 1;
-    const aspect = w / h;
-    if (aspect >= 1.5) scene.setViewScale(1, "contain");
-    else scene.setViewScale(1, "balanced");
-  };
+  // R135: 構図は IsoScene の frame "fill"（人と机の範囲を窓の縦横比で収める）が窓の形から決める。R77 の「縦長は balanced で
+  // 寄せる」は、左右の端のソファに居る人まで切っていた（R135 の実測）＝やめた。窓の形が変わったら構図を決め直すだけ。
+  const fitForPortrait = () => scene.resize();
   fitForPortrait();
 
   const api = {
@@ -110,7 +108,7 @@ if (host && scene) {
     /** /status で来た office_json を反映（app.js から毎ポーリング呼ばれる）。 */
     apply(office) {
       try {
-        built = buildWorld(office || {});
+        built = deskViewWorld(buildWorld(roomOffice(office || {})));
         last = built;
         redraw();
       } catch (_) { /* 壊れたofficeで画面を落とさない＝前の絵のまま */ }
@@ -137,6 +135,13 @@ if (host && scene) {
     agents() {
       return last ? last.agents : [];
     },
+    islandSigns() {
+      const occupants = (last?.agents || []).map(({ id, projectKey, zone }) =>
+        ({ projectKey, zone, ...scene.deskOccupancy(id) }));
+      const occupied = occupiedIslandProjects(occupants, scene.spec.desks.seatsPerPod);
+      return scene.projectSignAnchors().filter((board) => occupied.has(board.pod)).map((board) =>
+        ({ island: board.pod, keys: occupied.get(board.pod), ...scene.project(board.x, board.y, board.z) }));
+    },
     resize() {
       if (disposed) return;
       try { fitForPortrait(); redraw(); } catch (_) { /* 回転直後などは黙って次フレームへ */ }
@@ -154,6 +159,7 @@ if (host && scene) {
       disposed = true;
       api.ready = false;
       stopLoop();
+      cadence.dispose();
       resizeObserver?.disconnect();
       listeners.splice(0).forEach((remove) => remove());
       try { scene.dispose(); } catch (_) { canvas.remove(); }
@@ -165,11 +171,7 @@ if (host && scene) {
     },
   };
 
-  // R77: スマホは電池が有限。60fpsで回す必要はないので30fpsに間引き、
-  // ホームのカード・オフィスが隠れているときや、会話・設定の全画面では描かない。
-  // これが無いと rAF がイベントループを飽和させ、他のUI操作の応答まで遅れる（実測）。
-  const FPS = 30;
-  let lastDraw = -1;
+  const cadence = motionCadence(host);
   // 覆われている間は描かない。シート/設定/ログは全画面オーバーレイなので、
   // その裏で回し続けるのは電池の丸損（かつテスト環境ではメインスレッドを飽和させ、
   // 他のUI操作の応答が1秒を超えて落ちる＝実際にこれで relay E2E が落ちた）。
@@ -181,11 +183,10 @@ if (host && scene) {
   });
   const visible = () => host.offsetParent !== null && host.clientWidth > 0 && !covered();
   const startLoop = () => {
-    stopLoop = loop((t) => {
+    stopLoop = loop((t, dt) => {
       if (!built || !visible() || disposed) return;
       if (!dirty && still()) return;
-      if (!dirty && lastDraw >= 0 && t - lastDraw < 1 / FPS) return;
-      lastDraw = t;
+      if (!still() && !cadence.due("phone", scene, t, dt) && !dirty) return;
       draw(t);
     });
   };

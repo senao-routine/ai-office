@@ -10,6 +10,7 @@ EXCLUDES=(
   "docs/HISTORY.md"              # R96-C: CLAUDE.md から退避した内部の歴史（従来は CLAUDE.md ごと非公開）
   "docs/security-notes.md"       # R96-C: 受容リスクの内部メモ
   "docs/ROADMAP.md"
+  "docs/handoff-20261009.md"     # 内部の作業の引き継ぎ（受け取った人には意味が無い。2026-11-20 に除外漏れを発見）
   "docs/uiux-audit-20260723.md"
   "docs/quality-checklist.md"
   "docs/プロダクト構想_20260708.md"

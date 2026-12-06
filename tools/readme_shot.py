@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from ui_shot import SWIFTSHADER, free_port  # noqa: E402
 
 SESSION = "demo-0003"
+VERDICT = json.dumps({"ok": True, "answer": "here", "action": None, "termId": None, "where": None, "status": None, "reason": None, "ageSec": 0})
 NOW = 1794650000
 TEXT = {
     "ja": {
@@ -88,10 +89,13 @@ def shoot(out, lang):
                     page = browser.new_page(viewport={"width": 1440, "height": 900}, device_scale_factor=1)
                     page.route("**/api/office*", lambda r: r.fulfill(status=200, content_type="application/json", body=body))
                     page.route("**/api/session/activity*", lambda r: r.fulfill(status=200, content_type="application/json", body=activity))
+                    # 場所の札（R144・GET /api/term/verdict）: 一時 HOME の daemon は会話の照会ができず「確かめられない」の 1 行を出す＝
+                    # 絵としては嘘（入れた人の画面では、動いている場所の札が出る）。アプリの端末で動いている会話の答えを返す
+                    page.route("**/api/term/verdict*", lambda r: r.fulfill(status=200, content_type="application/json", body=VERDICT))
                     page.goto(f"http://127.0.0.1:{port}/?ui=app&seed=11", wait_until="domcontentloaded")
                     page.wait_for_function("window.__office && window.__office.ready", timeout=90000)
                     page.evaluate("(s) => window.__office.debug.select(s)", SESSION)
-                    page.wait_for_selector("#app-answer button[data-answer]", timeout=20000)
+                    page.wait_for_selector("#app-answer button[data-answer]", timeout=60000)
                     page.wait_for_timeout(1500)
                     out.parent.mkdir(parents=True, exist_ok=True)
                     page.screenshot(path=str(out))

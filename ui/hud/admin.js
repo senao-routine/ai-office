@@ -1,19 +1,22 @@
 // 新プロジェクト・起動・ペアリング・レシピ・設定・リソースの管理画面。
-import { STYLES, resolveStyle, switchStyle } from "/ui/platform/style.js";
+import { resolveStyle, switchStyle } from "/ui/platform/style.js";
+import {
+  SETTINGS_SECTIONS, decodeLocalSetting, encodeLocalSetting, settingsByKey, settingsForSurface,
+} from "/ui/core/settings_schema.js";
 import { frozen } from "/ui/platform/clock.js";
 import { agoStr } from "/ui/core/world.js";
 import { renderBotPanel } from "/ui/hud/bots.js";
 import {
   budgetApply, fxApply, getKeysStatus, getRecipes, getStatusBoard, getTemplates,
   launchProject, newProject, pairExtend, pairList, pairNew, pairRevoke, pickProjectFolder, setDialogRelay,
-  approveStatus, setRemoteApprove, approveTicket, approveRevoke,
-  setOfficeKey, setRecipes, setServerLang, setTemplates, spendApply, testProvider,
+  approveStatus, setRemoteApprove, approveTicket, approveRevoke, getServerSetting,
+  setOfficeKey, setRecipes, setServerLang, setServerSetting, setTemplates, spendApply, testProvider,
 } from "/ui/platform/api.js";
 
 /** ctx: root, shell, T, lang, setLang, getWorld(), applyStaticStrings(),
  *  showToast(), billingOf(), fmtTok(), modals */
 export function init({ root, shell, T, lang, setLang, getWorld, applyStaticStrings, demo = false,
-  reapplyWorld = () => {},
+  reapplyWorld = () => {}, onSettingChange = () => {},
   showToast, billingOf, fmtTok, renderStreamSettings = () => {}, renderCustomizationSettings = () => {}, modals: { modal, openModal, closeModal, mEl },
   theme = null, version = () => null,
   // R110-S6: 様式が「表示」の節（テーマ・画面の近く）へ足す行の差し込み口。renderDisplaySettings(seg, repaint, note)＝
@@ -140,30 +143,57 @@ export function init({ root, shell, T, lang, setLang, getWorld, applyStaticStrin
     nameIn.focus();
   });
 
-  const renderDialogSetting = (target, id, { dialogRelay, dialogAvailable }) => {
-    // b4-mac: チェックボックスの行は .mcheck（左寄せ・gap 8）。.mdev（端末の行）の space-between に当たって、
-    // 箱が左端・文が右端に分かれていた
+  const appendToggle = (target, setting, { id = `set-${setting.key}`, checked, disabled = false, save }) => {
     const row = mEl("label", "mcheck");
     const input = mEl("input");
     input.type = "checkbox";
     input.id = id;
-    input.checked = dialogRelay === true;
-    input.disabled = dialogAvailable === false;
-    row.append(input, mEl("span", "", T("pair_dialog_toggle")));
+    input.checked = checked;
+    input.disabled = disabled;
+    row.append(input, mEl("span", "", T(setting.label)));
+    target.append(row);
+    const note = mEl("p", "mnote");
+    if (setting.hint) {
+      note.textContent = T(setting.hint);
+      note.id = `${id}-hint`;
+      input.setAttribute("aria-describedby", note.id);
+      target.append(note);
+    }
     input.addEventListener("change", async () => {
       const enabled = input.checked;
       input.disabled = true;
       try {
-        await setDialogRelay(enabled);
-        showToast(T(enabled ? "pair_dialog_on" : "pair_dialog_off"));
+        input.checked = await save(enabled);
       } catch (err) {
         input.checked = !enabled;
         showToast(err.message, false);
+      } finally {
+        input.disabled = false;
       }
-      input.disabled = dialogAvailable === false;
     });
-    target.append(row, mEl("p", "mnote",
-      dialogAvailable === false ? T("pair_dialog_unavailable") : T("pair_dialog_note")));
+    return { input, note };
+  };
+  const renderDialogSetting = (target, id, data) => {
+    const setting = settingsByKey.dialog;
+    const { input, note } = appendToggle(target, setting, {
+      id, checked: data?.dialogRelay === true, disabled: !data || data.dialogAvailable === false,
+      save: async (enabled) => {
+        await setDialogRelay(enabled);
+        showToast(T(enabled ? "pair_dialog_on" : "pair_dialog_off"));
+        return enabled;
+      },
+    });
+    if (data?.dialogAvailable === false) note.textContent = T("pair_dialog_unavailable");
+    if (data) return;
+    if (demo) { note.textContent = T("demo_server_only"); return; }
+    pairList().then(({ dialogRelay, dialogAvailable }) => {
+      input.checked = dialogRelay === true;
+      input.disabled = dialogAvailable === false;
+      if (input.disabled) note.textContent = T("pair_dialog_unavailable");
+    }).catch((err) => {
+      note.classList.add("merr");
+      note.textContent = err.message;
+    });
   };
   // R100-1b: スマホから許可。Mac から ON にするときは Mac の物理確認。
   // R118（本人裁定 2026-10-13「Claude のスマホアプリと同じく、サクッと許可」「常に ON」）: ON は期限なし（OFF にするまで）＝ボタンは 1 つ。
@@ -1358,25 +1388,51 @@ export function init({ root, shell, T, lang, setLang, getWorld, applyStaticStrin
     openModal();
   });
 
-  // ── R85-3: ⚙ 設定（PC初の設定パネル＝ダークテーマ・言語。PWAの⚙タブと対） ──
-  const THEME_KEY = "aioffice.iso.theme";
-  const NOTIFY_KEY = "aioffice.iso.notify";
-  const savedTheme = () => {
-    try { return localStorage.getItem(THEME_KEY) || "light"; } catch { return "light"; }
+  // pixel は iso と共通の HUD。cockpit だけが独自のテーマと追加の節を持つ。
+  const surface = cockpit ? "cockpit" : root.classList.contains("ui-app") ? "app"
+    : root.classList.contains("ui-pixel") ? "pixel" : "iso";
+  const settings = settingsForSurface(surface);
+  const readSetting = (setting) => {
+    // 通常のサーバー項目は world の同名フィールド。会話公開は端末の可否も pairList から読む。
+    if (setting.store.kind === "server") return getWorld()?.[setting.key] ?? setting.default;
+    try { return decodeLocalSetting(setting, localStorage.getItem(setting.store.name)); }
+    catch { return setting.default; }
   };
-  const applyTheme = (t) => root.classList.toggle("th-dark", t === "dark");
-  // R101: 様式が自分のテーマの口（theme: {read, apply}）を渡したら、そちらを使う（コックピットの端末の配色・3 択）。
-  // iso の .th-dark は持ち込まない（.hud.th-dark が端末の配色をラベンダーに塗り替える）。
-  if (!theme) applyTheme(savedTheme());
+  const writeSetting = (setting, value) => {
+    if (setting.store.kind === "server") {
+      if (demo) throw new Error(T("demo_server_only"));
+      // R143-S2b: store.live の項目は固定時刻の見本の頁では書かない（golden・スモークの決まった頁）・書けなければ store.fail の文で知らせる
+      if (setting.store.live && frozen) throw new Error(T("set_frozen_server"));
+      const saving = setServerSetting(setting, value);
+      return setting.store.fail ? saving.catch(() => { throw new Error(T(setting.store.fail)); }) : saving;
+    }
+    const raw = encodeLocalSetting(setting, value);
+    if (raw === null) localStorage.removeItem(setting.store.name);
+    else localStorage.setItem(setting.store.name, raw);
+  };
+  const applyTheme = (v) => root.classList.toggle("th-dark", v === "dark");
+  if (!theme) applyTheme(readSetting(settingsByKey.theme));
+
+  // 設定と待ちの行で同じ通知設定を使う。Share permission and storage with the Your turn prompt.
+  const notificationsOn = () => typeof Notification !== "undefined" && Notification.permission === "granted"
+    && readSetting(settingsByKey.notify);
+  const setNotifications = async (enabled) => {
+    if (enabled) enabled = await Notification.requestPermission() === "granted";
+    await writeSetting(settingsByKey.notify, enabled);
+    onSettingChange("notify", enabled);
+    return enabled;
+  };
+
   const renderSettings = () => {
-    modal.replaceChildren(mEl("b", "mtitle", T("btn_settings")));
+    modal.replaceChildren(mEl("b", "mtitle", T("app_settings")));
     let settingsHost = modal;
-    const group = (key) => {
-      if (!cockpit) return;
-      const section = mEl("section", "cp-settings-group");
-      section.append(mEl("h2", "msubtitle", T(key)));
-      modal.append(section);
+    const group = (label, parent = modal) => {
+      const nested = parent !== modal;
+      const section = mEl("section", cockpit && !nested ? "settings-group cp-settings-group" : "settings-group");
+      section.append(mEl(nested ? "h3" : "h2", "msubtitle", T(label)));
+      parent.append(section);
       settingsHost = section;
+      return section;
     };
     const shortcut = (key, selector) => {
       const button = mEl("button", "abtn cp-settings-link", T(key));
@@ -1385,95 +1441,131 @@ export function init({ root, shell, T, lang, setLang, getWorld, applyStaticStrin
       button.addEventListener("click", () => shell.querySelector(selector)?.click());
       settingsHost.append(button);
     };
-    const seg = (label, opts, current, onPick) => {
+    // 様式独自の行も従来と同じ引数で差し込める。選択状態は見た目と読み上げを一緒に更新する。
+    const seg = (label, options, current, onPick) => {
       const row = mEl("div", "mledform");
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", label);
       row.append(mEl("span", "mledname", label));
-      for (const [v, l] of opts) {
-        const b = mEl("button", `mkeybtn${v === current ? " on" : ""}`, l);
-        b.type = "button";
-        b.addEventListener("click", () => onPick(v));
-        row.append(b);
+      const buttons = new Map();
+      const select = (value) => {
+        for (const [option, button] of buttons) {
+          button.classList.toggle("on", option === value);
+          if (current !== null) button.setAttribute("aria-pressed", String(option === value));
+        }
+      };
+      for (const [value, text] of options) {
+        const button = mEl("button", "mkeybtn", text);
+        button.type = "button";
+        button.addEventListener("click", () => onPick(value, select));
+        row.append(button);
+        buttons.set(value, button);
       }
+      select(current);
       settingsHost.append(row);
+      return row;
     };
-    group("cp_settings_display");
-    if (theme) {
-      seg(T("set_theme"), [["auto", T("set_theme_auto")], ["dark", T("set_theme_dark")], ["light", T("set_theme_light")]],
-        theme.read(), (v) => { theme.apply(v, true); renderSettings(); });
-    } else {
-      seg(T("set_theme"), [["light", T("set_theme_light")], ["dark", T("set_theme_dark")]],
-        savedTheme(), (v) => {
-          try { localStorage.setItem(THEME_KEY, v); } catch { /* プライベートモード */ }
-          applyTheme(v);
-          renderSettings();                                  // 選択状態を描き直す
-        });
-    }
-    // R98: 様式（3D オフィス／台帳）。localStorage を正にして再読み込み（?ui= は消す）
-    const styleOptions = [[STYLES.APP, T("set_style_app")], [STYLES.ISO, T("set_style_iso")], [STYLES.PIXEL, T("set_style_pixel")],
-      [STYLES.COCKPIT, T("set_style_cockpit")]];
-    seg(T("set_style"), cockpit ? styleOptions.filter(([style]) => style !== STYLES.PIXEL) : styleOptions,
-      resolveStyle(), (v) => { if (v !== resolveStyle()) switchStyle(v); });
-    renderDisplaySettings(seg, renderSettings, (text) => settingsHost.append(mEl("p", "mnote", text)));
-    // 🌐 サーバーの lang を切り替える（office_json.lang が正本＝PWA/通知の言語も揃う）
-    seg(T("set_lang"), [["ja", "日本語"], ["en", "English"]], lang(), async (v) => {
-      try {
-        // デモはサーバーを持たないので、この画面の中だけで切り替える（/api/lang は叩かない）。
-        // ポーリングが無い＝world 由来の文言は自分で貼り直さないと前の言語のまま残る。
-        if (demo) { setLang(v); applyStaticStrings(); reapplyWorld(); renderSettings(); return; }
-        await setServerLang(v);
-        setLang(v);
-        applyStaticStrings();
-        renderSettings();
-      } catch (err) {
-        showToast(err.message, false);
+    const renderChoice = (setting) => {
+      const { key } = setting;
+      let current;
+      if (key === "style") current = resolveStyle();
+      else if (key === "lang") current = lang();
+      else if (key === "cockpitTheme") current = theme.read();
+      else current = readSetting(setting);
+      const options = setting.choices.map(({ value, label }) => [value, T(label)]);
+      const row = seg(T(setting.label), options, current, async (value, select) => {
+        if (row.inert) return;
+        if (setting.store.kind === "server") row.inert = true;
+        try {
+          if (key === "style") {
+            if (value !== resolveStyle()) switchStyle(value);
+            return;
+          }
+          if (key === "lang") {
+            if (!demo) await setServerLang(value);
+            setLang(value);
+            applyStaticStrings();
+            if (demo) reapplyWorld();
+            if (modal.contains(row)) renderSettings();
+            return;
+          }
+          if (key === "cockpitTheme") theme.apply(value, true);
+          else if (key === "theme") {
+            // 従来のライトも明示的な保存値。保存が使えない環境でも配色は替える。
+            try { localStorage.setItem(setting.store.name, value); } catch { /* プライベートモード */ }
+            applyTheme(value);
+          } else await writeSetting(setting, value);
+          select(value);
+          onSettingChange(key, value);
+        } catch (err) {
+          showToast(err.message, false);
+        } finally {
+          row.inert = false;
+        }
+      });
+      row.dataset.setting = key;
+      if (setting.hint) {
+        const hint = mEl("p", "mnote", T(setting.hint));
+        hint.id = `set-${key}-hint`;
+        row.setAttribute("aria-describedby", hint.id);
+        settingsHost.append(hint);
       }
-    });
-    group("cp_settings_notifications");
-    const notifyRow = mEl("label", "mcheck");
-    const notify = mEl("input");
-    notify.type = "checkbox";
-    notify.id = "set-notify";
-    notify.disabled = typeof Notification === "undefined";
-    try {
-      notify.checked = !notify.disabled && Notification.permission === "granted"
-        && localStorage.getItem(NOTIFY_KEY) === "1";
-    } catch { /* プライベートモード */ }
-    const notifyHint = mEl("p", "mnote", T("set_notify_hint"));
-    notifyHint.id = "set-notify-hint";
-    notify.setAttribute("aria-describedby", notifyHint.id);
-    notify.addEventListener("change", async () => {
-      notify.disabled = true;
-      try {
-        const enabled = notify.checked;
-        const permission = enabled ? await Notification.requestPermission() : "default";
-        notify.checked = enabled && permission === "granted";
-        localStorage.setItem(NOTIFY_KEY, notify.checked ? "1" : "0");
-      } catch (err) {
-        notify.checked = false;
-        showToast(err.message, false);
+    };
+    const renderToggle = (setting) => {
+      if (setting.key === "dialog") {
+        const dialog = mEl("div", "setting-dialog");
+        settingsHost.append(dialog);
+        renderDialogSetting(dialog, "set-dialog");
+        return;
       }
-      notify.disabled = false;
-    });
-    notifyRow.append(notify, mEl("span", "", T("set_notify")));
-    settingsHost.append(notifyRow, notifyHint);
-    if (cockpit) renderCustomizationSettings(seg, renderSettings);
-    group("cp_settings_phone");
-    if (cockpit) {
-      shortcut("cp_settings_pair", "#btn-pair");
-      shortcut("cp_settings_run", "#btn-run");
+      const notify = setting.key === "notify";
+      const disabled = notify && typeof Notification === "undefined";
+      const { input } = appendToggle(settingsHost, setting, {
+        checked: notify ? notificationsOn() : readSetting(setting),
+        disabled,
+        save: notify ? setNotifications : async (enabled) => {
+          await writeSetting(setting, enabled);
+          onSettingChange(setting.key, enabled);          // R143-S2b: 保存できた後だけ様式へ知らせる（ボスの下書きの枠をすぐ隠す）
+          return enabled;
+        },
+      });
+      // R142-S1-0 ①b: 今の値がサーバーにだけある項目（store.read）は、描いた後に同じ道の GET で読み直す（office_json に載せない）
+      // R143-S2b: store.live の項目は固定時刻の見本の頁では読みにも行かない（ボスの口を引かない＝既定の値のまま）
+      if (setting.store.kind === "server" && setting.store.read && !demo && !(setting.store.live && frozen)) {
+        let touched = false;                              // R143-S2b: 読み直しが届く前に人が切り替えた値を、遅れた読みで上書きしない
+        input.addEventListener("change", () => { touched = true; });
+        getServerSetting(setting).then((data) => { if (!touched && typeof data?.on === "boolean") input.checked = data.on; })
+          .catch(() => { /* 読めない古いサーバーは既定のまま */ });
+      }
+    };
+
+    let displayGroup;
+    for (const [section, label] of Object.entries(SETTINGS_SECTIONS)) {
+      const rows = settings.filter((setting) => setting.section === section);
+      if (!rows.length) continue;
+      // cockpit の大見出しは従来の6つ。「動き」は「表示」の中の小見出しにする。
+      const nestedMotion = cockpit && section === "motion";
+      const heading = cockpit && !nestedMotion ? `cp_settings_${section}` : label;
+      const host = group(heading, nestedMotion ? displayGroup : modal);
+      host.dataset.section = section;
+      if (section === "display") displayGroup = host;
+      if (cockpit && section === "phone") {
+        shortcut("cp_settings_pair", "#btn-pair");
+        shortcut("cp_settings_run", "#btn-run");
+      }
+      for (const setting of rows) {
+        if (setting.type === "choice") renderChoice(setting);
+        else renderToggle(setting);
+      }
+      if (section === "display") {
+        renderDisplaySettings(seg, renderSettings, (text) => settingsHost.append(mEl("p", "mnote", text)));
+      }
+      if (cockpit && section === "notifications") renderCustomizationSettings(seg, renderSettings);
     }
-    const dialog = mEl("div", "setting-dialog");
-    settingsHost.append(dialog);
-    (demo ? Promise.reject(new Error(T("demo_server_only"))) : pairList()).then((data) => {
-      if (modal.contains(dialog)) renderDialogSetting(dialog, "set-dialog", data);
-    }).catch((err) => {
-      if (modal.contains(dialog)) dialog.append(mEl("p", "mnote merr", err.message));
-    });
+    settingsHost = modal;
     if (!cockpit) renderCustomizationSettings(seg, renderSettings);
     renderStreamSettings();
-    // R128 #4: Bot の節（出勤の口の Bot の一覧・追加・削除・消音・登録コマンドのコピー＝ui/hud/bots.js）。cockpit は ┤ Bot ├ の群、
-    // ほかの様式（app・iso・pixel）は節の見出しと上の罫を自分で出す
-    group("cp_settings_bots");
+    if (cockpit) group("cp_settings_bots");
     renderBotPanel(settingsHost, { T, lang, mEl, showToast, demo, separate: !cockpit });
     if (cockpit) {
       group("cp_settings_diagnostics");
@@ -1490,5 +1582,5 @@ export function init({ root, shell, T, lang, setLang, getWorld, applyStaticStrin
   };
   shell.querySelector("#btn-settings").addEventListener("click", renderSettings);
 
-  return { getTemplates: () => TEMPLATES, openTemplateEditor };
+  return { getTemplates: () => TEMPLATES, openTemplateEditor, notificationsOn, setNotifications };
 }

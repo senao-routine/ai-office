@@ -9,7 +9,7 @@ import { APP_HTML, APP_VER } from "../relay/src/app_html.js";
 import { BUILD, MODULES, ASSETS } from "../relay/src/modules_data.js";
 import { BUILD as BUILD3, MODULES as MODULES3 } from "../relay/src/modules_3d.js";   // R122-P3: 3D の部屋の別の束（初回に 3D を出すときだけ読む）
 
-const EXPECT_SHA256 = "7832ba88f88e5b9025bc56e3eb75599b6656f1776d0efe4eee3827ac7a86b470";
+const EXPECT_SHA256 = "ca752660958b088949677c7870201505e655ff64be78ddf9b007aa7e916405e9";
 // 2026-09-10 (R87-H1): 設定シートに「🔐 暗号セルフテスト」を1行と、その実行関数を追加（+2,532B）。
 // 固定ベクタ(約11KB・base64は圧縮が効かない)は**シェルに入れず** ui/core/dialog_kat.js へ置き、
 // 遅延読み込みの modules_data.js 側へ載せた（起動のたびに払う転送量にしない）。
@@ -236,7 +236,37 @@ const EXPECT_SHA256 = "7832ba88f88e5b9025bc56e3eb75599b6656f1776d0efe4eee3827ac7
 // 2026-11-14（R128 #3 の別モデルレビューの回・canonical と封書の開き方と許可の封筒は不変）: Bot を「セッション」と呼ばない（端末画面の宛先の行）・Bot への送るボタンは「この答えを送る／この言葉を送る」（+131B）
 // 2026-11-14（R134・本人「iPhone Duo を開いたらパソコン版が表示されてほしい」「配色も PC と同じに」・canonical と封書の開き方と許可の封筒は不変）:
 //   広い画面（開いた Duo・iPad＝app.css の --wide）は PC 版と同じ並び（3 列＝一覧・会話・オフィス／2 列＝一覧・会話＋［オフィス］で重ねる・下のタブ無し・足元に［設定］）・いつも明るい（Mac の --a-* を生成・テーマの 3 択を撤去）・要約の行も作業ビューの作法（+2,727B）
-const EXPECT_BYTES = 485630;
+// 2026-11-15（R134 の続き・本人「提案通り」＝ホーム画面のアイコンとマニフェストの地を明るく・canonical と封書の開き方と許可の封筒は不変）:
+//   暗の media の meta theme-color を #0c0f0c → #f7f6f3（明暗どちらも Mac の --a-bg＝tools/gen_pwa_icons.py の --check）（±0B）
+// 2026-11-15（R135・本人「オフィスの様子は余白がすごい。ウィンドウいっぱいに」「ウィンドウを上手に開き直したり、見せ方をもっと上手に」・
+//   canonical と封書の開き方と許可の封筒は不変）: 部屋を大きく開く「見渡す」形（広い画面の［大きく］⇄［戻る］・setOfficeExpanded・Esc・人を選ぶと戻る）・
+//   3D の窓は部屋の形（29:20）・3 列の見出しを 1 段に。部屋の倍率（ドット絵の roomFit）と 3D の構図（frame "fill"）は束の側（+6,569B）
+// 2026-11-19（R137-S2＋S3・本人「3D のアバターをもっと滑らかに・人間チックに」・canonical と封書の開き方と許可の封筒は不変）: ui/core の歩き（経路の角の丸め・加減速・歩行の層）の
+// 同梱物を作り直した＝ APP_HTML は版の印（data-build と APP_VER）だけが変わる（±0B）
+// 2026-11-19（R137-S1＋S4・canonical と封書の開き方と許可の封筒は不変）: コマ数の関数（ui/core/cadence.js）と遷移の表をスマホの 3D の束へ＝版の印だけ（±0B）
+// 2026-11-19（R137-S5・R138・R141・R144 の合流・canonical と封書の開き方と許可の封筒は不変）: 生きている層・ドット絵のコマ・一覧の枠と設定の表をスマホの束へ＝版の印だけ（±0B）
+// 2026-11-19（R137-S6 体の言葉・R144-M2 道具とモデルの表・canonical と封書の開き方と許可の封筒は不変）: スマホの 3D の束に所作の表と clip を足した＝版の印だけ（±0B）
+// 2026-11-19（R141-C 名札に頼らない見分け・canonical と封書の開き方と許可の封筒は不変）: 共有の ui/core を同梱し直した＝版の印だけ（±0B）
+// 2026-11-19（R141-D・本人「iPhone Duo で PC 版の画面みたいに…さらに磨きを」「プロジェクトの枠とタブ」「名札だらけにしない」・canonical と封書の開き方と許可の封筒は不変＝js_sign_kat と approve_kat は実ファイルで合格）:
+// 会話の一覧をプロジェクトの枠と頭文字のタブに・あなたの番は最上段で番号つき（許可のカードもその枠に並べる）・部屋の名札は番号と座っている島の看板だけ・長押しで名札・凡例の帯（+11,545B・角丸はスマホの見本の段＝変数と 12px／999px）
+// 2026-11-19（本番の実データで見つけた 2 点・canonical と封書の開き方と許可の封筒は不変）: 頭文字は最初の文字（日付で始まる名前が数字にならない）・看板は 1 プロジェクトに 1 枚＝ ui/core の同梱し直し（+0B）
+// ドット絵の部品を更新し、配信する部屋の版の印を替える。
+// R147 V2-b: 待機理由と足元の名札を重ねずに表示する。札は新しい画面の作法（body.pwa-app・999px・11px・--t-sans）へ（+6B）。
+// R148 E1: 部屋の論理の寸法を 2 倍に（368×320・ロボ 24×32）＝丈と倍率の式（fitAttnDock は等倍の部屋が入る丈）・同梱の部屋の版の印（+7B）。
+// R148 E1b: 部屋の canvas の裏を端末の画素の比で細かくする口（コックピットだけが比を渡す・スマホは今までどおり）＝同梱の部屋の版の印だけ（+0B）。
+// R148 E2: 24×32 のロボを描き直し、部屋の束の版を更新（配信 HTML の長さは同じ）。
+// R148 E3: 家具と部屋の光を描き直し、配信 HTML の部屋の版を更新。
+// R148 E3b: 部屋の塗り口を裏の画素の境へ丸める（同梱の部屋の版の印だけ・+0B）。
+// R147 V2-c C1: スマホのホーム・名前検索つき一覧・設定、全幅の部屋と全画面の往復（+2,689B）。
+// R147 V2-c C2: スマホのホームに顔の目次、状態順の横帯と現在位置を表示（+7,189B）。
+// R147 V2-c C2b: ホームの部屋を縮められる箱に・位置は目次の右・横の低い形は通知の案内を出さない（背の低い画面で帯の丈が 0 だった・+1,491B）。
+// R147 V2-c C2c: 通知の案内のボタンを新しい置き場でも 1 行の丈に・横の低い形でミニカードと許可のカードを重ねない（+983B）。
+// R147 V2-c C3: スマホの会話をカードから開き、下へ引いて閉じ、横に払って隣の会話へ移る（+6,609B）。
+// R147 V2-d: 部屋の版に合わせて配信 HTML の版印を更新（長さは同じ）。
+// R147 V2-e: 設定に「季節と時刻の小物」の出す／出さない（Mac の ⚙ と同じ鍵・+1,304B）。
+// R149: スマホのホームの部屋を 16:9 の箱に・顔の下に会話の名前（2 行）・帯が低い時はカードを詰める @container・確認待ちの有無で帯の最低の丈を変える・全画面のオフィスの窓もドット絵は 16:9（+4,788B）。
+// 3.1.0: 朝のマグを在席で決める（部屋の部品の版だけが変わる・シェルの本文は同じ長さ）。
+const EXPECT_BYTES = 529379;
 const actual = createHash("sha256").update(APP_HTML, "utf8").digest("hex");
 assert.equal(actual, EXPECT_SHA256, "APP_HTML が方向Cの配信バイト列と不一致");
 assert.equal(Buffer.byteLength(APP_HTML, "utf8"), EXPECT_BYTES);
@@ -290,7 +320,7 @@ assert.ok(APP_HTML.includes("import(uiBoot(mode))") && APP_HTML.includes('"/u/"+
     assert.ok(!/from\s*"\/ui\//.test(MODULES[url]), `${url} が絶対の /ui/... を import している（版つきの道から外れる）`);
     for (const m of MODULES[url].matchAll(/from\s*"(\.\.?\/[^"]+)"/g)) stack.push(new URL(m[1], "https://x" + url).pathname);
   }
-  assert.ok(seen.has("/ui/core/world.js") && seen.has("/ui/platform/clock.js") && seen.size >= 12, `部屋の閉包が足りない（${seen.size} 本）`);
+  assert.ok(seen.has("/ui/core/world.js") && seen.has("/ui/platform/room_calendar.js") && seen.has("/ui/platform/clock.js") && seen.size >= 12, `部屋の閉包が足りない（${seen.size} 本）`);
 }
 
 // 部屋が作れない端末（2D の canvas も無い）では scene3d-failed を出す＝app.js が一覧へ退避する（R79 の永久白画面の教訓）。
@@ -308,16 +338,17 @@ for (const fail of [false, true]) {
     matchMedia: () => ({ matches: false }),
     location: { search: "" },
     URLSearchParams,
-    ROOM: { w: 184, h: 160, robot: { w: 12, h: 16 } },
-    ROOM_SCALE_MIN: 2,
-    SLOTS: { queue: [{ y: 132 }, { y: 134 }] },
+    ROOM: { w: 512, h: 288, robot: { w: 24, h: 32 } },
+    ROOM_SCALE_MIN: 1,
+    SLOTS: { queue: [{ y: 264 }, { y: 268 }] },
     SESSION_COLORS: ["#000000"],
     tintHash: () => 0,
     clockFrozen: false,
     createRoomLighting: () => () => "day",
+    readSeasonalDecor: () => true,
     initRoom: (opts) => {
       constructed = true;
-      assert.equal(opts.scale, 2);
+      assert.equal(opts.scale, 1);
       assert.equal(typeof opts.frozen, "function");
       assert.equal(typeof opts.colorOf, "function", "個体色の衝突を解く colorOf を渡していない");
       assert.equal(opts.keepPrev, true);
@@ -373,10 +404,10 @@ for (const recipes of [undefined, [], [{ id: "r1" }], []]) {
 console.log("PWA: 通常の束は部屋がドット絵だけ（3D は別の束・R122-P3）・作れない端末は退避の合図・detail/Lv/レシピ表示 OK");
 
 
-// R103-2a → R122-P2: 固定のタブ（会話＝ホーム／オフィス／設定の 3 つ）と、登録操作・起動への入口を保持する。
+// 端末の形に応じた 3 タブを同じナビから選ぶ。登録操作・起動への入口を保持する。
 const tabs = APP_HTML.match(/<nav class="tabbar hidden" id=tabbar[^>]*>(.*?)<\/nav>/s)[1];
 assert.deepEqual([...tabs.matchAll(/<button id=(tb_\w+)/g)].map(m => m[1]),
-  ["tb_wait", "tb_office", "tb_set"]);
+  ["tb_wait", "tb_list", "tb_office", "tb_set"]);
 assert.ok(APP_HTML.includes('id=st_run_btn onclick="openRun()"'));
 assert.ok(APP_HTML.includes('id=st_ln_btn onclick="openLaunch()"'));
 assert.ok(APP_HTML.includes('id=term_compose_lb for=termsay'));
@@ -384,15 +415,21 @@ assert.ok(APP_HTML.includes('id=term_compose_lb for=termsay'));
 // 帯とスワイプは同じ全員の順序を使い、端では相手を変えない。
 const agents = [{ session: "s1" }, { session: "s2" }, { session: "s3" }, {}];
 const hops = [];
-const navigation = runInNewContext(source.slice(source.indexOf("function termSessions("), source.indexOf("var termSurface=")) +
-  "\n({termNeighbor})", {
-    TERM: { session: "s2" }, LAST_OFFICE: {}, officeAgents: () => agents,
-    openTerm: e => hops.push(e.session),
-  });
+const navigationSource = sourceBetween("function termSessions(", "function paintSessionStrip(") +
+  sourceBetween("function termNeighbor(", "termSurface.addEventListener(") + "\n({termNeighbor})";
+const context = { TERM: { session: "s2" }, WIDE: 2, LAST_OFFICE: {}, officeAgents: () => agents,
+  openTerm: e => hops.push(e.session) };
+const navigation = runInNewContext(navigationSource, context);
 navigation.termNeighbor(-1);navigation.termNeighbor(1);
 assert.deepEqual(hops, ["s1", "s3"]);
 navigation.termNeighbor(2);
 assert.deepEqual(hops, ["s1", "s3"], "端で別のセッションへ回り込んだ");
+const remembered = [];
+Object.assign(context, { WIDE: 0, termStill: () => true, sessionAgent: id => agents.find(e => e.session === id),
+  HOME_DECK: { sessions: () => [agents[2], agents[1], agents[0]], remember: id => remembered.push(id) } });
+navigation.termNeighbor(-1);navigation.termNeighbor(1);navigation.termNeighbor(2);
+assert.deepEqual(hops.slice(2), ["s3", "s1"]);
+assert.deepEqual(remembered, ["s3", "s1"], "閉じる時に戻るカードが会話と違う");
 
 // 送信を待つ間の切替・status更新で、送信済み下書きを残したり別の入力を消したりしない。
 const senderSource = source.slice(source.indexOf("function termSend("), source.indexOf("function termScrolled("));
@@ -413,7 +450,7 @@ for (const switched of [false, true]) {
   assert.ok(!("s1" in drafts), "送信済み文を下書きに残した");
   assert.equal(textarea.value, switched ? "other draft" : "");
 }
-console.log("PWA R103-2a: 四タブ・実行入口・隣への切替・表示対象の送信と下書き OK");
+console.log("PWA: 形ごとに使うタブの要素・実行入口・隣への切替・表示対象の送信と下書き OK");
 
 // R103-2b: 候補の優先順と名前のあいまい検索を、配信元の関数で固定する（ブラウザ起動を要しない）。
 const candidateSource = source.slice(source.indexOf("function nextNorm("), source.indexOf("function paintNext("));
@@ -714,6 +751,14 @@ console.log("PWA R116-S1→R118: 設定の ┤ 許可 ├（1 行＋主ボタン
     { q: "どの機能を\n入れる?", options: ["検索", "通知", "履歴", "共有", "余分な5個目"], multi: 1 },
     { q: "いつ出す?", options: ["今日", "来週"], multi: 0 }] } };
   const qs = pick.qpickOn(q3);
+  const sharedCases = JSON.parse(readFileSync(new URL("./fixtures/answer_text_cases.json", import.meta.url)));
+  for (const c of sharedCases) {
+    const e = { ...q3, ask: { ...q3.ask, questions: c.questions, qn: c.questions.length } };
+    const info = {};
+    assert.equal(pick.qpickText(e, pick.qpickOn(e), c.picks, c.note.repeat(c.noteRepeat ?? 1), info),
+      c.text + (c.suffix || "").repeat(c.suffixRepeat || 0), c.name);
+    assert.equal(info.cut, c.cut, c.name);
+  }
   assert.equal(qs.length, 3);
   assert.deepEqual(qs.map(x => x.multi), [false, true, false]);
   assert.equal(qs[1].q, "どの機能を 入れる?", "問いの改行を 1 行へ");

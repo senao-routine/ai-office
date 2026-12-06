@@ -7,6 +7,13 @@ import time
 import unicodedata
 from pathlib import Path
 
+try:
+    import office_common
+except ModuleNotFoundError:  # importlib でファイルを直接読む試験向け（office_server と同じ形）
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import office_common
+
 
 ROOT = Path(__file__).resolve().parent.parent
 _HOME = Path(os.environ.get("OFFICE_HOME") or Path.home())
@@ -29,7 +36,8 @@ def _load_config():
         config = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
         return {"projects": {}}
-    if not isinstance(config, dict) or not isinstance(config.get("projects"), dict):
+    # 形の決まりは office_common.config_shape_ok の 1 本（走査の道と同じ＝崩れた設定は、どちらの読み手も「読めない」と同じ扱い）
+    if not office_common.config_shape_ok(config):
         return {"projects": {}}
     return config
 

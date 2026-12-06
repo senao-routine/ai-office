@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   DESK_SLOTS, activityGloss, activityText, agoStr, assignMeetingRooms, assignRestSpots, assignSeats, attentionQueue, buildWorld, isMuted,
-  countByZone, deliveryTransitions, needsAttention, stableIndex, summarizeWorld, tidyActivity,
-  assignLabels, stalledSends, topAttention, triageSort, vendorOf, zoneOf,
+  cleanWait, deskViewWorld, countByZone, deliveryTransitions, needsAttention, stableIndex, summarizeWorld, tidyActivity,
+  assignLabels, assignOverflow, stalledSends, topAttention, triageSort, vendorOf, zoneOf,
   answerOutcome, deliveryState, labelDensityMax, ANSWER_SLOW_SEC, ANSWER_UNCONFIRMED_SEC,
 } from "./world.js";
 
@@ -242,9 +242,9 @@ test("buildWorld: 壊れた入力でも落ちない", () => {
 test("countByZone は ❗ を別枠で数える", () => {
   const c = countByZone([
     proj({ attention: true }), proj({ state: "resting" }),
-    proj({ minions: 1 }), proj({ external: "openclaw" }), proj(),
+    proj({ minions: 1 }), proj({ external: "openclaw" }), proj({ wait: { k: "idle" } }), proj(),
   ]);
-  assert.deepEqual(c, { desk: 1, meeting: 1, queue: 1, lounge: 1, external: 1, attention: 1 });
+  assert.deepEqual(c, { desk: 1, wait: 1, meeting: 1, queue: 1, lounge: 1, external: 1, attention: 1 });
 });
 
 test("topAttention: 質問を承認まちより先に出す（飢餓閾値の手前まで）", () => {
@@ -650,4 +650,50 @@ test("deliveryState on a session brief uses the brief's own listening/attention"
   assert.equal(deliveryState({ listening: false, state: "working", attention: false, pending: false }), "live");
   assert.equal(deliveryState({ listening: false, state: "working", attention: true, ask: { tool: "Bash", kind: "permission" } }), "live");
   assert.equal(deliveryState({ state: "waiting", attention: true }), "live");   // listening 未搬送＝脅さない
+});
+
+test("頭文字は最初の文字（日付で始まる名前が数字にならない＝あなたの番の番号と見分ける・2026-11-19）", async () => {
+  const { labelParts } = await import("./world.js");
+  assert.equal(labelParts("20261116 説明アニメApp").initial, "説");
+  assert.equal(labelParts("20260714 - ai-office").initial, "A");
+  assert.equal(labelParts("ブログ編集部").initial, "ブ");
+  assert.equal(labelParts("2026").initial, "2", "文字が無い名前は今までどおり先頭の 1 字");
+  assert.equal(labelParts("").initial, "?");
+});
+
+test("待ちの入力を検め、優先順・旧画面の机・席の割り当てを保つ", () => {
+  for (const value of [null, "idle", [], {}, { k: "other" }]) {
+    assert.equal(cleanWait(value), null);
+    assert.ok(!Object.hasOwn(buildWorld({ roster: [proj({ wait: value })] }).agents[0], "wait"));
+  }
+  assert.deepEqual(cleanWait({ k: "idle", n: 5 }), { k: "idle" });
+  assert.deepEqual(cleanWait({ k: "turn", n: 100, lane: "X/Y" }), { k: "turn" });
+  assert.deepEqual(cleanWait({ k: "quota", at: 7200, n: 2 }), { k: "quota" });
+  const wait = { k: "turn", n: 2, lane: "verify-heavy" };
+  assert.deepEqual(cleanWait(wait), wait);
+  const lead = proj({ wait, minions: 2 });
+  assert.equal(zoneOf({ ...lead, attention: true, external: "openclaw" }), "external");
+  assert.equal(zoneOf({ ...lead, attention: true }), "queue");
+  assert.equal(zoneOf({ ...lead, state: "resting", minions: 2 }), "wait");
+  assert.equal(zoneOf({ ...lead, wait: { k: "idle" }, state: "resting", minions: 2 }), "lounge");
+  assert.equal(zoneOf({ ...lead, wait: { k: "quota" }, minions: 2 }), "wait");
+  assert.equal(zoneOf({ ...lead, wait: { k: "quota" }, state: "resting" }), "wait");
+  assert.equal(zoneOf(proj({ state: "resting" })), "lounge");
+  assert.equal(zoneOf({ ...lead, wait: { k: "idle" }, minions: 2 }), "meeting");
+  assert.equal(zoneOf({ ...lead, vendor: "bot" }), "meeting");
+  for (const field of ["employees", "roster"]) {
+    const world = buildWorld({ [field]: [lead] });
+    assert.deepEqual(world.agents[0].wait, wait);
+    assert.equal(world.counts.wait, 1);
+    const legacy = deskViewWorld(world);
+    assert.equal(legacy.agents[0].zone, "desk");
+    assert.equal(legacy.counts.desk, 1);
+    assert.equal(legacy.seats.size, 1);
+    const [agent] = legacy.agents;
+    assert.equal(agent.minions, 2);
+    assert.equal(assignSeats(legacy.agents, 1).get(agent.id), 0);
+    assert.equal(assignOverflow(legacy.agents, new Map()).get(agent.id), 0);
+    assert.equal(assignMeetingRooms(legacy.agents, { main: 2 }).size, 0);
+    assert.equal(world.agents[0].zone, "wait");
+  }
 });

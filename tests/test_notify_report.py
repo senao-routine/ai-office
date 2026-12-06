@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""R50-P7d: デスクトップ通知（❗エッジ検出）と日報ビルダーの単体テスト。"""
+"""R50-P7d: デスクトップ通知（❗エッジ検出）と日報ビルダーの単体テスト。
+R143-S1a-3: 朝の通知はボスの tick（_watch_once の最後・独立の try/except）＝BossWatchTest。音なしの通知（notify_mac の quiet）。"""
+import ast
+import contextlib
+import inspect
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -168,15 +173,21 @@ class TestNotifyFake(unittest.TestCase):
     def test_fake_notify_appends_to_marker(self):
         with tempfile.TemporaryDirectory() as tmp:
             marker = Path(tmp) / "notify.log"
-            os.environ["OFFICE_FAKE_NOTIFY"] = str(marker)
-            try:
+            # 終わったら元の値へ戻す（消すと、import の時に同じ変数を置いた別のテスト＝test_hire の入社通知の設定まで消え、
+            # このテストの後に回る並びで test_hire が落ちた）
+            with patch.dict(os.environ, {"OFFICE_FAKE_NOTIFY": str(marker)}):
                 office.notify_mac("タイトル", "本文です")
                 office.notify_mac("二通目", "x")
-            finally:
-                del os.environ["OFFICE_FAKE_NOTIFY"]
             lines = marker.read_text(encoding="utf-8").strip().split("\n")
             self.assertEqual(len(lines), 2)
             self.assertIn("タイトル\t本文です", lines[0])
+
+
+class _FixedToday(date):
+    """時間軸の「今日」を試験の日に固定する（today() だけを差し替える・ほかは date のまま）。"""
+    @classmethod
+    def today(cls):
+        return cls(2026, 9, 7)
 
 
 class TestNotificationV2(unittest.TestCase):
@@ -191,6 +202,10 @@ class TestNotificationV2(unittest.TestCase):
         self.now = datetime(2026, 9, 7, 8, 30).timestamp()
         self.seen = datetime(2026, 9, 6, 18).timestamp()
         self.timeline = office.office_timeline
+        # 時間軸は「今日から 90 日より古い行」を受け取らない・捨てる（server/office_timeline.py の hook・_prune）。この組は 2026-09 の
+        # 固定の日付で書く＝本物の今日で数えると、2026-12-06（91 日目）から行が捨てられて試験だけが落ちる（時限の赤）。
+        # 時間軸の「今日」をこの組の日（2026-09-07）に固定する。
+        self.enterContext(patch.object(self.timeline, "date", _FixedToday))
         self.timeline.mark_seen(self.home, self.seen)
         self.db = self.timeline._connect(self.home / self.timeline.DB_FILE)
         self.addCleanup(self.db.close)
@@ -203,40 +218,11 @@ class TestNotificationV2(unittest.TestCase):
         self.db.commit()
         self.timeline._READ_CACHE.clear()
 
-    def test_morning_golden_ja_en_and_cross_midnight(self):
-        for index, ts in enumerate([self.seen + 60, self.now - 60, self.now - 30]):
-            self.event("TaskCompleted", ts, task=str(index))
-        self.event("TaskCompleted", self.seen - 1, task="already-seen")
-        result = office.build_morning_report({"roster": self.roster}, self.now)
-        self.assertEqual(result[1], "🏢 おはようございます — 夜のあいだに ✅3件 終了、❗1体 が待っています"
-                         "（works 6号・Bash の許可・7時間）")
-        self.lang.return_value = "en"
-        self.assertEqual(office.build_morning_report({"roster": self.roster}, self.now)[1],
-                         "🏢 Good morning — Overnight: ✅3 completed, ❗1 waiting"
-                         " (works 6号 · Bash permission · 7h)")
+    # R143-S1a-3: 08:30 の朝のまとめ（build_morning_report＝tasksDone と /api/seen の since）の表は撤去した。朝の通知の表は
+    # tests/test_boss_core.py（ScheduleTest・MorningTextTest・TickTest）と下の BossWatchTest（_watch_once を通した 1 往復）。
 
-    def test_empty_or_seen_day_is_silent_even_with_old_attention(self):
-        self.assertIsNone(office.build_morning_report({}, self.now))
-        self.event("TaskCompleted", self.seen - 1, task="old")
-        old = dict(self.roster[0], ask={"kind": "permission", "ts": self.seen - 60})
-        self.assertIsNone(office.build_morning_report({"roster": [old]}, self.now))
-        self.timeline.mark_seen(self.home, self.now)
-        self.assertIsNone(office.build_morning_report({"roster": self.roster}, self.now))
-
-    def test_resolved_new_attention_still_counts_after_many_events(self):
-        writer = self.timeline._Timeline(self.home)
-        row = {"sid": "session-a", "vendor": "claude", "state": "waiting", "attention": True}
-        writer.states(self.db, [row], self.seen + 1)
-        writer.states(self.db, [dict(row, attention=False)], self.seen + 60)
-        for index in range(501):
-            self.timeline._event(self.db, {"sid": "session-a", "ts": self.seen + index + 2,
-                                          "ev": "PostToolUse"})
-        self.db.commit()
-        report = office.build_morning_report({}, self.now)
-        self.assertIsNotNone(report)
-        self.assertIn("✅0件 終了、❗0体", report[1])
-
-    def test_auto_permission_request_does_not_break_morning_silence(self):
+    def test_auto_permission_request_is_not_a_confirmed_wait(self):
+        """自動で通った許可（PermissionRequest の直後に道具が走る）は「確かめた待ち」の span にしない（時間軸の決まり・朝の通知とは別）。"""
         writer = self.timeline._Timeline(self.home)
         ts = self.seen + 60
         for index, (ev, offset) in enumerate([
@@ -246,28 +232,8 @@ class TestNotificationV2(unittest.TestCase):
         writer.states(self.db, [{"sid": "session-a", "vendor": "claude",
                                 "state": "working", "attention": False}], ts + 1)
         self.db.commit()
-        self.assertIsNone(office.build_morning_report({}, self.now))
         self.assertEqual(self.db.execute("SELECT label FROM spans WHERE kind='ask'").fetchall(),
                          [("attention",)])
-
-    def test_seen_project_question_uses_questioner_age_despite_active_peer(self):
-        self.timeline.mark_seen(self.home, self.now - 30 * 60)  # 08:00
-        employees = [
-            {"session": "questioner", "cwd": "/demo", "state": "waiting",
-             "disp": "Demo", "age": 40 * 60, "question": "PRIVATE_QUESTION"},  # 07:50
-            {"session": "active-peer", "cwd": "/demo", "state": "working", "age": 10},
-        ]
-        roster = office.group_by_project(employees)
-        self.assertEqual(roster[0]["age"], 10)
-        self.assertIsNone(office.build_morning_report({"roster": roster}, self.now))
-        self.event("TaskCompleted", self.now - 5, task="new")
-        self.assertIn("質問・40分", office.build_morning_report({"roster": roster}, self.now)[1])
-
-    def test_attention_only_and_question_duration(self):
-        row = dict(self.roster[0], approvalMin=0, ask={"kind": "question", "ts": self.now - 180})
-        self.assertEqual(office.build_morning_report({"roster": [row]}, self.now)[1],
-                         "🏢 おはようございます — 夜のあいだに ✅0件 終了、❗1体 が待っています"
-                         "（works 6号・質問・3分）")
 
     def test_daily_golden_ja_en_and_level_omission(self):
         today = {"available": True, "totals": {"asksAnswered": 12, "medianWaitSec": 360,
@@ -310,28 +276,29 @@ class TestNotificationV2(unittest.TestCase):
         self.assertIn("✅2件", body)
         self.assertIn("Lv.0→1", body)   # 90 historical XP + 20 today, not daily level 0.
 
-    def test_watcher_morning_once_and_silence_survives_restart(self):
-        for report in (None, ("title", "body")):
-            with self.subTest(report=report), tempfile.TemporaryDirectory() as tmp, \
-                    patch.object(office, "DAILY_DIR", Path(tmp)), \
-                    patch.object(office, "office_json", return_value={}), \
-                    patch.object(office, "build_morning_report", return_value=report) as build, \
-                    patch.object(office, "notify_mac") as notify:
-                for _restart in range(2):
-                    with patch.object(office.time, "sleep", side_effect=[None, None, None, KeyboardInterrupt]), \
-                            patch.object(office, "datetime") as clock:
-                        clock.now.side_effect = [datetime(2026, 9, 7, 8, m) for m in (29, 30, 31)]
-                        with self.assertRaises(KeyboardInterrupt):
-                            office._watch_loop()
-                self.assertEqual(build.call_count, 1)
-                self.assertEqual(notify.call_count, int(report is not None))
-
     def test_native_notification_keeps_full_english_digest(self):
         body = "🏢 Today's office — " + "x" * 150
+        # R142-S1-0 見直し 2 回目: 通知は osascript の終了コードを見る（0 以外なら固定の文でもう 1 回）＝差し替えも成功（0）を返す
         with patch.dict(os.environ, {"OFFICE_FAKE_NOTIFY": ""}), \
-                patch.object(office.subprocess, "run") as run:
+                patch.object(office.subprocess, "run", return_value=subprocess.CompletedProcess(["osascript"], 0)) as run:
             office.notify_mac("title", body)
+        self.assertEqual(run.call_count, 1)
         self.assertIn(body, run.call_args.args[0][2])
+        self.assertIn('sound name "Glass"', run.call_args.args[0][2])
+
+    def test_quiet_notification_has_no_sound(self):
+        """notify_mac(…, quiet=True)＝音なし（R142-S1-0 ①b と R143-S1a-3 が共有する 1 つの引数）: 本物は sound を付けない・
+        偽の通知の行は末尾に「<TAB>quiet」（音ありの行の形は今までどおり）。"""
+        with patch.dict(os.environ, {"OFFICE_FAKE_NOTIFY": ""}), \
+                patch.object(office.subprocess, "run", return_value=subprocess.CompletedProcess(["osascript"], 0)) as run:
+            office.notify_mac("🏢 おはようございます", "本文", quiet=True)
+        self.assertEqual(run.call_count, 1)
+        self.assertNotIn("sound name", run.call_args.args[0][2])
+        marker = self.home / "notify.log"
+        with patch.dict(os.environ, {"OFFICE_FAKE_NOTIFY": str(marker)}):
+            office.notify_mac("題", "音なし", quiet=True)
+            office.notify_mac("題", "音あり")
+        self.assertEqual(marker.read_text(encoding="utf-8").splitlines(), ["題\t音なし\tquiet", "題\t音あり"])
 
     def test_push_golden_permission_question_approval_and_privacy(self):
         source = (Path(__file__).resolve().parents[1] / "relay/src/worker.js").read_text()
@@ -504,6 +471,93 @@ sendAttnPushes(room, { VAPID_JWK: '{}' }, ['p1'], { p1: { disp: 'Demo', dept: 'd
         # 同じ kind=question でも AskUserQuestion は『質問』のまま（ExitPlanMode の分岐が広すぎない）
         entry = dict(entry, ask={"kind": "question", "tool": "AskUserQuestion"})
         self.assertEqual(self.push_body(entry), "Demo · 質問（5分）")
+
+
+class BossWatchTest(unittest.TestCase):
+    """R143-S1a-3: ボスの tick は _watch_once の最後・独立の try/except（例外で見回りを止めない・前の知らせと日報を巻き込まない）・
+    日報の冒頭にボスの文・_watch_once を通した朝の通知（07:00 より前は音なし・1 回・OFFICE_BOSS=0 で出ない）。"""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="boss_watch_")
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.notify = self.home / "notify.log"
+        self.enterContext(patch.object(office, "_HOME", self.home))
+        self.enterContext(patch.object(office, "DAILY_DIR", self.home / "daily"))
+        self.enterContext(patch.object(office, "office_lang", return_value="ja"))
+        (self.home / "office_config.json").write_text('{"projects": {}}\n', encoding="utf-8")
+        self.enterContext(patch.dict(os.environ, {"OFFICE_HOME": str(self.home), "OFFICE_FAKE_NOTIFY": str(self.notify),
+                                                  "OFFICE_CONFIG": str(self.home / "office_config.json"),
+                                                  "OFFICE_TIMELINE": "1", "OFFICE_NUDGES": "0"}))
+        os.environ.pop("OFFICE_BOSS", None)
+        office.office_boss.detach()
+        self.addCleanup(office.office_boss.detach)
+
+    def notes(self):
+        return self.notify.read_text(encoding="utf-8").splitlines() if self.notify.exists() else []
+
+    def test_tick_is_the_last_statement_and_isolated(self):
+        """AST: _watch_once の最後の文は、ボスの tick を呼ぶ try（except Exception）＝前に置く・try を外す変異はここで赤。"""
+        body = ast.parse(inspect.getsource(office._watch_once)).body[0].body
+        last = body[-1]
+        self.assertIsInstance(last, ast.Try, "_watch_once の最後が try でない（tick が最後でない・独立の try/except でない）")
+        calls = [n for st in last.body for n in ast.walk(st)
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "tick"]
+        self.assertEqual(len(calls), 1, "最後の try の中に tick が無い")
+        self.assertTrue(any(isinstance(h.type, ast.Name) and h.type.id == "Exception" for h in last.handlers))
+        others = [n for st in body[:-1] for n in ast.walk(st) if isinstance(n, ast.Attribute) and n.attr == "tick"]
+        self.assertEqual(others, [], "tick を最後の try より前でも呼んでいる")
+
+    def test_tick_failure_does_not_stop_the_watch(self):
+        """tick が例外を出しても _watch_once は止まらない・同じ周の日報は出る・ログは固定の理由と例外の種類だけ。"""
+        secret = "PRIVATE_BODY_TEXT"
+        with patch.object(office, "office_json", return_value={"roster": [], "employees": []}), \
+                patch.object(office.office_boss, "tick", side_effect=RuntimeError(secret)), \
+                patch.object(office.office_boss, "daily_prose", return_value=[]), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            office._watch_once(office._watch_state(), now_local=datetime(2026, 11, 21, 18, 30))
+        self.assertTrue((self.home / "daily" / "2026-11-21.md").exists(), "tick の例外で日報が飛んだ")
+        self.assertEqual(len(self.notes()), 1)
+        self.assertIn("boss-tick RuntimeError", err.getvalue())
+        self.assertNotIn(secret, err.getvalue())
+
+    def test_tick_runs_after_the_other_notifications(self):
+        """順: ❗ の知らせ・日報の後に tick（ボスの例外が前の知らせを巻き込まない形）。"""
+        order = []
+        roster = [{"projectId": "p1", "disp": "制作", "question": "どっち？"}]
+        with patch.object(office, "office_json", return_value={"roster": roster, "employees": []}), \
+                patch.object(office, "notify_mac", side_effect=lambda *a, **k: order.append(a[0])), \
+                patch.object(office.office_boss, "daily_prose", return_value=[]), \
+                patch.object(office.office_boss, "tick", side_effect=lambda *a: order.append("tick")):
+            office._watch_once(office._watch_state(), now_local=datetime(2026, 11, 21, 18, 30))
+        self.assertEqual(order, ["❗ 制作", "🏢 今日のAIオフィス", "tick"])
+
+    def test_daily_report_starts_with_the_boss_prose(self):
+        with patch.object(office, "office_json", return_value={"roster": [], "employees": []}), \
+                patch.object(office.office_boss, "daily_prose", return_value=["文の 1。", "文の 2。"]), \
+                patch.object(office.office_boss, "tick", return_value=[]):
+            office._watch_once(office._watch_state(), now_local=datetime(2026, 11, 21, 18, 30))
+        md = (self.home / "daily" / "2026-11-21.md").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(md[:5], ["# AIオフィス日報 2026-11-21", "", "文の 1。", "文の 2。", ""])
+
+    def test_morning_through_watch_once(self):
+        """_watch_once を通した朝: 設定の 05:30・05:40 の周で件数だけの通知（音なし）を 1 回・次の周は出ない・
+        OFFICE_BOSS=0 の朝は出ない。名前・問いの文は通知に載らない。"""
+        (self.home / "office_config.json").write_text(json.dumps({"projects": {}, "boss": {"schedule": {"am": "05:30"}}}),
+                                                       encoding="utf-8")
+        row = {"projectId": "p1", "session": "sess-boss-watch-1", "vendor": "claude", "disp": "PRIVATE_NAME",
+               "state": "waiting", "question": "PRIVATE_QUESTION", "attention": True, "age": 120}
+        st = office._watch_state()
+        st["prev"] = {"p1"}                                  # 前からの ❗＝新しい ❗ の知らせは出ない（朝の通知だけを見る）
+        with patch.object(office, "office_json", return_value={"roster": [row], "employees": [row]}):
+            office._watch_once(st, now_local=datetime(2026, 11, 21, 5, 40))
+            office._watch_once(st, now_local=datetime(2026, 11, 21, 5, 41))
+            with patch.dict(os.environ, {"OFFICE_BOSS": "0"}):
+                office._watch_once(st, now_local=datetime(2026, 11, 22, 5, 40))
+        notes = self.notes()
+        self.assertEqual(notes, ["🏢 おはようございます\tおはようございます — 終わった —・止まった 0 本・あなたの番は 1 件。"
+                                 "AI オフィスの『ボス』を開く\tquiet"])
+        self.assertNotIn("PRIVATE_", "".join(notes))
 
 
 if __name__ == "__main__":

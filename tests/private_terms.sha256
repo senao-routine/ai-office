@@ -1,0 +1,20 @@
+# 公開物に出さない私的な語の SHA-256（NFKC・小文字）の先頭 16 桁。平文は置かない。
+# 足す= python3 tools/private_terms.py add < 語の一覧（1 行 1 語）・照合= tests/test_private_terms.py
+61b78ba1917cb5be 6
+67274667695261e5
+b24f4e19fd6e8810
+98be3f2c8c5deca8
+cdfc7353f4d23def
+c128510d6b13646d
+405aa308de30867e
+304a3a0ebeb1889a
+ef51b5cff077a682
+8d99ddfc641dcc11
+58c65548b582779b
+c7eba43b1fdae64a
+a3956d895fe467a5
+1a48a1ec138fea6e
+7771ff5915367e8a
+3127a417f051be04
+1f0de4da65ce665e
+a293289b4c4fc3f2

@@ -115,6 +115,12 @@ def main():
     tests = sorted(p for p in (ROOT / "tests").glob("*.mjs") if not p.name.startswith("_"))
     tests += sorted(p for p in (ROOT / "tests").glob("*_smoke.py") if not p.name.startswith("_"))
     wired, cond = read(GATES), read(CONDITIONAL)
+    # Always-executed sibling suites imported by a wired ESM entry point.
+    directly_wired = wired
+    for entry in tests:
+        if entry.suffix == ".mjs" and entry.name in directly_wired:
+            imports = re.findall(r'^import "\./([^"/]+\.mjs)";$', entry.read_text(), re.M)
+            wired += "\n" + "\n".join(imports)
     orphans = [t.name for t in tests if t.name not in wired and t.name not in cond]
     only_cond = [t.name for t in tests if t.name not in wired and t.name in cond]
     gerrs = golden_wiring()

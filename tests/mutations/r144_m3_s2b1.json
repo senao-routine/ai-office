@@ -1,0 +1,1121 @@
+{
+  "name": "R144-M3-S2b-1 場所の札（判定の全部＝前提①②・行 1 本の here／app_shell／bg／hosted・行 0 本の free の前の証人〔起動中・閉じている途中・生きた登録簿・裏のセッション〔U15〕・地図〕・Codex の書き手の印〔lsof の実物の形〕・口〔loopback＋CSRF・pid を返さない・要求のたびに取り直す・挟み撃ち・読むだけ〕・カナリアの穴〔U15〕・明るい画面の札〔選んだ Claude の会話だけ・見えている間だけ・5 秒おき・固定時刻は取らない・取れない答えは出さない〕・R2-7 の「閉じた」〔一覧に無い かつ free のときだけ〕・別モデルの見直し 1 回目の直し〔地図の by_sid だけの会話・印のフォルダが読めない回・exec の旗の値・匿名化の裏のサブコマンド・照会を重ねない・写しの動いている印〕）",
+  "mutations": [
+    {
+      "id": "S2B1",
+      "title": "① 一覧に載らない候補（15 秒より古い tty の claude）の前提を外す",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if tree is not None and source_procs.unlisted_candidates(tree, rows, _NO_YOUTH if now is None else now):",
+          "new": "    if False:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictMatrixTest.test_preconditions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B2",
+      "title": "① 候補の若さ（15 秒）を見ない（起動直後の候補で全部を止める）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "source_procs.unlisted_candidates(tree, rows, _NO_YOUTH if now is None else now)",
+          "new": "source_procs.unlisted_candidates(tree, rows, _NO_YOUTH)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictMatrixTest.test_preconditions"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B3",
+      "title": "U15: pid を持つ background の行を elsewhere/bg と言わない（木の札に任せる）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "        if row.kind == \"background\":                  # pid を持つ background の行＝動いている裏のセッション（3.1.7）\n            return Verdict(\"elsewhere\", None, None, \"bg\", row.status, \"\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictMatrixTest.test_background_row_with_a_pid_is_bg"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B4",
+      "title": "hosted: 間借りの窓（own が偽・台帳にある）も hosted と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    return (row if row.own and row.in_ledger else None), True",
+          "new": "    return (row if row.in_ledger else None), True"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.HostedTest.test_borrowed_window_is_elsewhere_tmux"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B5",
+      "title": "hosted: 台帳に無い型 A の窓も hosted と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    return (row if row.own and row.in_ledger else None), True",
+          "new": "    return (row if row.own else None), True"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.HostedTest.test_window_not_in_the_ledger_is_elsewhere_tmux"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B6",
+      "title": "hosted: 地図で確かめられなかった会話（stale）も最後の値で hosted と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if sid in frozenset(getattr(hosts, \"stale\", None) or ()):\n        return None, False\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.HostedTest.test_stale_hosts_is_query"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B7",
+      "title": "hosted: 地図が引けずその会話が地図に無い回を確かめたことにする",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "        return None, bool(getattr(hosts, \"ok\", False))",
+          "new": "        return None, True"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.HostedTest.test_stale_hosts_is_query"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B8",
+      "title": "台帳にあり pane も在るのに行がまだ無い会話（hosts.unlisted）を free と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if hosts is not None and sid in (getattr(hosts, \"unlisted\", None) or {}):   # 台帳にあり pane も在るのに行がまだ無い\n        return _unknown(\"not_listed_yet\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.HostedTest.test_unlisted_is_never_free"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B9",
+      "title": "起動中の証人（引数に会話の id）を見ない",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "        if boot:                                                 # 引数にこの会話の id を持って起動している最中\n            return _unknown(\"starting_elsewhere\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictMatrixTest.test_starting_witness"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B10",
+      "title": "自分が閉じた子がまだ生きている会話を free と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if stopping and sid in stopping:                             # 自分が閉じた子がまだ生きている\n        return _unknown(\"stopping\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictMatrixTest.test_no_rows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B11",
+      "title": "生きた登録簿の veto を外す",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if registry and sid in registry:                             # 生きた登録簿（procStart が ps と一致）に居る\n        return _unknown(\"registry_only\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.WitnessTest.test_registry_veto_only_blocks_free"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B12",
+      "title": "裏のセッションの veto を外す",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if bg and sid in bg:                                         # 裏のセッション（roster の worker・working の jobs）が指す\n        return _unknown(\"bg_live\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.WitnessTest.test_bg_live_blocks_free"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B13",
+      "title": "ps の木が無いのに free と言う（2 つ目の独立した証拠なし）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if tree is None:                                             # ps の木が無い＝free の 2 つ目の証拠が無い\n        return _unknown(\"query\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictTest.test_no_rows_without_a_tree_is_never_free",
+            "tests.test_session_identity.VerdictMatrixTest.test_no_rows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B14",
+      "title": "地図が引けない回（台帳の窓を確かめられない）に free と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if hosts is not None and not getattr(hosts, \"ok\", False):   # 地図が引けない＝台帳の窓（unlisted）を確かめられない\n        return _unknown(\"query\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictMatrixTest.test_no_rows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B15",
+      "title": "④ sid の取れない知らない種類の行がある回に free と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if source_claude_bg.unknown_kind_block(live)[0]:             # ④ sid の取れない知らない種類の行がある回\n        return _unknown(\"unknown_kind\")\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictMatrixTest.test_no_rows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B16",
+      "title": "R1-2: 子の終わった端末（Popen）の session も起動中の印にする（表示の状態で生死を決める）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if any(v.alive and v.session == sid for v in views):        # 起こしたばかりの端末（行がまだ無い）",
+          "new": "    if any(v.session == sid for v in views):        # 起こしたばかりの端末（行がまだ無い）"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.ReviewTableTest.test_liveness_ignores_display_state"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B17",
+      "title": "のぞき窓（peek）の中を app_shell と言う（のぞき窓を持ち主の側に数える）",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "            if v.kind in APP_TERM_KINDS and v.alive and row.pid in frozenset(v.owned or ()):",
+          "new": "            if v.alive and row.pid in frozenset(v.owned or ()):"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.HostedTest.test_peek_child_is_never_the_owner"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B18",
+      "title": "Codex: 書き手の印の読みの失敗（ok が偽）でも判定する",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if not thread or locks is None or not getattr(locks, \"ok\", False):",
+          "new": "    if not thread or locks is None:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.CodexVerdictTest.test_four_branches"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B19",
+      "title": "Codex: 印の持ち主が 2 本でも dup と言わない",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if len(holders) >= 2:\n        return _unknown(\"dup\")",
+          "new": "    if False:\n        return _unknown(\"dup\")"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.CodexVerdictTest.test_two_holders_and_shell"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B20",
+      "title": "Codex: 起動中の証人（resume・fork の引数）を見ない",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if boot:\n        return _unknown(\"starting_elsewhere\")\n    if stopping and (sid in stopping or thread in stopping):",
+          "new": "    if stopping and (sid in stopping or thread in stopping):"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.CodexVerdictTest.test_starting_and_stopping"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B21",
+      "title": "Codex: 端末の中（node の包みの子）の持ち主を here と言わない",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "            if v.kind == \"codex\" and v.alive and (v.pid == pid or pid in frozenset(v.owned or ())):",
+          "new": "            if v.kind == \"codex\" and v.alive and v.pid == pid:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.CodexVerdictTest.test_four_branches"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B22",
+      "title": "起動中の証人が一覧の行に載った pid（/clear の後の古い引数）も数える",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "            if pid in listed:\n                continue\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.VerdictMatrixTest.test_starting_witness",
+            "tests.test_session_identity.CodexVerdictTest.test_starting_and_stopping"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B23",
+      "title": "U15 カナリア: 裏の会話のプロセス（bg-spare・bg-pty-host）を interactive の行に数える",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    if rest[:1] and rest[0] in BG_SESSION_SUBCOMMANDS:     # 裏の会話のプロセス（U15）＝interactive の行ではない\n        return False\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_live_contract.TreeContractTest.test_background_session_processes_are_not_interactive_rows"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B24",
+      "title": "生きた登録簿が procStart と ps の lstart の一致を見ない（pid の使い回しの項目も生きている）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "        if proc is not None and sid and start and start == \" \".join(str(proc.lstart).split()):",
+          "new": "        if proc is not None and sid:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.RegistryLiveTest.test_live_entries_only"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B25",
+      "title": "書き手の印: 存在しないパスも lsof に渡す（標準エラーで読めない回と区別できない）",
+      "edits": [
+        {
+          "file": "server/source_codex.py",
+          "old": "        except (FileNotFoundError, NotADirectoryError):\n            continue                                  # 印が無い＝誰も開いていない（存在しないパスは lsof に渡さない＝U9）",
+          "new": "        except (FileNotFoundError, NotADirectoryError):\n            real = path"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.LocksTest.test_missing_marks_are_not_passed"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B26",
+      "title": "書き手の印: 終了コード 1（開いていない印が混じる）を失敗にする",
+      "edits": [
+        {
+          "file": "server/source_codex.py",
+          "old": "    if rc not in (0, 1):",
+          "new": "    if rc != 0:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.LocksTest.test_recorded_shapes"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B27",
+      "title": "書き手の印: 標準エラー（読めていない）を見ない",
+      "edits": [
+        {
+          "file": "server/source_codex.py",
+          "old": "    if bytes(err or b\"\").strip():\n        return _locks_failed(\"stderr\", at, ids)\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.LocksTest.test_stderr_and_failures_are_not_readable"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B28",
+      "title": "書き手の印: 実の道筋でなく書いた道筋で照らす（lsof の n は実の道筋）",
+      "edits": [
+        {
+          "file": "server/source_codex.py",
+          "old": "            real = os.path.realpath(path)             # lsof の n は実の道筋（シンボリックリンクを解いた形）",
+          "new": "            real = path"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.LocksTest.test_recorded_shapes",
+            "tests.test_term_verdict.VerdictApiTest.test_codex_reads_the_writer_mark"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B29",
+      "title": "U15: roster の worker の procStart と ps の lstart の食い違い（pid の使い回し）でも veto する",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "            if want is None or have is None or int(have) == want:",
+          "new": "            if True:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.WitnessTest.test_bg_veto_from_roster_while_the_row_has_no_pid"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B30",
+      "title": "U15: jobs の working の更新の新しさを見ない（古い working でも veto する）",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "            if rec.get(\"state\") == \"working\" and 0 <= now - updated < BG_WORKING_FRESH:",
+          "new": "            if rec.get(\"state\") == \"working\":"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.WitnessTest.test_bg_veto_from_working_jobs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B31",
+      "title": "U15: jobs の state を見ない（stop の後の done でも veto する）",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "            if rec.get(\"state\") == \"working\" and 0 <= now - updated < BG_WORKING_FRESH:",
+          "new": "            if 0 <= now - updated < BG_WORKING_FRESH:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.WitnessTest.test_bg_veto_from_working_jobs",
+            "tests.test_session_identity.WitnessTest.test_after_stop_is_free"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B32",
+      "title": "U15: ps の木に居ない roster の worker（終わった worker）でも veto する",
+      "edits": [
+        {
+          "file": "server/source_claude_bg.py",
+          "old": "            if proc is None:\n                continue\n            want, have",
+          "new": "            if proc is None:\n                out.add(worker.get(\"sessionId\"))\n                continue\n            want, have"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.WitnessTest.test_bg_veto_from_roster_while_the_row_has_no_pid"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B33",
+      "title": "閉じている途中の端末（本人が閉じて子をまだ回収していない）を stopping に数えない",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "        closing = list(_STOPPING.values()) + [t for t in _TERMS.values() if t._closed]",
+          "new": "        closing = [t for t in _TERMS.values() if t._closed]"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.PtyViewsTest.test_stopping_sessions_while_closing"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B34",
+      "title": "判定の控えを結ぶ端末（claude）だけにする（シェル・Codex の端末を見ない）",
+      "edits": [
+        {
+          "file": "server/office_pty.py",
+          "old": "        terms = list(_TERMS.values())\n    views = [t.link_view() for t in terms]",
+          "new": "        terms = [t for t in _TERMS.values() if t._linked]\n    views = [t.link_view() for t in terms]"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.PtyViewsTest.test_term_views_cover_every_live_kind"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B35",
+      "title": "口: CSRF の印・loopback を見ない",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "            if not self._loopback() or not self._csrf_ok():\n                return self._deny(403, \"cross-site request blocked\")\n            if route == \"/api/term/stream\":",
+          "new": "            if route != \"/api/term/verdict\" and (not self._loopback() or not self._csrf_ok()):\n                return self._deny(403, \"cross-site request blocked\")\n            if route == \"/api/term/stream\":"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.VerdictApiTest.test_gate_and_query"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B36",
+      "title": "口: 答えに pid を載せる",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    return 200, {\"answer\": got.answer, \"action\": \"none\",",
+          "new": "    return 200, {\"pid\": next((v.pid for v in views), None), \"answer\": got.answer, \"action\": \"none\","
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.VerdictApiTest.test_here_answer_has_no_pid"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B37",
+      "title": "口: 一覧の照会を使い回す（I7＝要求のたびに取り直さない）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        live = source_claude_bg.read_live(reader[\"bin_\"], reader[\"env\"], timeout=TERM_VERDICT_TIMEOUT, newer_than=t0)",
+          "new": "        live = source_claude_bg.read_live(reader[\"bin_\"], reader[\"env\"], timeout=TERM_VERDICT_TIMEOUT, max_age=60)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.VerdictApiTest.test_each_request_queries_again"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B38",
+      "title": "口: 置き場の地図を使い回す（要求の時刻で引き直さない）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        hosts = office_hosts.snapshot(newer_than=t0)",
+          "new": "        hosts = office_hosts.snapshot(max_age=60)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.VerdictApiTest.test_each_request_queries_again"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B39",
+      "title": "口: here の端末を照会の後に見直さない（挟み撃ちの後ろ側を外す）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        if before is None or after != before:      # 照会の間に端末の子が終わった・替わった＝確かめられない",
+          "new": "        if False:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.VerdictApiTest.test_here_is_checked_again_after_the_query"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B40",
+      "title": "口: 判定を状態のファイルに書く（読み取りだけでない）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    got = session_identity.verdict(kind, session,",
+          "new": "    (_HOME / \"office_verdict.json\").write_text(\"{}\")\n    got = session_identity.verdict(kind, session,"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.VerdictApiTest.test_reads_only_and_never_reaches_office_json"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B41",
+      "title": "口: S2b-1 で free に action resume を出す（続きから開くは S2b-2）",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    return 200, {\"answer\": got.answer, \"action\": \"none\",",
+          "new": "    return 200, {\"answer\": got.answer, \"action\": \"resume\" if got.answer == \"free\" else \"none\","
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.VerdictApiTest.test_elsewhere_hosted_and_free"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B42",
+      "title": "R2-7（純関数）: 一覧にある free も「閉じた」と言う",
+      "edits": [
+        {
+          "file": "ui/core/place.js",
+          "old": "  return listed ? NONE : { tag: \"place_ended\"",
+          "new": "  return { tag: \"place_ended\""
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/place.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B43",
+      "title": "ja の「閉じた」をボスの語「終わった」にする（語を混ぜる）",
+      "edits": [
+        {
+          "file": "ui/hud/strings.js",
+          "old": "place_other: \"見慣れない場所\", place_ended: \"閉じた\",",
+          "new": "place_other: \"見慣れない場所\", place_ended: \"終わった\","
+        }
+      ],
+      "run": [
+        {
+          "node": [
+            "ui/core/boss.test.js",
+            "ui/core/place.test.js"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B44",
+      "title": "R2-7（画面）: 一覧から消えた会話の選びを保たない（今までどおり一覧の先頭へ）",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "      else switchSelected(place.keep(before) || state.all.find((a) => a.attention)?.session",
+          "new": "      else switchSelected(state.all.find((a) => a.attention)?.session"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "一覧から消えた会話の選びを保たない",
+      "timeout": 900
+    },
+    {
+      "id": "S2B45",
+      "title": "R2-7（画面）: 一覧に無いだけ（サーバーの答えを待たず）で送信欄を隠す",
+      "edits": [
+        {
+          "file": "ui/app/activity.js",
+          "old": "    const ended = placeEnded();",
+          "new": "    const ended = placeEnded() || Boolean(state.left);"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "一覧に無いだけ（外で動いている）で送信欄を隠した",
+      "timeout": 900
+    },
+    {
+      "id": "S2B46",
+      "title": "取れない・断られた答えで前の札を残す",
+      "edits": [
+        {
+          "file": "ui/app/place.js",
+          "old": "    shown = got && typeof got === \"object\" && !Array.isArray(got) ? { sid: t.sid, v: got } : null;",
+          "new": "    if (got && typeof got === \"object\" && !Array.isArray(got)) shown = { sid: t.sid, v: got };"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "の答えで前の札を残した",
+      "timeout": 900
+    },
+    {
+      "id": "S2B47",
+      "title": "画面が見えていない間も札を取る",
+      "edits": [
+        {
+          "file": "ui/app/place.js",
+          "old": "    if (!t || document.visibilityState !== \"visible\" || running) return;",
+          "new": "    if (!t || running) return;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "画面が見えていない間に札を取った",
+      "timeout": 900
+    },
+    {
+      "id": "S2B48",
+      "title": "固定時刻の頁でも札を取る（既定の golden が揺れる）",
+      "edits": [
+        {
+          "file": "ui/app/place.js",
+          "old": "  const enabled = !DEMO && !frozen;",
+          "new": "  const enabled = !DEMO;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "timeout": 900
+    },
+    {
+      "id": "S2B49",
+      "title": "Codex の会話の札も取る（U6 の前）",
+      "edits": [
+        {
+          "file": "ui/app/place.js",
+          "old": "    if (!enabled || !m || termIdOfKey(m.session) || m.vendor !== \"claude\") return null;",
+          "new": "    if (!enabled || !m || termIdOfKey(m.session)) return null;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "Codex の会話の札を取った",
+      "timeout": 900
+    },
+    {
+      "id": "S2B50",
+      "title": "同じ会話を 5 秒おきでなく 1 秒おきに取る",
+      "edits": [
+        {
+          "file": "ui/app/place.js",
+          "old": "export const PLACE_EVERY = 5;",
+          "new": "export const PLACE_EVERY = 1;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "同じ会話を 5 秒おきに取らない",
+      "timeout": 900
+    },
+    {
+      "id": "S2B51",
+      "title": "見直し 1: 地図の by_sid にだけ居る会話（照会のずれ）を free と言う",
+      "edits": [
+        {
+          "file": "server/session_identity.py",
+          "old": "    if hosts is not None and sid in (getattr(hosts, \"by_sid\", None) or {}):     # 地図は別の（新しい）一覧でこの会話の行を見た\n        return _unknown(\"query\")                                 # ＝照会のずれ（この一覧に無いだけ）。free と言わない（見直し 1 回目）\n",
+          "new": ""
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.HostedTest.test_map_row_without_a_list_row_is_never_free"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B52",
+      "title": "見直し 2: 書き手の印の有無を os.path.exists で見る（親のアクセス拒否も「無い」＝ok のまま free へ）",
+      "edits": [
+        {
+          "file": "server/source_codex.py",
+          "old": "            os.stat(path)                             # 存在の確かめ（リンクは辿る＝下の実の道筋と同じ扱い）",
+          "new": "            if not os.path.exists(path):\n                continue"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.LocksTest.test_an_unreadable_folder_is_not_a_missing_mark"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B53",
+      "title": "見直し 2: 途中が通常のファイル（NotADirectoryError）を「無い」でなく読めない回にする",
+      "edits": [
+        {
+          "file": "server/source_codex.py",
+          "old": "        except (FileNotFoundError, NotADirectoryError):",
+          "new": "        except FileNotFoundError:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_term_verdict.LocksTest.test_an_unreadable_folder_is_not_a_missing_mark"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B54",
+      "title": "見直し 3: Codex の起動中の証人がサブコマンドの直後の 1 語だけを見る（exec の -o の値を id と取り違える）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    return at is not None and sid in words[at + 1:]",
+          "new": "    return at is not None and words[at + 1:at + 2] == [sid]"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.CodexVerdictTest.test_starting_witness_reads_every_word_after_the_subcommand"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B55",
+      "title": "見直し 3: resume・fork を先頭の 2 つの位置引数でしか探さない（exec の旗の値が前に挟まると見落とす）",
+      "edits": [
+        {
+          "file": "server/source_procs.py",
+          "old": "    at = next((i for i, word in _codex_positionals(words) if word in CODEX_ID_SUBCOMMANDS), None)",
+          "new": "    at = next((i for i, word in _codex_positionals(words)[:2] if word in CODEX_ID_SUBCOMMANDS), None)"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_session_identity.CodexVerdictTest.test_starting_witness_reads_every_word_after_the_subcommand"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B56",
+      "title": "見直し 5: 匿名化が裏の会話のプロセスのサブコマンド（bg-spare・bg-pty-host）を消す",
+      "edits": [
+        {
+          "file": "tools/capture_fixture.py",
+          "old": "            elif i == 1 and (w in self.sp.NOT_SESSION_SUBCOMMANDS or w in self.sp.BG_SESSION_SUBCOMMANDS):",
+          "new": "            elif i == 1 and w in self.sp.NOT_SESSION_SUBCOMMANDS:"
+        }
+      ],
+      "run": [
+        {
+          "unittest": [
+            "tests.test_fixture_anonymity.AnonymizerTest.test_background_session_subcommands_are_kept"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "S2B57",
+      "title": "見直し 6: 選び直し（reset）が走っている取り寄せの印を下ろす（照会を重ねる）",
+      "edits": [
+        {
+          "file": "ui/app/place.js",
+          "old": "    shown = null; lastSid = null; gen += 1;",
+          "new": "    shown = null; lastSid = null; gen += 1; running = false;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "照会を重ねた",
+      "timeout": 900
+    },
+    {
+      "id": "S2B58",
+      "title": "見直し 7: 一覧から消えた会話の写しが作業中を持ち続ける（作業中 · 経過・考え中）",
+      "edits": [
+        {
+          "file": "ui/app/place.js",
+          "old": "    state.left = { ...before, state: \"resting\", minionsLive: 0, attention: false, ask: null, question: \"\", questionOptions: [],",
+          "new": "    state.left = { ...before, attention: false, ask: null, question: \"\", questionOptions: [],"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "一覧の外の写しが作業中・考え中のまま",
+      "timeout": 900
+    },
+    {
+      "id": "S2B59",
+      "title": "見直し 7: 「閉じた」の間も見出しの状態の札を出す",
+      "edits": [
+        {
+          "file": "ui/app/activity.js",
+          "old": "    const status = q(\"#app-state\"); status.hidden = !m || ended;",
+          "new": "    const status = q(\"#app-state\"); status.hidden = !m;"
+        }
+      ],
+      "run": [
+        {
+          "argv": [
+            "{venv_py}",
+            "tests/app_smoke.py",
+            "--only-place"
+          ],
+          "home": "real"
+        }
+      ],
+      "expect": "閉じた会話に状態の札か考え中を出した",
+      "timeout": 900
+    }
+  ]
+}

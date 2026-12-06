@@ -99,6 +99,9 @@ class HookWireTest(unittest.TestCase):
         self.assertEqual(self._wired_count(), 1)
         backups = list(self.settings.parent.glob("settings.json.bak-*"))
         self.assertEqual(len(backups), 1)                 # バックアップ作成
+        # バックアップは実行前の元の設定（2026-11-15: --wire は 3 回書く。同じ秒の中では後の書き込みが同じ名前を上書きし、
+        # 中身が「途中まで配線した後」になっていた＝秒をまたぐと 2 つになって負荷の高い Mac でだけ赤だった）
+        self.assertEqual(json.loads(backups[0].read_text(encoding="utf-8")), existing)
 
     def test_broken_settings_refuses_to_write(self):
         self.settings.parent.mkdir(parents=True)

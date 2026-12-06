@@ -64,22 +64,26 @@ export function attnKind(a) {
 }
 
 /**
- * 待たせている分。PWA の waitMin と同じ順: 掲示が出てからの分（ask.min）→ approvalMin →
+ * 待たせている秒。PWA の waitMin と同じ順: 掲示が出てからの分（ask.min）→ approvalMin →
  * 質問なら最後に書いてからの age（質問は approvalMin が 0 のまま）→ 止まった理由の経過。
  */
-export function waitMinutes(a) {
+export function waitSeconds(a) {
   if (!a) return 0;
   const ask = a.ask;
-  if (ask && typeof ask.min === "number" && Number.isFinite(ask.min) && ask.min >= 0) return Math.floor(ask.min);
-  const m = Math.floor(Number(a.approvalMin) || 0);
-  if (m > 0) return m;
+  if (ask && typeof ask.min === "number" && Number.isFinite(ask.min) && ask.min >= 0) return ask.min * 60;
+  const m = Number(a.approvalMin) || 0;
+  if (m >= 1) return m * 60;
   if (a.question || (ask && ask.kind === "question")) {
     const lead = (Array.isArray(a.sessions) ? a.sessions : []).find((x) => x && x.session === a.session) || a;
     const age = Number(lead.age);
-    if (lead.age != null && Number.isFinite(age) && age >= 0) return Math.floor(age / 60);
+    if (lead.age != null && Number.isFinite(age) && age >= 0) return age;
   }
   const er = errOf(a);
-  return er ? Math.floor((Number(er.ago) || 0) / 60) : 0;
+  return er ? Number(er.ago) || 0 : 0;
+}
+
+export function waitMinutes(a) {
+  return Math.floor(waitSeconds(a) / 60);
 }
 
 /** 待っている長さの短い語（「いま」「6分」「1時間5分」）。PWA の waitText と同じ刻み。 */

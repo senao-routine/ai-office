@@ -9,13 +9,16 @@ registerHooks({ resolve(specifier, context, next) {
   if (specifier.startsWith("/ui/")) return next(new URL(`..${specifier}`, import.meta.url).href, context);
   return next(specifier, context);
 } });
-const { clipFor, transitionTracker, D_PARTS, D_PARTS_CLAW, HYBRID_PARTS, WALK_STRIDE, WALK_RATE_MAX } = await import("../ui/iso/rigbot.js");
+const { createRigKit, clipFor, transitionTracker, D_PARTS, D_PARTS_CLAW, HYBRID_PARTS, WALK_STRIDE, WALK_RATE_MAX } = await import("../ui/iso/rigbot.js");
+
+const THREE = await import("../ui/vendor/three/three.module.min.js");
+const { makeSkeleton } = await import("../ui/iso/robot.js");
 
 /** scene3d が実際に組む poseKind の語彙（ui/iso/scene3d.js の poseKind 代入箇所から）。 */
 const STANDING = {
-  walk: "walk", "walk:question": "walk", "walk:celebrate": "walk", "walk:approval": "walk",
-  enter: "walk", run: "walk", exit: "walk",
-  greet: "cheer", celebrate: "cheer",
+  walk: "walk", "walk:question": "walk", "walk:celebrate": "victory_celebration", "walk:approval": "agree",
+  enter: "greet_01", run: "run", exit: "walk",
+  greet: "greet_01", celebrate: "victory_celebration",
   question: "look_around", think: "wait", chibi: "wait",
   "meeting:present": "idle", "meeting:stand": "idle", "external:": "idle",
 };
@@ -31,8 +34,8 @@ test("着席中は question / think でも座り clip（立ち clip だと椅子
   }
   // 歩き・一発芸は着席フラグより強い（遷移中に座り clip へ落ちない）
   assert.equal(clipFor("walk", true), "walk");
-  assert.equal(clipFor("greet", true), "cheer");
-  assert.equal(clipFor("celebrate", true), "cheer");
+  assert.equal(clipFor("greet", true), "greet_01");
+  assert.equal(clipFor("celebrate", true), "victory_celebration");
 });
 
 test("重ねる部品の集合（消えると表情・状態・小道具が黙って落ちる）", () => {
@@ -89,6 +92,7 @@ const { overlayFor, chibiBounce, RAISE_R, DESK_ARMS } = await import("../ui/core
 const { decodeClips, sampleClip, slerp } = await import("../ui/core/clip.js");
 const body = (await import("../ui/iso/gen/robot_body.js")).default;
 const clipData = decodeClips((await import("../ui/iso/gen/robot_clips.js")).default);
+Object.assign(clipData.clips, decodeClips((await import("../ui/iso/gen/robot_clips2.js")).default).clips);
 const sk = body.skeleton;
 const qmul = (a, b) => [a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0],
   a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
@@ -100,12 +104,14 @@ const qaxis = (a, ang) => { const n = Math.hypot(...a) || 1, s = Math.sin(ang / 
 const nodeOf = new Map(sk.joints.map((ni, j) => [sk.nodes[ni].name, { ni, j }]));
 const depth = (i) => { let d = 0; for (let j = sk.nodes[i].parent; j >= 0; j = sk.nodes[j].parent) d++; return d; };
 const ORDER = sk.nodes.map((_, i) => i).sort((a, b) => depth(a) - depth(b));
-function fk(local) {
+function fk(local, offsets = new Map()) {
   const W = [];
   for (const i of ORDER) {
     const l = local[i] || sk.nodes[i], p = sk.nodes[i].parent;
     if (p < 0) { W[i] = { p: [...l.t], q: [...l.r] }; continue; }
     const v = qrot(W[p].q, l.t);
+    const shift = offsets.get(i);
+    if (shift) for (let k = 0; k < 3; k++) v[k] += shift[k];
     W[i] = { p: [W[p].p[0]+v[0], W[p].p[1]+v[1], W[p].p[2]+v[2]], q: qmul(W[p].q, l.r) };
   }
   return W;
@@ -113,19 +119,21 @@ function fk(local) {
 const REST = fk([]);
 /** poseKind をオーバーレイ込みで解いて、手・頭のワールド位置と頭の前方ベクトルを返す。 */
 function solve(kind, t, seed, seated, since = Infinity, overlay = true) {
-  const sample = sampleClip(clipData.clips[clipFor(kind, seated)], clipData.fps, t);
+  const sample = sampleClip(clipData.clips[clipFor(kind, seated)], clipData.fps, kind === "approval" ? since : t, kind !== "approval");
   const local = [];
   for (let j = 0; j < sk.joints.length; j++) {
     const ni = sk.joints[j], r0 = sk.nodes[ni], s = sample[j];
     local[ni] = { r: s?.r ? [...s.r] : [...r0.r],
       t: s?.t ? [r0.t[0]+s.t[0], r0.t[1]+s.t[1], r0.t[2]+s.t[2]] : [...r0.t] };
   }
+  const offsets = new Map();
   if (overlay) for (const e of overlayFor(kind, t, seed, since)) {
     const { ni, j } = nodeOf.get(e.bone);
-    if (e.q) local[ni].r = slerp(sample[j]?.r || sk.nodes[ni].r, e.q, e.w);
+    if (e.offset) offsets.set(ni, e.offset);
+    else if (e.q) local[ni].r = slerp(sample[j]?.r || sk.nodes[ni].r, e.q, e.w);
     else local[ni].r = qmul(local[ni].r, qaxis(qrot(qconj(REST[ni].q), e.axis), e.angle));
   }
-  const W = fk(local), head = nodeOf.get("Head").ni;
+  const W = fk(local, offsets), head = nodeOf.get("Head").ni;
   return { rHand: W[nodeOf.get("R_Hand").ni].p, lHand: W[nodeOf.get("L_Hand").ni].p,
     head: W[head].p, fwd: qrot(W[head].q, qrot(qconj(REST[head].q), [1, 0, 0])) };
 }
@@ -147,19 +155,21 @@ test("承認の頷き: approval で頭の前方ベクトルが 0.3 秒に 0.05ra
   for (let s = 0; s <= 0.3001; s += 0.02) { const a = pitch(solve("approval", 10 + s, 0.7, true, s)); lo = Math.min(lo, a); hi = Math.max(hi, a); }
   assert.ok(hi - lo >= 0.05, `振れ ${(hi - lo).toFixed(3)}rad`);
   // 0.9 秒で終わる一発芸（包絡の外では差分ゼロ＝clip のまま）
-  assert.equal(overlayFor("approval", 10, 0.7, 2.0).length, 0);
+  assert.deepEqual(overlayFor("approval", 10, 0.7, 2.0), overlayFor("desk:", 10, 0.7));
 });
 
 test("打鍵: 作業中の席だけ手が動く（指示待ちの席とマグを持っている間は動かさない）", () => {
-  const span = (kind) => { const pts = []; for (let t = 10; t < 10.35; t += 0.01) pts.push(solve(kind, t, 0.2, true).rHand);
-    return Math.max(...pts.map((p) => dist(p, pts[0]))); };
-  // sit clip 自体が呼吸で 0.35 秒に 5mm ほど動く（実測）。打鍵はその 3 倍動くことで区別する
-  const work = span("desk::work"), idle = span("desk:");
-  assert.ok(work >= 0.012, `打鍵の振れ ${work.toFixed(4)}`);
-  assert.ok(work > idle * 2.5, `打鍵 ${work.toFixed(4)} と指示待ち ${idle.toFixed(4)} が区別できない`);
-  // 机の姿勢は作業中も指示待ちも同じ clip。働いている印（:work）が無い席では所作を足さない
-  assert.deepEqual(overlayFor("desk:", 10, 0.2), []);
-  assert.deepEqual(overlayFor("desk::mug", 10, 0.2), []);
+  // 同じ 0.35 秒窓の待機と比較する。打鍵の休止を含むので一周期以上を見る。
+  const span = (kind, start) => {
+    const p = solve(kind, start, .2, true).rHand;
+    return Math.max(...Array.from({ length: 35 }, (_, i) =>
+      dist(solve(kind, start + (i + 1) / 100, .2, true).rHand, p)));
+  };
+  const windows = Array.from({ length: 15 }, (_, i) => 10 + i * .35);
+  assert.ok(windows.some(start => span("desk::work", start) > Math.max(.012, 2.5 * span("desk:", start))));
+  for (const kind of ["desk:", "desk::mug"]) {
+    assert.ok(overlayFor(kind, 10, .2).every(e => !/Forearm|Upperarm|Hand/.test(e.bone)));
+  }
 });
 
 test("コンソール: external で両手が天面の方へ上がる（R75 が直した「ハサミが見えない」が戻らないように）", () => {
@@ -197,30 +207,17 @@ test("借り姿勢の定数は単位クォータニオン（生成 clip から�
 
 test("所作も遷移で混ざる（❗の発生・解消で腕が瞬間移動しない）", () => {
   // 仕様: 前の所作と今の所作を「同じ clip 姿勢の上に作って w で混ぜる」。w=0 は前のまま・w=1 は今だけ。
-  const blended = (prevKind, kind, t, w) => {
-    const sample = sampleClip(clipData.clips[clipFor(kind, true)], clipData.fps, t);
-    const bone = (name) => {
-      const { ni, j } = nodeOf.get(name), base = sample[j]?.r || sk.nodes[ni].r;
-      const put = (k, since) => {
-        let q = [...base];
-        for (const e of overlayFor(k, t, 0.9, since)) {
-          if (e.bone !== name) continue;
-          q = e.q ? slerp(q, e.q, e.w) : qmul(q, qaxis(qrot(qconj(REST[ni].q), e.axis), e.angle));
-        }
-        return q;
-      };
-      return slerp(put(prevKind, Infinity), put(kind, Infinity), w);
-    };
-    const local = [];
-    for (let j = 0; j < sk.joints.length; j++) {
-      const ni = sk.joints[j], r0 = sk.nodes[ni], s = sample[j];
-      local[ni] = { r: s?.r ? [...s.r] : [...r0.r], t: s?.t ? [r0.t[0]+s.t[0], r0.t[1]+s.t[1], r0.t[2]+s.t[2]] : [...r0.t] };
-    }
-    for (const name of ["R_Upperarm", "R_Forearm", "R_Hand"]) local[nodeOf.get(name).ni].r = bone(name);
-    return fk(local)[nodeOf.get("R_Hand").ni].p;
+  const material = new THREE.MeshBasicMaterial(), kit = createRigKit({ shell: material }, new THREE.Scene());
+  const blended = (elapsed) => {
+    const nodes = makeSkeleton(), rig = kit.attach(nodes);
+    rig.apply("desk:", 12 - elapsed, 0, true);
+    rig.apply("question", 12, 0, true, 12 - elapsed, "desk:");
+    const hand = rig.bonePos("R_Hand");
+    rig.dispose();
+    return hand;
   };
-  const down = blended("desk:", "question", 12.0, 0), up = blended("desk:", "question", 12.0, 1);
-  const mid = blended("desk:", "question", 12.0, 0.5);
+  const down = blended(0), mid = blended(.225), up = blended(.45);
+  kit.dispose(); material.dispose();
   assert.ok(up[1] - down[1] > 0.2, "そもそも挙手で手が上がっていない");
   assert.ok(mid[1] > down[1] + 0.05 && mid[1] < up[1] - 0.05, `補間の途中 ${mid[1].toFixed(3)} が両端のどちらかに張り付いている`);
   assert.ok(dist(mid, down) < dist(up, down), "混合が遷移先へ跳んでいる");
@@ -254,8 +251,32 @@ test("歩幅は clip から再計算した値と一致する（焼き直した�
   }
   assert.ok(Math.abs(stride - WALK_STRIDE) < 0.01,
     `clip の歩幅 ${stride.toFixed(3)} と定数 ${WALK_STRIDE} が食い違う（clip を焼き直したなら定数も更新する）`);
-  // 体は 1 周期のあいだに stride より遥かに長く進む＝滑りは残る。その事実を数値で残しておく
-  const overrun = (walk.duration * 1.25) / stride;
-  assert.ok(overrun > 10, `過走倍率 ${overrun.toFixed(1)}（歩幅の大きい clip を焼けば下がる）`);
-  assert.ok(WALK_RATE_MAX >= 1 && WALK_RATE_MAX <= 5, "再生速度の上限が現実的な範囲にある");
+  // R137: 足の滑りの門は tests/motion.test.mjs（滑り率 ≤0.25＝腰の上下・歩調・脚の振りまで込みで測る）へ移した。
+  // ここは「定数と clip が食い違ったら気づく」だけを持つ（WALK_RATE_MAX は R137-S3 で外しうる＝ここでは見ない）。
+  void WALK_RATE_MAX;
+});
+
+test("clip 見本は6本とも席の横で指定秒の骨を再現し、末尾で止まる", async () => {
+  const { motionPlayer, motionScript } = await import("../ui/iso/motion_lab.js");
+  const bank = decodeClips((await import("../ui/iso/gen/robot_clips2.js")).default);
+  const material = new THREE.MeshBasicMaterial(), kit = createRigKit({ shell: material }, new THREE.Scene());
+  const nodes = makeSkeleton(), rig = kit.attach(nodes);
+  try {
+    for (const name of ["agree", "run", "greet_01", "wave_goodbye_01", "victory_celebration", "fold_arms"]) {
+      const play = motionPlayer(motionScript("clip", name), { nodes, rig });
+      const clip = bank.clips[name];
+      for (const t of [0, 1 / 30, clip.duration + 1, .4, 0]) {
+        play(t);
+        assert.ok(nodes.root.position.x > 1 && nodes.root.position.y === 0);
+        const sample = sampleClip(clip, bank.fps, t, false);
+        for (const [j, bone] of rig.mesh.skeleton.bones.entries()) {
+          const rest = sk.nodes[sk.joints[j]], p = sample[j];
+          assert.deepEqual(bone.quaternion.toArray(), p?.r ?? rest.r, `${name} ${t} ${bone.name}`);
+          assert.deepEqual(bone.position.toArray(), p?.t ? rest.t.map((v, k) => v + p.t[k]) : rest.t);
+        }
+      }
+    }
+    assert.throws(() => motionScript("clip", "toString"), RangeError);
+    assert.equal(clipFor("run", false), "run");
+  } finally { rig.dispose(); kit.dispose(); material.dispose(); }
 });

@@ -1,0 +1,69 @@
+    1 /sbin/launchd    /sbin/launchd
+  100 /bin/zsh         /bin/zsh
+  101 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  102 /Applications/Ze /Applications/Zed.app/Contents/MacOS/zed
+  103 /bin/zsh         /bin/zsh
+  104 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  105 /bin/zsh         /bin/zsh
+  106 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  107 /fixture/bin/cla /fixture/bin/claude.exe --chrome-native-host
+  108 /opt/homebrew/bi /opt/homebrew/bin/tmux
+  109 /usr/bin/login   /usr/bin/login
+  110 -zsh             -zsh
+  111 /opt/homebrew/bi /opt/homebrew/bin/tmux
+  112 /bin/zsh         /bin/zsh
+  113 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  114 /bin/zsh         /bin/zsh
+  115 /fixture/bin/cla /fixture/bin/claude -n --remote-control --model --permission-mode
+  116 /bin/zsh         /bin/zsh
+  117 /fixture/bin/cla /fixture/bin/claude -n --resume --remote-control
+  118 /opt/homebrew/bi /opt/homebrew/bin/tmux
+  119 /fixture/bin/pro /fixture/bin/proc1
+  120 /fixture/bin/App /fixture/bin/App Support/claude --output-format --verbose --input-format --model --permission-prompt-tool --allowedTools --disallowedTools --setting-sources --permission-mode --include-partial-messages --replay-user-messages --settings
+  121 /bin/zsh         /bin/zsh
+  122 /fixture/bin/cla /fixture/bin/claude -n --resume --remote-control
+  123 /bin/zsh         /bin/zsh
+  124 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  125 /bin/zsh         /bin/zsh
+  126 /fixture/bin/cla /fixture/bin/claude -n --resume --remote-control
+  127 /fixture/bin/pro /fixture/bin/proc2
+  128 /fixture/bin/cla /fixture/bin/claude.exe --chrome-native-host
+  129 /fixture/bin/cla /fixture/bin/claude.exe --chrome-native-host
+  130 /bin/zsh         /bin/zsh
+  131 /fixture/bin/cla /fixture/bin/claude -n --remote-control --model --permission-mode
+  132 /bin/zsh         /bin/zsh
+  133 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  134 /bin/zsh         /bin/zsh
+  135 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  136 /bin/zsh         /bin/zsh
+  137 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  138 /bin/zsh         /bin/zsh
+  139 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  140 /fixture/bin/pro /fixture/bin/proc1
+  141 /fixture/bin/App /fixture/bin/App Support/claude --output-format --verbose --input-format --model --permission-prompt-tool --allowedTools --disallowedTools --setting-sources --permission-mode --include-partial-messages --replay-user-messages --settings
+  142 /opt/homebrew/bi /opt/homebrew/bin/tmux
+  143 /bin/zsh         /bin/zsh
+  144 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  145 /bin/zsh         /bin/zsh
+  146 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  147 /bin/bash        /bin/bash
+  148 /fixture/bin/cla /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  149 /bin/bash        /bin/bash
+  150 /fixture/bin/cla /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  151 /bin/bash        /bin/bash
+  152 /fixture/bin/cla /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  153 /bin/bash        /bin/bash
+  154 /fixture/bin/cla /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  155 /bin/bash        /bin/bash
+  156 /fixture/bin/cla /fixture/bin/claude remote-control --spawn --no-create-session-in-dir
+  158 /Applications/Ap /Applications/App1.app/Contents/MacOS/app1
+  159 /bin/zsh         /bin/zsh
+  160 /fixture/bin/cla /fixture/bin/claude -n --remote-control --model --permission-mode
+  161 /bin/zsh         /bin/zsh
+  162 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  163 /bin/zsh         /bin/zsh
+  164 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  165 /bin/zsh         /bin/zsh
+  166 /fixture/bin/cla /fixture/bin/claude -n --remote-control
+  167 /bin/zsh         /bin/zsh
+  168 /fixture/bin/cla /fixture/bin/claude -n --remote-control --model --permission-mode

@@ -127,6 +127,10 @@
     }
    },
    "disp": "atlas-api",
+   "wait": {
+    "k": "turn",
+    "n": 1
+   },
    "evidence": {
     "kind": "tested",
     "ago": 120
@@ -415,6 +419,10 @@
    "dept": "インフラ",
    "role": "運用",
    "disp": "インフラ",
+   "wait": {
+    "k": "turn",
+    "n": 2
+   },
    "evidence": {
     "kind": "tested",
     "ago": 600
@@ -842,6 +850,9 @@
    "dept": "ショップ",
    "role": "フロント",
    "disp": "ショップ 3号",
+   "wait": {
+    "k": "idle"
+   },
    "evidence": {
     "kind": "committed",
     "ago": 700
@@ -905,7 +916,10 @@
    "stuckTool": "",
    "dept": "ブログ編集部",
    "role": "記事制作",
-   "disp": "ブログ編集部 2号"
+   "disp": "ブログ編集部 2号",
+   "wait": {
+    "k": "idle"
+   }
   },
   {
    "session": "sess-pk-24",
@@ -1366,7 +1380,10 @@
    "role": "vscode",
    "vendor": "codex",
    "tokens": 6000,
-   "disp": "データ整形 2号"
+   "disp": "データ整形 2号",
+   "wait": {
+    "k": "idle"
+   }
   },
   {
    "session": "cx-pk0000000000c3",
@@ -1655,7 +1672,11 @@
      "completed": 5
     }
    },
-   "disp": "atlas-api 2号"
+   "disp": "atlas-api 2号",
+   "wait": {
+    "k": "turn",
+    "n": 1
+   }
   },
   {
    "projectId": "9719c611e053",
@@ -2052,7 +2073,11 @@
     }
    ],
    "title": "",
-   "disp": "インフラ 3号"
+   "disp": "インフラ 3号",
+   "wait": {
+    "k": "turn",
+    "n": 2
+   }
   },
   {
    "projectId": "d7aef143f7f1",
@@ -2653,7 +2678,10 @@
     }
    ],
    "title": "",
-   "disp": "ショップ"
+   "disp": "ショップ",
+   "wait": {
+    "k": "idle"
+   }
   },
   {
    "projectId": "037e9e6a9912",
@@ -2739,7 +2767,10 @@
     }
    ],
    "title": "",
-   "disp": "ブログ編集部 3号"
+   "disp": "ブログ編集部 3号",
+   "wait": {
+    "k": "idle"
+   }
   },
   {
    "projectId": "0c43eb399a57",
@@ -3409,7 +3440,10 @@
     }
    ],
    "title": "データ整形",
-   "disp": "データ整形 2号"
+   "disp": "データ整形 2号",
+   "wait": {
+    "k": "idle"
+   }
   },
   {
    "projectId": "93b3b08b76bc",

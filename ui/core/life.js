@@ -7,6 +7,8 @@
 // 区分（zone）・席（seat）は変えない＝フッターと台帳の数字が動かず、机の画面も点いたまま。歩く・戻るは pxwalk.stepWalkers
 // （目的地が変われば今いる場所から経路を引き直す既存の掟）に任せる。固定時刻・停止・再生（live でない）は誰も動かさない。
 import { LIFE_SPOTS, tintHash } from "./pxroom.js";
+import { seedOf } from "./anim.js";
+import { stableIndex } from "./world.js";
 
 /**
  * 散歩の時間割（秒）。period 秒を slots 枠に割り、人ごとの枠（キーのハッシュの剰余）の先頭 span 秒だけ机を離れる。
@@ -91,4 +93,36 @@ export function lifeTargets(actors, t, opts = {}) {
     away += 1;
   }
   return { actors: out, away, assign };
+}
+
+// 起動直後や窓の途中で席に戻った人は、実際に出発できる時刻から数える。
+const departure = (start, ctx) => Math.max(start, 15, ctx.departedAt ?? start);
+const standing = (x, z, yaw) => ({ x, z, yaw, y: 0, role: "stand" });
+
+/** 作業中は 260 秒に 26 秒だけコーヒーへ。3 人分の立ち位置を使う。 */
+export function excursionFor(agent, t, ctx) {
+  if (t < 15 || agent.zone !== "desk" || agent.state !== "working" || !ctx.coffee) return null;
+  const phase = (t + seedOf(agent.id) * 40) % 260;
+  if (phase >= 26) return null;
+  const start = t - phase, x = ctx.coffee.x - .8 + .75 * stableIndex(agent.id, 3);
+  if (start + 26 - departure(start, ctx) < ctx.travelSeconds(ctx.home, [x, ctx.coffee.z]) + 6) return null;
+  return standing(x, ctx.coffee.z, Math.PI);
+}
+
+/** 指示待ちの離席は 7 組のうち 1 組ずつ。各組の持ち時間は 34 秒。 */
+export function idleLifeFor(agent, t, ctx) {
+  if (t < 15 || agent.zone !== "desk" || agent.state !== "waiting" || agent.attention || !ctx.idleSpots?.length) return null;
+  const phase = t % 238 - 34 * stableIndex(agent.id, 7);
+  if (phase < 0 || phase >= 34) return null;
+  const start = t - phase, depart = departure(start, ctx);
+  const spots = ctx.idleSpots, first = stableIndex(agent.id, spots.length);
+  // 次の組が出る前に帰席する。いつもの場所が遠ければ、同じ順序で別の候補を試す。
+  for (let i = 0; i < spots.length; i++) {
+    const { x, z, yaw } = spots[(first + i) % spots.length];
+    const dest = [x, z], leave = start + 34 - ctx.travelSeconds(dest, ctx.home);
+    if (depart + ctx.travelSeconds(ctx.home, dest) + 6 <= leave) {
+      return t < leave ? standing(x, z, yaw) : null;
+    }
+  }
+  return null;
 }

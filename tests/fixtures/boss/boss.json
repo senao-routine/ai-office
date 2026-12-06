@@ -1,0 +1,39 @@
+{
+  "_note": "R143-S2a: ボスのまとめと報告の材料（固定ワールド tests/fixtures/world/boss.json と組で使う）。tools/ui_shot.py の boss_fixture が、名簿（世界の roster／employees）とこの材料から、サーバーの関数（office_boss.build_brief・proposal_marks・with_proposals）で GET /api/boss/brief・report の答えを組む＝golden app_boss と tests/app_smoke.py の boss の節が使う。返事の文は合成（実物の会話・名前・道筋は使わない）。",
+  "now": 1753800000,
+  "lang": "ja",
+  "res": {"sevenDay": 61, "staleSec": 120},
+  "gauge": {"id": "codex", "status": "ok", "usedPercent": 17, "windowMinutes": 10080, "resetsAt": 1754060000,
+            "sourceMtime": 1753799900, "secondary": null},
+  "config": {},
+  "state": {
+    "lastReportAt": 1753792800,
+    "firstSpeech": {"at": 1753796400, "days": {
+      "2025-07-15": 365, "2025-07-16": 372, "2025-07-17": 368, "2025-07-18": 380, "2025-07-19": 359, "2025-07-20": 366,
+      "2025-07-21": 374, "2025-07-22": 371, "2025-07-23": 362, "2025-07-24": 369, "2025-07-25": 377, "2025-07-26": 364,
+      "2025-07-27": 370, "2025-07-28": 367}}
+  },
+  "finished": {"ok": true, "why": "", "items": [
+    {"sid": "f1a2b3c4-0000-4000-8000-000000000001", "finishedAt": 1753798680, "inRoster": false, "humanRun": true,
+     "name": "週報の下書き", "projectId": "a1b2c3d4e5f6", "evidence": {"kind": "committed", "ago": 1500},
+     "evidenceInTurn": true, "listening": false},
+    {"sid": "e5f6a7b8-0000-4000-8000-000000000002", "finishedAt": 1753796700, "inRoster": false, "humanRun": true,
+     "name": "ログの整理", "projectId": "b2c3d4e5f6a1", "evidence": {"kind": "tested", "ago": 3400},
+     "evidenceInTurn": true, "listening": false},
+    {"sid": "c9d0e1f2-0000-4000-8000-000000000003", "finishedAt": 1753789200, "inRoster": false, "humanRun": true,
+     "name": "設定の掃除", "projectId": "c3d4e5f6a1b2", "evidence": {"kind": "failed", "ago": 10900},
+     "evidenceInTurn": false, "listening": false},
+    {"sid": "a3b4c5d6-0000-4000-8000-000000000004", "finishedAt": 1753792800, "inRoster": false, "humanRun": true,
+     "name": "README の見直しと文言の統一", "projectId": "d4e5f6a1b2c3", "evidence": {"kind": "tested", "ago": 20000},
+     "evidenceInTurn": false, "listening": false},
+    {"sid": "b7c8d9e0-0000-4000-8000-000000000005", "finishedAt": 1753782000, "inRoster": false, "humanRun": true,
+     "name": "画面の文言", "projectId": "e5f6a1b2c3d4", "evidence": null, "evidenceInTurn": false, "listening": false}
+  ]},
+  "replies": {
+    "f1a2b3c4-0000-4000-8000-000000000001": "週報の下書きを作って、表の数字を確かめました。\n\n## 次の一手（推し順）\n1. **推し**: 先週の数字と並べて差を 1 行で書く\n2. 表の見出しを短くする\n3. 古い下書きを片づける\n",
+    "e5f6a7b8-0000-4000-8000-000000000002": "ログを日付ごとに分けました。テストは全部通っています。",
+    "c9d0e1f2-0000-4000-8000-000000000003": "設定の掃除の途中で、テストが 1 つ落ちました。原因はまだ分かっていません。",
+    "a3b4c5d6-0000-4000-8000-000000000004": "README の言い回しをそろえました。\n提案: 英語版にも同じ 1 行を足す",
+    "b7c8d9e0-0000-4000-8000-000000000005": "文言を 3 か所直しました。\n推しは、画面で 1 回読んでから決めることです。"
+  }
+}

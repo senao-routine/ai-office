@@ -1557,6 +1557,10 @@ html.iso-stream, html.iso-stream body { background: transparent; }
   .hud.ui-cockpit .pxrow .dstate-label { white-space: normal; overflow: visible; text-overflow: clip; }
 }
 .hud.ui-cockpit.stream-mode #stream-subtitle { font-size: var(--cp-font-body, 14px); }
+.hud .settings-group {
+  display: flex; flex-direction: column; gap: 8px;
+}
+.hud .settings-group > .msubtitle { margin: 0; }
 .hud.ui-cockpit .cp-settings-group {
   display: flex; flex-direction: column; gap: 12px;
   border-top: 1px solid var(--iso-line); padding-top: 12px;

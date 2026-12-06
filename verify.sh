@@ -110,6 +110,7 @@ python3 tools/js_layer_lint.py || ng "R50 層lint 違反（core の逆流）"
 python3 tools/css_var_lint.py || ng "R90 CSS変数lint 違反（未定義の var()）"
 python3 tools/mjs_wire_lint.py || ng "R90 配線lint（tests/*.mjs・スモークが走っていない／golden の表 3 か所がずれている）"
 if command -v node >/dev/null 2>&1; then
+  node --test tests/body_language.test.mjs tests/motion.test.mjs tests/attention_view.test.mjs || ng "R137 コマ数・歩行経路・姿勢・所作・挙手の見え方"
   # R90: presentation 側（ui/iso・ui/hud・ui/platform）の node テスト。
   # ★ここに**全部**列挙する。R90 で6本作ったのに、sound だけ配線して残り5本（33件）が
   #   どのゲートからも呼ばれていなかった（2026-09-08 の監査で発覚）。
@@ -290,7 +291,8 @@ else
   echo "  - node無し → worker.js構文チェック省略"
 fi
 # R90-H: サイズゲート。PWA 同梱物とテクスチャは「増えても気づかない」種類の退行なので上限を機械で固定。
-#   modules_data.js raw ≤ 800KB / gzip ≤ 200KB（R99-P4-6 で PWA の部屋を 3D からドット絵へ＝3D の一式を外した。
+#   modules_data.js raw ≤ 900KB / gzip ≤ 200KB（R148: ドット絵の粒を 2 倍にした分＝コマとタイルの文字のグリッドが 4 倍の字数になり、
+#   生が 689,688B → 約 816,000B。運ぶ量は gzip で決まる＝ gzip の門は変えない。生は描き込んでも増えない〔1 文字 1 ドット〕。旧= 800KB・R99-P4-6 で PWA の部屋を 3D からドット絵へ＝3D の一式を外した。
 #   実測 raw 380,925B / gzip 102,719B〔2026-09-26〕。3D（約 1MB）が戻れば必ず赤。旧の上限は 3.5MB/1.2MB）。
 #   R122: 3D は別束 modules_3d.js。実測およそ raw 2.9MB / gzip 1.24MB に余裕を持たせ 3.4MB / 1.5MB。
 #   通常束の上限は据え置き＝ドット絵を選んだ端末へ 3D の転送を混ぜない。
@@ -304,7 +306,7 @@ m = root / "relay/src/modules_data.js"
 if m.is_file():
     raw = m.read_bytes()
     gz = len(gzip.compress(raw, 6))
-    if len(raw) > 800_000: bad.append(f"modules_data.js raw {len(raw)//1024}KB > 800KB")
+    if len(raw) > 900_000: bad.append(f"modules_data.js raw {len(raw)//1024}KB > 900KB")
     if gz > 200_000: bad.append(f"modules_data.js gzip {gz//1024}KB > 200KB（3D が PWA に戻っていないか）")
     print(f"  ✓ modules_data.js サイズ raw {len(raw)//1024}KB / gzip {gz//1024}KB")
 m3 = root / "relay/src/modules_3d.js"
@@ -499,6 +501,14 @@ CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:$TPORT/api/office
 [ "$CODE" = "403" ] && ok "M4 GET /api/office CSRFガード (ヘッダ無403)" || ng "M4 /api/office CSRF失敗 (code=$CODE)"
 CODE=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Office-Local: 1" http://127.0.0.1:$TPORT/api/office)
 [ "$CODE" = "200" ] && ok "M4 GET /api/office ヘッダ有り200" || ng "M4 /api/office 正常系失敗 (code=$CODE)"
+# R143-S1a-2 ▶ boss: まとめは GET（loopback＋CSRF）・POST は Origin 必須・office_json に boss の鍵が無い（正本= docs/boss.md）
+CODE=$(curl -s -o /dev/null -w "%{http_code}" $H_LOCAL "http://127.0.0.1:$TPORT/api/boss/brief")
+[ "$CODE" = "200" ] && ok "R143 GET /api/boss/brief (200)" || ng "R143 /api/boss/brief 失敗 (code=$CODE)"
+CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST "http://127.0.0.1:$TPORT/api/boss/event" $H_LOCAL \
+  -H "Content-Type: application/json" -d '{"ev":"open","via":"row"}')
+[ "$CODE" = "403" ] && ok "R143 /api/boss/ の POST は Origin 必須 (403)" || ng "R143 Origin なしの boss の POST が通った (code=$CODE)"
+curl -s $H_LOCAL http://127.0.0.1:$TPORT/api/office | python3 -c 'import sys,json; assert "boss" not in json.load(sys.stdin)' \
+  && ok "R143 office_json に boss の鍵が無い" || ng "R143 office_json に boss の鍵がある"
 # R86-H: 承認・質問への回答経路（掲示が無ければ開かない・CSRF配下・allowはローカルのみ）
 # R100-0: 掲示と回答は 1 件ごと（<session>.<askId>.json）・回答 API は askId で 1 件を指す・Origin 必須（ブラウザの画面から）
 mkdir -p "$VHOME/.claude/office_approvals"
@@ -813,6 +823,14 @@ elif [ -x "$VENV_PY" ] && "$VENV_PY" -c 'import playwright' >/dev/null 2>&1 \
   "$VENV_PY" tools/ui_shot.py --style app --check | sed 's/^/  /'
   RC_SHOT=${PIPESTATUS[0]}
   [ "$RC_SHOT" = "0" ] || ng "R122 明るい画面のビジュアル回帰失敗 (exit $RC_SHOT)"
+  # R143-S2a: ボスの行と報告パネル（固定の世界 boss＋tests/fixtures/boss/boss.json・?boss=open の見本）。app.png は行を出さないまま
+  "$VENV_PY" tools/ui_shot.py --style app --world boss --query boss=open --name app_boss --check | sed 's/^/  /'
+  RC_SHOT=${PIPESTATUS[0]}
+  [ "$RC_SHOT" = "0" ] || ng "R143 ボスの報告のビジュアル回帰失敗 (exit $RC_SHOT)"
+  # R143-S2b: ボスの下書きの枠（「あなたの番」の下の別枠・?boss=drafts の見本＝固定の世界 boss の下書き 2 本）。app_boss は枠を出さないまま
+  "$VENV_PY" tools/ui_shot.py --style app --world boss --query boss=drafts --name app_boss_drafts --check | sed 's/^/  /'
+  RC_SHOT=${PIPESTATUS[0]}
+  [ "$RC_SHOT" = "0" ] || ng "R143 ボスの下書きの枠のビジュアル回帰失敗 (exit $RC_SHOT)"
   "$VENV_PY" tools/ui_shot.py --style iso --check | sed 's/^/  /'
   RC_SHOT=${PIPESTATUS[0]}
   [ "$RC_SHOT" = "0" ] || ng "R90 新UI(iso)ビジュアル回帰失敗 (exit $RC_SHOT)"
@@ -854,7 +872,7 @@ elif [ -x "$VENV_PY" ] && "$VENV_PY" -c 'import playwright' >/dev/null 2>&1 \
   [ "$RC_SHOT" = "0" ] || ng "R99 コックピットのビジュアル回帰失敗 (exit $RC_SHOT)"
   # R99 Phase 3: 部屋が詰まった絵（22 プロジェクト＝机が埋まり、受付に確認待ちの列と standby が並ぶ）。
   # basic の 9 体だけでは受付の列の詰め方と standby の並びが回帰しても写らない（iso/pixel の xl22 と同じ理由）。
-  "$VENV_PY" tools/ui_shot.py --style cockpit --world xl22 --name cockpit_xl22 --check | sed 's/^/  /'
+  "$VENV_PY" tools/ui_shot.py --style cockpit --world cockpit_xl22 --name cockpit_xl22 --check | sed 's/^/  /'
   RC_SHOT=${PIPESTATUS[0]}
   [ "$RC_SHOT" = "0" ] || ng "R99 コックピット(22 プロジェクト)ビジュアル回帰失敗 (exit $RC_SHOT)"
   # R99 Phase 3: サーバーが実際に出す語彙を全部揃え、部屋に全員が入る固定ワールド
@@ -1049,6 +1067,18 @@ case $? in
   3) echo "  - $_ev_out" ;;
   4) echo "  ⚠ $_ev_out"; EVIDENCE_WARN=1 ;;
   *) ng "証拠列の分類の見張りが落ちた（python3 tools/evidence_watch.py で再現・例外にパスが載りうるので本文は出さない）" ;;
+esac
+
+# R144-M3-S1a: 実物の一覧（claude agents --json）の形のカナリア。interactive の全行が pid・uuid の sid・整数の startedAt を持ち、
+# 行の数が ps 側の数え方（expected_rows）と ±1 で合う・印の lsof（U9）の形どおり。読み取りだけ（モデルは呼ばない・会話は起こさない）。
+# 出すのは数とキーの名前と版だけ（名前・パス・id は出さない）。形違いは赤／claude が無い・会話が 0 本＝測れない（rc 2）は step 内の ⚠
+# （最終行の ⚠ には混ぜない）／確かめの間に既定の設定が変わった（rc 3）は赤＝原因の切り分けが先。正本= docs/session-identity.md の 7 節
+_probe_out=$(python3 tools/probe_cli.py --readonly 2>&1)
+case $? in
+  0) ok "agents カナリア OK（python3 tools/probe_cli.py --readonly が rc 0＝形は契約どおり・行の数は ps と ±1）" ;;
+  2) echo "  ⚠ agents カナリア省略（測れない: claude が無い・照会の失敗・会話が 0 本）" ;;
+  3) printf '%s\n' "$_probe_out" | sed 's/^/    /'; ng "agents カナリア: 確かめの間に既定の設定が変わった（原因の切り分けが先・python3 tools/probe_cli.py --readonly で再現）" ;;
+  *) printf '%s\n' "$_probe_out" | sed 's/^/    /'; ng "agents カナリア失敗＝実物の一覧の形か数が契約と違う（python3 tools/probe_cli.py --readonly で再現・docs/session-identity.md）" ;;
 esac
 
 sec "9"

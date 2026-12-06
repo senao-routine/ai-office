@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildWorld } from "./world.js";
+import { buildWorld, deskViewWorld } from "./world.js";
 import { createReplay, digestSummary, replayFrame, REPLAY_SECONDS } from "./replay.js";
 
 const world = () => buildWorld({ roster: [{ projectId: "p1", session: "s1", name: "Studio",
@@ -133,4 +133,15 @@ test("empty days, unknown first visits and unavailable data never auto-open", ()
   assert.equal(digestSummary(world(), { ...digest, available: false }, 5000), null);
   assert.equal(digestSummary(world(), { ...digest, totals: {} }, 5000), null);
   assert.equal(digestSummary(world(), digest, 10).away, 0);
+});
+
+test("再生中も現在から持ち越した待機場所と3Dの机はそれぞれの区分で数える", () => {
+  const current = buildWorld({ employees: [{ session: "held", state: "resting", wait: { k: "quota" } }] });
+  for (const [base, zone] of [[current, "wait"], [deskViewWorld(current), "desk"]]) {
+    const frame = replayFrame(replay([], base), 0).world;
+    assert.equal(frame.agents[0].zone, zone);
+    assert.equal(frame.counts[zone], 1);
+    assert.equal(frame.counts.lounge, 0);
+    assert.equal(frame.seats.size, 1);
+  }
 });

@@ -23,15 +23,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOK = ROOT / "hooks" / "office-event.sh"
+# R146-P1: python の文はヒアドキュメント 2 本を fd 3（軽い半分）と fd 4（重い半分）で渡す（bash の変数へ読まない）
 _PY_HEREDOC_RE = re.compile(
-    r"^read -r -d '' PY <<'PYEOF'\n(.*?)\nPYEOF$", re.S | re.M)
+    r"3<<'PYEOF' 4<<'PYHEOF' >/dev/null 2>&1\n(.*?)\nPYEOF$", re.S | re.M)
+_PYH_HEREDOC_RE = re.compile(
+    r"^PYEOF\n(.*?)\nPYHEOF$", re.S | re.M)
 
 
 def embedded_python():
-    """hook 内の PY ヒアドキュメント本体（office-event.sh が実際に実行する python）。
+    """hook 内の PY ヒアドキュメント本体（office-event.sh が実際に実行する python の「軽い半分」）。
     R106: hook の python は `/usr/bin/python3`（3.9）が先に選ばれ得る（.claude/rules/hooks.md）。"""
     m = _PY_HEREDOC_RE.search(HOOK.read_text(encoding="utf-8"))
     assert m, "office-event.sh の PY ヒアドキュメントの形が変わった（抽出できない）"
+    return m.group(1)
+
+
+def embedded_heavy():
+    """R146-P1: 「重い半分」（Bash の分類。軽い半分が要る形の時だけ fd 4 から読んで翻訳して走らせる）。"""
+    m = _PYH_HEREDOC_RE.search(HOOK.read_text(encoding="utf-8"))
+    assert m, "office-event.sh の PYH ヒアドキュメントの形が変わった（抽出できない）"
     return m.group(1)
 
 
@@ -492,12 +502,18 @@ class EventHookTest(unittest.TestCase):
             os.chmod(base, 0o700)
 
     def test_permissions_and_append(self):
+        def child_day():        # hook の子と同じ環境（TZ を渡さない＝その機の暦）で見た今日
+            return subprocess.run(["/bin/date", "+%Y-%m-%d"], capture_output=True, text=True,
+                                  env={"HOME": str(self.home), "PATH": "/usr/bin:/bin"}).stdout.strip()
+        before = child_day()
         for i in range(3):
             run_hook(self.home, {"session_id": "sess-evt-0006", "hook_event_name": "Stop", "cwd": "/w"})
         d = self.home / ".claude" / "office_events"
         self.assertEqual(stat.S_IMODE(d.stat().st_mode), 0o700)
         files = list(d.glob("*.jsonl"))
         self.assertEqual(len(files), 1)
+        # R146-P1: ファイルの名前はその機の暦の日（datetime を読み込まずに決める＝ time.strftime）。日付をまたぐ瞬間だけ前後を許す
+        self.assertIn(files[0].name, {before + ".jsonl", child_day() + ".jsonl"})
         self.assertEqual(stat.S_IMODE(files[0].stat().st_mode), 0o600)
         self.assertEqual(len(lines(self.home)), 3)
 
@@ -532,6 +548,7 @@ class EventHookTest(unittest.TestCase):
         """R106 で足した commit の HEAD 判定・test の要約判定を含め、hook の python は
         `/usr/bin/python3`（3.9）でも import エラーにならない構文であること。"""
         ast.parse(embedded_python(), feature_version=(3, 9))
+        ast.parse(embedded_heavy(), feature_version=(3, 9))     # R146-P1: 重い半分も同じ python で走る
 
 
 class RunnerOutputEvidenceTest(unittest.TestCase):
@@ -1037,6 +1054,179 @@ class CommitGroundTruthTest(unittest.TestCase):
         # ground truth は self.repo の HEAD が不変なので確定しない（override しない）。
         # old の文字形判定はこの単体の形を拾えるので、答えはそこから来る（ground truth に消されない）。
         self.assertEqual(rec["kind"], "git:commit")
+
+
+class LightPathTest(unittest.TestCase):
+    """R146-P1（2026-12-03・本人の実データ＝1 日 39,028 回・1 回 約 120 ms）: 記録係を軽くした直しの番人。
+    軽い半分は json・re を読み込まず、重い半分（Bash の分類）は要る形の時だけ走る。書く行は直す前と同じ
+    （kind が付くのは後の行だけ、の 1 点を除く＝読み手はどれも後の行しか見ない）。"""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="office_event_light_"))
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+
+    def test_rows_are_byte_for_byte_what_json_dumps_writes(self):
+        """行は json を読み込まずに組み立てる＝ json.dumps（ensure_ascii=False・区切り `,` `:`）と字まで同じ。
+        引用符・逆斜線・制御文字・日本語・絵文字・U+2028 を、書く欄（tool・nt・sub・task・tgt）に通す。"""
+        nasty = ['we"ird\\tool', "日本語の道具", "a\tb\nc", "\u0001\u001f\u007f", "😀" * 5, "\u2028\u2029", "</script>"]
+        for i, text in enumerate(nasty):
+            run_hook(self.home, {"session_id": f"sess-lt-{i:04d}", "hook_event_name": "SubagentStop", "cwd": "/w/秘密",
+                                 "tool_name": text, "notification_type": text, "agent_id": text, "task_id": text})
+            run_hook(self.home, {"session_id": f"sess-lt-{i:04d}", "hook_event_name": "PreToolUse", "cwd": "/w",
+                                 "tool_name": "Read", "tool_input": {"file_path": "/w/" + text.replace("/", "_")}})
+        ls = lines(self.home)
+        self.assertEqual(len(ls), 2 * len(nasty))
+        for line in ls:
+            rec = json.loads(line)
+            self.assertEqual(line, json.dumps(rec, ensure_ascii=False, separators=(",", ":")))
+            self.assertEqual(list(rec), ["v", "ts", "ev", "sid", "cwdh", "tool", "tgt", "kind", "nt", "sub",
+                                         "ag", "task", "ok", "src", "plen"])
+            self.assertIs(type(rec["ts"]), float)
+            self.assertIs(rec["ok"], True)
+        first = json.loads(ls[0])
+        self.assertEqual((first["tool"], first["nt"], first["sub"], first["task"]), ('we"ird\\tool',) * 4)
+        self.assertEqual(json.loads(ls[5])["tgt"], "a b c")          # clip は空白の並びを 1 つの空白にする
+        self.assertEqual(json.loads(ls[4])["sub"], "a b c")
+        self.assertEqual(json.loads(ls[6])["tool"], "\u0001 \u007f")  # U+001F は空白の仲間＝clip が空白 1 つにする
+        self.assertIn('"tool":"\\u0001 \u007f"', ls[6])            # 制御文字は \\u の形で逃がして書く（DEL は逃がさない）
+        self.assertEqual(len(first["cwdh"]), 12)
+        import hashlib
+        self.assertEqual(first["cwdh"], hashlib.sha1("/w/秘密".encode("utf-8")).hexdigest()[:12])
+
+    def test_input_is_accepted_exactly_like_json_loads(self):
+        """入力は C の読み手を直接呼んで読む＝通す形・断る形は json.loads と同じ（外れた形は json.loads に任せる）。"""
+        base = '{"session_id":"%s","hook_event_name":"Stop","cwd":"/w"%s}'
+        cases = [
+            ("sess-in-0001", "  \n\t" + base % ("sess-in-0001", "") + " \r\n\n", True),      # 前後の空白は通す
+            ("sess-in-0002", base % ("sess-in-0002", "") + " x", False),                        # 後ろに残りが在れば断る
+            ("sess-in-0003", base % ("sess-in-0003", "") + "{}", False),
+            ("sess-in-0004", base % ("sess-in-0004", ',"x":NaN'), True),                        # json.loads は NaN を通す
+            ("sess-in-0005", base % ("sess-in-0005", ',"x":-Infinity,"y":1e999,"z":12345678901234567890123'), True),
+            ("sess-in-0006", "\ufeff" + base % ("sess-in-0006", ""), False),                    # BOM は断る
+            ("sess-in-0007", base % ("sess-in-0007", ',"session_id":"sess-in-dupe"'), True),    # 同じ鍵は後が勝つ
+            ("sess-in-0008", base % ("sess-in-0008", ',"ctl":"a\tb"'), False),                  # 文字列の中の生の制御文字
+            ("sess-in-0009", base % ("sess-in-0009", ',"deep":' + "[" * 300 + "]" * 300), True),
+        ]
+        for _sid, raw, _ok in cases:
+            r, _ = run_hook(self.home, raw)
+            self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""), raw[:60])
+            try:
+                json.loads(raw)
+                accepted = True
+            except ValueError:
+                accepted = False
+            self.assertEqual(accepted, _ok, raw[:60])                                # 表の期待が json.loads と合っている
+        got = [json.loads(ln)["sid"] for ln in lines(self.home)]
+        self.assertEqual(got, ["sess-in-0001", "sess-in-0004", "sess-in-0005", "sess-in-dupe", "sess-in-0009"])
+
+    def test_event_names_are_ascii_letters_only(self):
+        for i, ev in enumerate(["Stop", "Ｓｔｏｐ", "Stopé", "Stop1", "Sto p", "", "S" * 41, "S" * 40]):
+            run_hook(self.home, {"session_id": f"sess-ev-{i:04d}", "hook_event_name": ev, "cwd": "/w"})
+        self.assertEqual([json.loads(ln)["ev"] for ln in lines(self.home)], ["Stop", "S" * 40])
+
+    def _run_light(self, payload):
+        """軽い半分を、重い半分の代わりに「走ったら印を書く」だけの文を渡して走らせる＝重い半分へ入ったかが分かる。"""
+        mark = self.home / "heavy.mark"
+        cache = self.home / ".claude" / ".office_python"
+        py = cache.read_text(encoding="utf-8") if cache.exists() else "/usr/bin/python3"
+        if not os.access(py, os.X_OK):
+            py = sys.executable
+        probe = self.home / "probe.py"                       # 重い半分の代わり（hook は fd 4 から読む）
+        probe.write_text("import os\nopen(os.environ['OFFICE_TEST_MARK'], 'a').write('x')\n", encoding="utf-8")
+        r = subprocess.run(["/bin/bash", "-c", 'exec "$0" -I -S -c "$1" 4<"$2"', py, embedded_python(), str(probe)],
+                           input=json.dumps(payload), capture_output=True, text=True,
+                           env={"OFFICE_HOME": str(self.home), "HOME": str(self.home), "OFFICE_TEST_MARK": str(mark)})
+        self.assertEqual((r.returncode, r.stdout), (0, ""), (payload, r.stderr[-300:]))
+        ran = mark.exists()
+        if ran:
+            mark.unlink()
+        return ran
+
+    def test_heavy_half_runs_only_for_the_shapes_that_need_it(self):
+        """重い半分（re・json・割り方の部品）へ入るのは、後の行で分類の語が在る時と、前の行で HEAD を控える時だけ。"""
+        def bash(ev, cmd, **kw):
+            d = {"session_id": "sess-hv-0001", "hook_event_name": ev, "cwd": "/w", "tool_name": "Bash",
+                 "tool_input": {"command": cmd}, "tool_use_id": "tu-1"}
+            for k, v in kw.items():
+                if k == "ti":
+                    d["tool_input"].update(v)
+                elif v is None:
+                    d.pop(k, None)
+                else:
+                    d[k] = v
+            return d
+        table = [
+            (bash("PostToolUse", "git commit -m x"), True),
+            (bash("PostToolUse", "git status --short"), True),
+            (bash("PostToolUseFailure", "python3 -m unittest -q"), True),
+            (bash("PostToolUse", "npx jest"), True),
+            (bash("PostToolUse", "mocha spec"), True),
+            (bash("PostToolUse", "bash verify.sh"), True),
+            (bash("PostToolUse", "bash dev.sh --check"), True),
+            (bash("PostToolUse", "ls -la"), False),                                   # 分類の語が無い
+            (bash("PostToolUse", "curl -s http://127.0.0.1:4780/api/office | head"), False),
+            (bash("PostToolUse", ""), False),
+            (bash("PostToolUse", "git commit -m x", ti={"run_in_background": True}), False),   # 起動しただけ
+            (bash("PostToolUse", "pytest -q", tool_response={"backgroundTaskId": "b1"}), False),
+            (bash("PostToolUse", "pytest " + "x" * 200_000), False),                  # 大きすぎる＝分類しない
+            (bash("PreToolUse", "git commit -m x"), True),                            # HEAD の控え
+            (bash("PreToolUse", "git commit -m x", tool_use_id=None), False),         # tool_use_id が無ければ控えない
+            (bash("PreToolUse", "git push"), False),
+            (bash("PreToolUse", "python3 -m unittest -q"), False),
+            (bash("PreToolUse", "ls -la"), False),
+            (bash("PermissionRequest", "git commit -m x"), False),
+            (bash("Stop", "git commit -m x"), False),
+            ({"session_id": "sess-hv-0001", "hook_event_name": "PostToolUse", "cwd": "/w", "tool_name": "Read",
+              "tool_input": {"file_path": "/w/git_test.py", "command": "git commit"}}, False),   # Bash でない
+            ({"session_id": "sess-hv-0001", "hook_event_name": "Stop", "cwd": "/w"}, False),
+        ]
+        for payload, want in table:
+            self.assertEqual(self._run_light(payload), want,
+                             (payload["hook_event_name"], str(payload.get("tool_input"))[:60]))
+        self.assertEqual(len(lines(self.home)), len(table))                           # どの形でも行は 1 本書く
+
+    def test_kind_is_only_on_the_rows_after_the_tool(self):
+        """kind が付くのは後の行だけ（前の行・許可の行に付いていた kind は、読み手が 1 つも無かった）。"""
+        for ev in ("PreToolUse", "PermissionRequest", "PermissionDenied", "PostToolUse"):
+            for cmd in ("git push", "git commit -m x && git log --oneline -1"):
+                run_hook(self.home, {"session_id": "sess-kd-0001", "hook_event_name": ev, "cwd": str(self.home),
+                                     "tool_name": "Bash", "tool_input": {"command": cmd}, "tool_use_id": "tu-kd"})
+        got = [(r["ev"], r["kind"]) for r in map(json.loads, lines(self.home))]
+        self.assertEqual(got, [("PreToolUse", ""), ("PreToolUse", ""), ("PermissionRequest", ""), ("PermissionRequest", ""),
+                               ("PermissionDenied", ""), ("PermissionDenied", ""),
+                               ("PostToolUse", "git:push"), ("PostToolUse", "git:commit")])
+
+    def test_no_child_process_is_needed_before_python(self):
+        """bash の側は python の前に子（cat・dirname）を起こさない: PATH に何も無くても、控えた python を使い、
+        自分の場所の部品（office_shell_lex.py）を読んで分類まで届く。"""
+        fake = self.home / "fakepy"
+        used = self.home / "fakepy.used"
+        fake.write_text(f"#!/bin/sh\necho x >> '{used}'\nexec /usr/bin/python3 \"$@\"\n", encoding="utf-8")
+        fake.chmod(0o755)
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude" / ".office_python").write_text(str(fake), encoding="utf-8")   # 末尾に改行なし（hook が書く形）
+        payload = {"session_id": "sess-nc-0001", "hook_event_name": "PostToolUse", "cwd": str(self.home),
+                   "tool_name": "Bash", "tool_input": {"command": "git commit -m x && git log --oneline -1"}}
+        r = subprocess.run(["/bin/bash", str(HOOK)], input=json.dumps(payload), capture_output=True, text=True,
+                           env={"OFFICE_HOME": str(self.home), "HOME": str(self.home), "PATH": "/nonexistent"})
+        self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "", ""))
+        self.assertTrue(used.exists(), "控えた python が使われていない（控えを読むのに子を起こしている）")
+        self.assertEqual(used.read_text(encoding="utf-8"), "x\n")                       # 控えた python を 1 回だけ
+        self.assertEqual(json.loads(lines(self.home)[0])["kind"], "git:commit")          # 部品まで届いた
+        self.assertEqual((self.home / ".claude" / ".office_python").read_text(encoding="utf-8"), str(fake))
+
+    def test_python_runs_isolated_and_without_site(self):
+        """python は `-I -S` で 1 回だけ起こす（-I＝cwd や環境の同名モジュールを読まない・-S＝site を読み込まない）。
+        文は bash の変数へ読まず（`read -r -d ''` は 1 バイトずつ読む＝約 27 ms）、ヒアドキュメントを fd 3・fd 4 で渡す。"""
+        src = HOOK.read_text(encoding="utf-8")
+        calls = [ln for ln in src.splitlines() if '"$OFFICE_PY" -' in ln]
+        self.assertEqual(calls, ['{ OFFICE_HOME="$H" OFFICE_HOOK_DIR="$OFFICE_HOOK_DIR" "$OFFICE_PY" -I -S -c '
+                                 '\'exec(compile(open(3, "rb").read(), "<office-event>", "exec"))\' '
+                                 "3<<'PYEOF' 4<<'PYHEOF' >/dev/null 2>&1"])
+        self.assertEqual([ln for ln in src.splitlines() if ln.lstrip().startswith("read -r -d")], [])
+        light = ast.parse(embedded_python())
+        top = {a.name for n in light.body if isinstance(n, ast.Import) for a in n.names}
+        self.assertEqual(top, {"os", "sys", "time"})                                  # 軽い半分は json・re・datetime を頭で読み込まない
 
 
 if __name__ == "__main__":

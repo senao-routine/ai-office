@@ -24,6 +24,7 @@ AIオフィス — このMacで動いている Claude Code セッションを
 import ast
 import base64
 import binascii
+import collections
 import copy
 from datetime import datetime, timedelta
 import errno
@@ -38,6 +39,7 @@ import secrets
 import shutil
 import socket
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -69,12 +71,22 @@ try:
     import dialog_seal      # R87: 封書（stdlib のみ）
     import office_term      # R100-1a: スマホのターミナル画面の行（純関数）
     import office_approve   # R100-1b: スマホから許可（パスキーの検証・期限つき ON・登録）
+    import approval_policy  # R142-S1-0: 掲示の段を Mac の ask に写す（phone_approvable＝hook・daemon と同じ 1 本）
+    import office_funnel    # R142-S1-0 ②: 画面の計器（~/.claude/office_funnel.jsonl・表と度数の枠の正本）
     import source_claude_bg
+    import source_procs     # R144-M3-S1a: プロセスの木（ps）・候補・登録簿の読み（観測だけ）
+    import session_identity  # R144-M3-S1a: 場所の札（where_label・純関数）
+    import office_identity  # R144-M3-S1a: 観測の数（~/.claude/office_identity_stats.json・数だけ）
+    import office_hosts     # R142-S3a: 置き場の地図（会話と tmux の pane を pid で結ぶ・読むだけ・office_json に載せない）
     import source_codex
     import office_timeline
     import office_pty       # R99: コックピットの本物の端末（stdlib のみ・出力はどこにも保存しない）
+    import office_tools     # R144-M3-S2a: 起動の旗の正本（表 ui/core/tools.json・旗の許可リスト 1 つ）
+    import office_proc      # R144-M3-S1a: 子を起こす共通の口（S2a は CLI の --version だけ）
     import office_diag      # R105: β の診断情報（数と状態だけ）
     import office_door      # R126: 出勤の口（常駐 Bot・スクリプト＝vendor "bot" の行・台帳と状態はファイル）
+    import office_boss      # R143-S1a-2: ボスの常時のまとめ（AI なし・office_json に載せない・import では何も作らない）
+    import office_waits     # R147 V2-a: 待ちの札の口と待ちの理由（読むだけ・契約= docs/waits.md）
     office_events = _load_office_events()
 except ModuleNotFoundError:  # importlibでファイルを直接読む既存テスト向け
     sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -88,12 +100,22 @@ except ModuleNotFoundError:  # importlibでファイルを直接読む既存テ�
         import dialog_seal      # R87: 封書（stdlib のみ）
         import office_term
         import office_approve
+        import approval_policy
+        import office_funnel
         import source_claude_bg
+        import source_procs
+        import session_identity
+        import office_identity
+        import office_hosts
         import source_codex
         import office_timeline
         import office_pty
+        import office_tools
+        import office_proc
         import office_diag
         import office_door
+        import office_boss
+        import office_waits
         office_events = _load_office_events()
     finally:
         del sys.path[0]
@@ -207,17 +229,37 @@ def config_file():
     return Path(os.environ.get("OFFICE_CONFIG", str(DATA / "office_config.json")))
 
 
-def load_config():
-    p = config_file()
-    if p.exists():
-        try:
-            config = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(config, dict):
-                config.setdefault("officeName", default_office_name(office_lang(config)))
-                return config
-        except json.JSONDecodeError:
-            pass
+def _finish_config(config):
+    """読めた設定（JSON の根）の後処理の 1 か所（load_config と走査の道が共有）: 辞書なら officeName の既定を足して返す・辞書でなければ None。"""
+    if not isinstance(config, dict):
+        return None
+    config.setdefault("officeName", default_office_name(office_lang(config)))
+    return config
+
+
+def _default_config():
+    """設定が無い・JSON として読めないときの既定（load_config と走査の道が共有）。"""
     return {"officeName": default_office_name(office_lang({})), "projects": {}}
+
+
+def load_config(outcome=None):
+    """office_config.json を読む。無い・JSON として読めない・根が辞書でないときは既定。読めない（権限・入出力）・不完全な UTF-8 は例外のまま。
+
+    R144-M3-S1b（差し戻し 2）: outcome に辞書を渡すと、その 1 回の読みの結果を入れる（state＝missing・ok・broken）。
+    返す値と例外は渡さないときと同じ（走査の道 _scan_config が 1 回の読みで、無い・読めた・壊れたを分けるため）。"""
+    p = config_file()
+    if not p.exists():
+        if isinstance(outcome, dict):
+            outcome["state"] = "missing"
+        return _default_config()
+    text = p.read_text(encoding="utf-8")
+    try:
+        config = _finish_config(json.loads(text))
+    except json.JSONDecodeError:
+        config = None
+    if isinstance(outcome, dict):
+        outcome["state"] = "ok" if config is not None else "broken"
+    return config if config is not None else _default_config()
 
 
 AVATAR_MODES = ("session", "project")
@@ -1022,6 +1064,10 @@ def _read_ask(session, ask_id, path, now, grace):
     qs = clean_ask_questions(rec.get("questions")) if (kind == "question" and rec.get("tool") == "AskUserQuestion") else None
     if qs:
         shape["questions"] = qs
+    # R142-S1-0: Mac の画面だけの段と札（下の _ask_level）。許可の掲示で段が読めたときだけ付ける
+    level = _ask_level(rec) if kind == "permission" else None
+    if level:
+        shape["level"], shape["tags"] = level, _ask_tags(rec, level)
     return {"tool": short(rec.get("tool") or "", 40), "kind": kind,
             "title": short(rec.get("title") or "", 200), "options": opts, **shape,
             "ts": float(rec.get("ts") or now), "askId": ask_id,
@@ -1030,6 +1076,87 @@ def _read_ask(session, ask_id, path, now, grace):
             # R103-1: mac の段も全文が読めればスマホから（全文確認＋Face ID）
             "remote": 1 if (kind == "permission" and rec.get("level") in ("remote", "review", "mac")
                             and isinstance(rec.get("inputCanon"), str)) else 0}
+
+
+# R142-S1-0: Mac の画面だけの段（ask.level）と札（ask.tags）。中継の表（relay_agent._ALLOW_ASK）には足さない
+# ＝スマホへは今までどおり remote の 0/1 だけ（段・理由・警告は端末の鍵で封じた全文の中）。
+# 段は掲示の level と全文の有無から 4 つに決める: remote・review（ON の間タップで通る形）／mac（種類で決まった危ない形
+# ＝削除・送信・設定…）／unjudged（判定できなかった形＝読めない・大きすぎる・動的…・全文を置かない＝Mac だけ）。
+# 掲示の level は mac と unjudged を分けない（hook は判定できない形も "mac" と書く）＝ここで approval_policy.phone_approvable
+# （hook・daemon の 14 段・tools/approval_flow_stats.py と同じ 1 本）にかける。段の無い掲示（旧 hook）・質問・計画の承認には
+# 付けない＝画面にとって「段が分からない」。札は画面に出す短い記号だけ: review＝掲示の警告のタグ（無ければ理由）／
+# mac・unjudged＝掲示の理由（mac の掲示はタグを持たない）。approval_policy.REASONS・approval_review.TAGS の形の記号のみ・12 個まで。
+_ASK_TAG_RE = re.compile(r"[a-z][a-z0-9-]{0,23}")
+ASK_TAGS_MAX = 12
+
+
+def _ask_symbols(v):
+    """掲示の理由・タグの列から、画面に出してよい短い記号だけ（形が違う要素は落とす）。"""
+    return [x for x in (v if isinstance(v, list) else []) if isinstance(x, str) and _ASK_TAG_RE.fullmatch(x)][:ASK_TAGS_MAX]
+
+
+def _ask_level(rec):
+    """許可の掲示 1 件の段（remote／review／mac／unjudged）。段が読めない掲示は None。"""
+    lv = rec.get("level")
+    if lv not in ("remote", "review", "mac"):
+        return None
+    if not isinstance(rec.get("inputCanon"), str):
+        return "unjudged"                    # 全文が無い＝hook が判定できなかった形（Mac だけ）
+    reasons = rec.get("reasons") if isinstance(rec.get("reasons"), list) else []    # 崩れた形は「理由なし」＝mac にしない
+    return lv if approval_policy.phone_approvable(lv, reasons) else "unjudged"
+
+
+def _ask_tags(rec, level):
+    """段に添える札（画面に出す記号）。"""
+    if level == "review":
+        return _ask_symbols(rec.get("tags")) or _ask_symbols(rec.get("reasons"))
+    if level in ("mac", "unjudged"):
+        return _ask_symbols(rec.get("reasons"))
+    return []
+
+
+# R142-S1-0 ②: 掲示の出現（ask_seen）＝GET /api/office が掲示を最初に Mac の画面（明るい画面・メニューバー）へ返した時刻を、
+# askId ごとに 1 回だけ計器へ（掲示から画面までの遅れの度数）。60 秒の見回り（_watch_once）と中継の配達員は書かない
+# （遅れが 60 秒の粒度になる・画面に返していない）。この daemon が起きる前からあった掲示は遅れが分からない＝数えない（印だけ付ける）。
+# 書くのは種類・段・在席（macActive）・遅れの度数の枠だけ（askId とセッションはメモリの中の重複よけだけ）。
+# 本人裁定（2026-11-21・作りを小さく）: 最初に画面へ返した時に「済み」にして 1 回だけ書く＝書けなかったらその 1 件は欠ける
+# （書き直しの状態を持ち回らない・14 日の度数なので 1 件の欠けは許す）。書けなかった回数はメモリで数えて ⚙ の診断に出す。
+_ASK_SEEN = collections.OrderedDict()      # askId → True（返したことがある＝重複よけ・古い順に追い出す）
+_ASK_SEEN_MAX = 4096
+_ASK_SEEN_LOCK = threading.Lock()
+_ASK_SEEN_MISS = [0]                       # 書けなかった回数（この起動の間）
+_PROC_START = time.time()
+
+
+def _funnel_ask_seen(data, now=None):
+    """office_json（Mac の画面へ返した物）の中の掲示のうち、初めて返した物を ask_seen として 1 行ずつ書く。計器は本流を止めない。"""
+    try:
+        now = time.time() if now is None else now
+        mac = data.get("macActive") if isinstance(data, dict) else None
+        for e in (data.get("employees") if isinstance(data, dict) else None) or []:
+            a = e.get("ask") if isinstance(e, dict) and e.get("vendor") != "bot" else None
+            aid = a.get("askId") if isinstance(a, dict) else None
+            if not (isinstance(aid, str) and _ASK_ID_RE.fullmatch(aid)):
+                continue
+            with _ASK_SEEN_LOCK:
+                if aid in _ASK_SEEN:
+                    continue
+                _ASK_SEEN[aid] = True                                  # 書く前に「済み」＝並行の GET も 2 回目の GET も書かない
+                while len(_ASK_SEEN) > _ASK_SEEN_MAX:
+                    _ASK_SEEN.popitem(last=False)
+            ts = a.get("ts")
+            if isinstance(ts, bool) or not isinstance(ts, (int, float)) or ts < _PROC_START or ts > now + 5:
+                continue                                               # 遅れが分からない掲示＝数えない
+            fields = {"kind": a.get("kind"), "bin": office_funnel.bin_of(max(0.0, now - ts))}
+            if a.get("level") in office_funnel.FIELDS["level"]:
+                fields["level"] = a["level"]
+            if type(mac) is int and mac in (0, 1):
+                fields["mac"] = mac
+            if office_funnel.record("ask_seen", now, **fields) and not office_funnel.append(_HOME, "ask_seen", now=now, **fields):
+                with _ASK_SEEN_LOCK:
+                    _ASK_SEEN_MISS[0] += 1
+    except Exception:                          # noqa: BLE001 - 計器の失敗で画面への返事を壊さない
+        pass
 
 
 def _ask_raw(session, ask_id, now=None):
@@ -1082,6 +1209,11 @@ def write_approval_reply(session, behavior, message="", *, src, ask_id, extra=No
         v = (extra or {}).get(k)
         if isinstance(v, str) and len(v) <= 64:
             rec[k] = v
+    # R142-S1-0 ②: Mac の画面の入口の記号（数字キー・クリック・2 回押しの 1 回目）。表示と計数のためで認証ではない。
+    # 許可表（office_funnel.APPROVAL_VIA）の記号だけ・Mac の前の答え（local）だけ＝hook が decide の監査の行へ写す
+    via = (extra or {}).get("via")
+    if src == "local" and isinstance(via, str) and via in office_funnel.APPROVAL_VIA:
+        rec["via"] = via
     tmp = APPROVALS / f".{name}.tmp"
     fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -1153,11 +1285,30 @@ def _api_error_kind(text):
     return "api"
 
 
-def parse_session(path, now):
-    """1セッションのjsonl末尾から社員カード情報を作る"""
+_INVALID_UTF8_BYTES = re.compile(r"[\udc80-\udcff]+")
+
+
+def _state_phrase(state, kind, verb, target):
+    """state から作る定型の言葉（parse_session と走査の合わせ直しの 1 か所）→ (verb, target)。
+    resting＝「休憩中」（target は空）・waiting で kind が said＝「指示待ち」（target はそのまま）・ほかは verb と target のまま
+    （道具の名前・本文に由来する言葉は state で作らない）。言葉は L（走査の言語）で引く。"""
+    if state == "resting":
+        return L("休憩中", "on break"), ""
+    if state == "waiting" and kind == "said":
+        return L("指示待ち", "awaiting orders"), target
+    return verb, target
+
+
+def parse_session(path, now, estimate=None):
+    """1セッションのjsonl末尾から社員カード情報を作る。
+
+    R144-M3-S1b（差し戻し 1）: estimate に辞書を渡すと、transcript だけから推定した state（掲示〔ask〕の上書きの前）・
+    state の定型の言葉を置く前の verb と target・定型を置いたか（止まった理由と中断の行は置かない）を入れる
+    （返す社員の行は渡さないときと 1 文字も変わらない）。走査は言葉を最後の state に合わせ直すのに、identity_gate の
+    --mismatch は transcript 由来の state に使う。"""
     mtime = path.stat().st_mtime
     age = now - mtime
-    lines = tail_lines(path)
+    lines = tail_lines(path, preserve_invalid=True)
     task_lines = _task_lines(path, session_key=str(path), now=now)
     if not lines:
         return None
@@ -1173,7 +1324,10 @@ def parse_session(path, now):
     custom_title = None            # R85-1: 窓に custom-title 行が無ければ None（記憶を使う）
     ai_title = None                # R123-A: 窓に ai-title 行が無ければ None（記憶を使う）
     perm_mode = None               # R86-F: 窓に permission-mode 行が無ければ None＝不明
+    settings = {}
     for ln in lines:
+        # surrogateescape が残した不正バイトだけを落とし、状態推定には従来と同じ文字列を渡す。
+        ln, invalid_bytes = _INVALID_UTF8_BYTES.subn("", ln)
         try:
             d = json.loads(ln)
         except json.JSONDecodeError:
@@ -1183,6 +1337,12 @@ def parse_session(path, now):
         if d.get("gitBranch"):
             branch = d["gitBranch"]
         t = d.get("type")
+        if not invalid_bytes and (t == "assistant" or "effort" in d):
+            message = d.get("message")
+            model = message.get("model") if t == "assistant" and isinstance(message, dict) else None
+            # API エラー等の合成行はモデル ID を持たない。
+            settings.update(office_common.model_settings(None if model == "<synthetic>" else model,
+                                                         d.get("effort")))
         if t == "permission-mode":
             # R86-F: 現在の権限モード（last-wins）。❗の誤検知を止める唯一の一次情報。
             pm = d.get("permissionMode")
@@ -1292,11 +1452,15 @@ def parse_session(path, now):
         state = "working"
     elif age < 1800:
         state = "waiting"
-        if kind == "said":
-            status_verb = L("指示待ち", "awaiting orders")
     else:
         state = "resting"
-        status_verb, status_target = L("休憩中", "on break"), ""
+    # R144-M3-S1b（差し戻し 1）: state から作る定型の言葉は _state_phrase の 1 か所（止まった理由・中断の行は置かない）。
+    # 走査は重ねの後の最後の state に合わせ直す（_align_state_phrase）＝定型を置く前の言葉を estimate に残す
+    phrased = not (err or interrupted_at)
+    if isinstance(estimate, dict):
+        estimate.update(state=state, verb=status_verb, target=status_target, phrased=phrased)
+    if phrased:
+        status_verb, status_target = _state_phrase(state, kind, status_verb, status_target)
 
     # 10行=スマホ承認判断に足る文脈量（3行では中継の💬除去後1-2行しか残らずユーザーFBで拡大・2026-07-13）
     for d in reversed(parsed):
@@ -1395,6 +1559,7 @@ def parse_session(path, now):
     employee = {
         "session": path.stem,
         "vendor": "claude",
+        **settings,
         "cwd": cwd,
         "branch": branch,
         # R85-1: /rename のセッション名（無ければ""）。表示側が title || disp で名前を合成する。
@@ -1487,10 +1652,14 @@ def ui_asset(rel):
 
 
 def project_config_key(cwd, config, dirname=""):
-    """project_label と同じ部分一致規則で既存の設定キーを返す。"""
+    """project_label と同じ部分一致規則で既存の設定キーを返す。
+    R144-M3-S1b（差し戻し 2）: 手で崩れた設定（projects が辞書でない・鍵が文字列でない）でも落ちない（当たらない＝None）。"""
     key_src = nfc(cwd) or nfc(dirname)
-    for pat in config.get("projects", {}):
-        if nfc(pat) in key_src:
+    projects = config.get("projects", {})
+    if not isinstance(projects, dict):
+        return None
+    for pat in projects:
+        if isinstance(pat, str) and nfc(pat) in key_src:
             return pat
     return None
 
@@ -1501,6 +1670,8 @@ def project_label(cwd, dirname, config, home_cwd=""):
         pat = project_config_key(home_cwd, config)
     if pat is not None:
         meta = config["projects"][pat]
+        if not isinstance(meta, dict):                # R144-M3-S1b（差し戻し 2）: 項目の形が崩れていても落ちない
+            meta = {}
         return (meta.get("name") or Path(cwd).name, meta.get("role", ""))
     base = Path(cwd).name if cwd else dirname.strip("-").split("-")[-1]
     return nfc(base) or "未知のプロジェクト", ""
@@ -1675,6 +1846,7 @@ def _session_brief(e):
     return {
         "session": e.get("session", ""),
         "vendor": e.get("vendor", "claude"),
+        **office_common.model_settings(e.get("model"), e.get("effort")),
         "state": e.get("state", ""),
         "age": int(e.get("age") or 0),
         "attention": bool(e.get("approvalMin") or e.get("question")),
@@ -1688,13 +1860,16 @@ def _session_brief(e):
     }
 
 
-def group_by_project(employees, lang="ja", mode="project"):
+def group_by_project(employees, lang="ja", mode="project", estimates=None):
     """employees[] を roster[] へ畳む（employees は破壊しない）。
 
     mode="project"（関数既定＝既存テスト互換）: cwd 単位に集約＝1アバター=1プロジェクト。
     mode="session"（R86-A・scan_office の実既定）: 全セッションを単独グループへ＝
     1アバター=1セッション。session=自分なので投函・❗・Pushがそのセッションへ直接届く。
     代表セッション = ❗を出している中で最新 → 居なければ全体で最新（sessionモードでは自明に自分）。
+    R144-M3-S1b（差し戻し 2）: 組の state は一番動いている人・言葉は代表から採る＝代表の state が組の state と違うと
+    「作業中」と「指示待ち」が同じ席に並んだ（S1b の前から・avatarMode=project のとき）。estimates（session → parse_session の
+    estimate・scan_office が渡す）があれば、代表の定型の言葉だけを組の state に合わせる（_align_state_phrase・代表と宛先は変えない）。
     """
     order = []
     groups = {}
@@ -1721,6 +1896,9 @@ def group_by_project(employees, lang="ja", mode="project"):
         lead = min(pool, key=lambda m: (int(m.get("age") or 0), m.get("session", "")))
         state = min((m.get("state", "resting") for m in members),
                     key=lambda s: _STATE_RANK.get(s, 9))
+        words = lead
+        if estimates and lead.get("state") != state:
+            words = _align_state_phrase(dict(lead, state=state), estimates.get(lead.get("session"), {}), lead.get("state"))
         if lead.get("external"):
             pid = lead.get("session", "")
         elif key.startswith("ses:"):
@@ -1737,6 +1915,7 @@ def group_by_project(employees, lang="ja", mode="project"):
             **({"color": lead["color"]} if "color" in lead else {}),
             "session": lead.get("session", ""),          # 代表＝指示の宛先
             "vendor": lead.get("vendor", "claude"),
+            **office_common.model_settings(lead.get("model"), lead.get("effort")),
             "name": lead.get("dept", ""),
             "role": lead.get("role", ""),
             "cwd": lead.get("cwd", ""),
@@ -1745,9 +1924,9 @@ def group_by_project(employees, lang="ja", mode="project"):
             "crew": len(members),
             "state": state,
             "kind": lead.get("kind", "idle"),
-            "verb": lead.get("verb", ""),
+            "verb": words.get("verb", ""),
             "tool": lead.get("tool", ""),
-            "target": lead.get("target", ""),
+            "target": words.get("target", ""),
             "age": min(int(m.get("age") or 0) for m in members),
             "minions": sum(int(m.get("minions") or 0) for m in members),
             "minionsLive": sum(int(m.get("minionsLive") or 0) for m in members),
@@ -1786,6 +1965,9 @@ def group_by_project(employees, lang="ja", mode="project"):
             proj["err"] = dict(lead["err"])
         if lead.get("permMode") in PERM_MODES:
             proj["permMode"] = lead["permMode"]
+        # R147 V2-a: 待ちの理由は代表の値。組の状態が代表の状態と違う時（ほかの人が働いている組）は付けない
+        if isinstance(lead.get("wait"), dict) and lead.get("state") == state:
+            proj["wait"] = dict(lead["wait"])
         # R69: work の counts はプロジェクト内の全セッションを合算する。
         # 代表(lead)だけを見ると、代表交代のたびにドーナツが急変して
         # 「タスクが完了した」ように見える（実測: 未着手8→2）。now/next/done の
@@ -1835,6 +2017,26 @@ def task_totals(projects):
 _PRUNE_EVERY = 3600.0
 _LAST_PRUNE = [0.0]
 PID_LITTER = 24 * 3600          # 心拍は5秒毎・hookの寿命は12時間＝1日超の pidfile は必ず死骸
+INBOX_TMP_LITTER = 600.0        # R142-S2a: 書き手の一時ファイル（rename まで数ミリ秒）＝10 分を超えて残るのは落ちた書き手の死骸
+
+
+def _prune_inbox_stale(paths, now):
+    """R142-S2a: 古い受信箱を消す。書き手と同じロックの中で古さを確かめ直してから（追記が入った新しいファイルを消さない）。
+    ロックがすぐ取れなければ今回は消さない（次の 1 時間に回す＝走査を待たせない）。→ 消した数"""
+    removed = 0
+    try:
+        with _inbox_try_lock() as got:
+            if not got:
+                return 0
+            for f in paths:
+                try:
+                    if now - f.stat().st_mtime > INBOX_TTL * 2:
+                        f.unlink(); removed += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass                              # ロックのファイルが開けない＝今回は消さない
+    return removed
 
 
 def prune_inbox_litter(now=None):
@@ -1845,6 +2047,8 @@ def prune_inbox_litter(now=None):
     R86-H2（2026-09-15）: 承認の掲示板 office_approvals/ も対象（幽霊の掲示・未消費の回答が残っていた）。
     ★消してよい根拠: pidfile は hook が毎周 touch する（寿命12時間）ので1日以上古いものは
     死骸。指示は TTL=3時間で hook 自身が捨てるので、その倍を過ぎたものは誰も受け取らない。
+    R142-S2a: 領収（.delivered/<id>）も同じ倍で消す（領収はその指示の投函より後に書かれる＝倍を過ぎた領収の指示は
+    もう期限切れで配られない）。書き手の一時ファイル（`.` 始まりの `.tmp`）は 10 分。`_` 始まりとロックは消さない。
     """
     now = now or time.time()
     if now - _LAST_PRUNE[0] < _PRUNE_EVERY:
@@ -1852,20 +2056,37 @@ def prune_inbox_litter(now=None):
     _LAST_PRUNE[0] = now
     if office_events is not None:
         office_events.prune(_HOME)
+    office_waits.prune(_HOME, now)       # R147 V2-a: 死んだ待ちの札（心拍が 10 分より古い）
     removed = 0
     try:
         entries = list(INBOX.iterdir())
     except OSError:
         entries = []                     # inbox が無くても承認掲示板は掃除する（別モデルレビュー 2026-09-15）
+    stale = []
     for f in entries:
         try:
             if f.name.startswith(".") and f.name.endswith(".pid"):
                 if now - f.stat().st_mtime > PID_LITTER:
                     f.unlink(); removed += 1
+            elif f.name.startswith(".") and f.name.endswith(".tmp"):
+                if now - f.stat().st_mtime > INBOX_TMP_LITTER and f.is_file():
+                    f.unlink(); removed += 1
             elif f.suffix == ".json" and not f.name.startswith("_"):
                 age = now - f.stat().st_mtime
                 if age > INBOX_TTL * 2:          # hook が捨てる窓の倍＝誰も受け取らない
-                    f.unlink(); removed += 1
+                    stale.append(f)
+        except OSError:
+            pass
+    if stale:
+        removed += _prune_inbox_stale(stale, now)
+    try:
+        receipts = list((INBOX / INBOX_DELIVERED).iterdir())
+    except OSError:
+        receipts = []
+    for f in receipts:
+        try:
+            if now - f.lstat().st_mtime > INBOX_TTL * 2 and not f.is_dir():
+                f.unlink(); removed += 1
         except OSError:
             pass
     # R86-H2: 承認の掲示板も掃除する。掲示は心拍が止まって ASK_LITTER、回答/claim/tmp は REPLY_LITTER。
@@ -1896,6 +2117,120 @@ def prune_inbox_litter(now=None):
     return removed
 
 
+# R144-M3-S1b: agents の待ちを state へ重ねる（source_claude_bg.overlay の agents の枝）の実行時スイッチ。
+# office_config.json の agentsOverlay を走査のたびに読む（scan_office の頭の load_config）＝書き換えた次の走査で効く・
+# 本体（daemon）と中継の配達員（relay_agent）の両方の走査に効く・再起動も plist の変更も要らない。
+# 止めるのは真偽の false のときだけ（鍵が無い・真偽でない値は有効＝出荷時は有効）。止めると agents を空にする
+# （agentsCli も偽＝S1b の前と同じ見え方）。一覧の照会そのものは続ける（観測の数〔S1a〕は agents_cli の照会に乗る）。
+# 照会ごと止める環境変数 OFFICE_AGENTS_CLI=0 は plist の値＝常駐 2 本の入れ直しが要るので常用しない。
+AGENTS_OVERLAY_KEY = "agentsOverlay"
+# 直近の走査で overlay が agents の待ちで state を waiting に替えた数（診断の 1 行・数だけ・office_json に載せない）。
+# 走査したプロセスのメモリにだけある（診断は daemon の走査の数）。走査の終わりに辞書ごと差し替える
+_OVERLAY_LAST = [None]
+
+
+def agents_overlay_enabled(config=None):
+    """office_config.json の agentsOverlay が false のときだけ False（鍵が無い・真偽でない値・読めない設定は True）。"""
+    try:
+        cfg = config if isinstance(config, dict) else load_config()
+    except OSError:
+        return True
+    return cfg.get(AGENTS_OVERLAY_KEY) is not False
+
+
+def overlay_summary(now=None):
+    """診断の「agents の待ちの重ね」の 1 行の材料（直近の走査の数と経過秒だけ）。まだ走査していなければ None。"""
+    last = _OVERLAY_LAST[0]
+    if not isinstance(last, dict):
+        return None
+    now = time.time() if now is None else now
+    out = {key: last[key] for key in ("on", "cand", "changed", "kept")}
+    out["ago"] = max(0, int(now - last["at"]))
+    return out
+
+
+# R144-M3-S1b（差し戻し 1・2）: 走査の道の設定。load_config の意味は変えない（書き込みの道〔読んで直して書く〕も使う＝読めない回に
+# 既定を返すと、書き戻しで設定を消す）。走査はファイルを 1 回だけ読み（load_config の outcome）、その 1 回の結果で分ける:
+# 無い＝既定・読めた＝その設定・読めない（権限・入出力の失敗・不完全な UTF-8・深すぎる入れ子）と壊れている（JSON として読めない・根が辞書で
+# ない・走査が辞書として使う projects の形が崩れている）＝このプロセスで同じ道から直前に読めた設定（まだ無ければ既定）。
+# 止め札 agentsOverlay も最後に読めた値のまま＝読めない回に勝手に有効へ戻さない。覚えるのは道と本文（返すときに読み直す＝深い入れ子でも
+# 写しで落ちない・同じ設定の辞書を呼び手と共有しない）。本体と中継の配達員の両方の走査がここを通る
+_SCAN_CONFIG = {"path": None, "text": None}
+
+
+def _config_shape_ok(config):
+    """走査が辞書として使う所の形を検める（決まりの正本＝office_common.config_shape_ok・projects_index も同じ物を使う）。崩れていれば False。"""
+    return office_common.config_shape_ok(config)
+
+
+def _last_scan_config(path):
+    """このプロセスで同じ道から最後に読めた設定を、覚えた本文から作り直して返す（無い・道が違う・作り直せなければ既定）。"""
+    if _SCAN_CONFIG["path"] == path and isinstance(_SCAN_CONFIG["text"], str):
+        try:
+            config = _finish_config(json.loads(_SCAN_CONFIG["text"]))
+        except (ValueError, RecursionError):
+            config = None
+        if config is not None:
+            return config
+    return _default_config()
+
+
+def _scan_config():
+    """走査（scan_office）の道の設定。ファイルを 1 回だけ読み、読めない・壊れている回は直前に読めた設定（まだ無ければ既定）。例外を外へ出さない。"""
+    path = str(config_file())
+    outcome = {}
+    try:
+        config = load_config(outcome=outcome)
+    except (OSError, ValueError, RecursionError):
+        return _last_scan_config(path)
+    if outcome.get("state") == "broken" or not isinstance(config, dict) or not _config_shape_ok(config):
+        return _last_scan_config(path)
+    try:
+        text = json.dumps(config, ensure_ascii=False)
+    except (TypeError, ValueError, RecursionError):
+        text = None                                   # 本文にできない設定（試験の差し替えなど）は覚えない＝読めない回は既定
+    _SCAN_CONFIG.update(path=path, text=text)
+    return config
+
+
+def _align_state_phrase(info, estimate, parsed_state):
+    """R144-M3-S1b（差し戻し 1・2）: state から作った定型の言葉（_state_phrase）を、重ね（agents・bg・hook の記録）の後の最後の
+    state に合わせる。掲示（ask）のある行・定型を置かなかった行（transcript の止まった理由・中断）・最後の行に止まった理由か中断が
+    ある行（hook の記録の StopFailure だけが理由を運ぶ回を含む）・state が替わらなかった行はそのまま。
+    道具の名前・本文に由来する言葉は estimate（parse_session が定型を置く前の verb と target）から戻す＝言葉を新しく作らない。"""
+    state = info.get("state")
+    if (info.get("ask") or not estimate.get("phrased") or state == parsed_state
+            or isinstance(info.get("err"), dict) or info.get("interruptedAt")):
+        return info
+    verb, target = _state_phrase(state, info.get("kind"), estimate.get("verb", ""), estimate.get("target", ""))
+    if verb == info.get("verb") and target == info.get("target"):
+        return info
+    return dict(info, verb=verb, target=target)
+
+
+def _apply_waits(employees, now, agents=None):
+    """R147 V2-a: 行に待ちの理由 `wait` を付ける（順番待ち・枠の回復待ち・指示待ち。形と優先の正本= office_waits.reason・docs/waits.md）。
+    書くのはここ 1 か所（前の走査の値は残さない＝理由が消えたら鍵ごと消す）。順番待ちの札が 1 枚も無ければ ps は読まない。
+    札から会話を引く pid は、`claude agents --json` の索引（agents）で確かめた物だけ（表示の行の pid は裏のジョブの控えから補った古い値のことがある）。
+    分からなかった回（札は在るのにプロセスの一覧が読めない・途中の失敗）は、誰にも付けない。走査は落とさない。"""
+    try:
+        sessions = {e.get("session") for e in employees}
+        pids = {a["pid"]: sid for sid, a in (agents or {}).items()
+                if sid in sessions and isinstance(a, dict) and isinstance(a.get("pid"), int)}
+        turns = office_waits.turn_waits(_HOME, now, pids)
+        if turns is None:
+            raise LookupError("turn waits unknown")
+        for e in employees:
+            wait = office_waits.reason(e, turns.get(e.get("session")))
+            if wait:
+                e["wait"] = wait
+            else:
+                e.pop("wait", None)
+    except Exception:
+        for e in employees:
+            e.pop("wait", None)
+
+
 def scan_office():
     now = time.time()
     prune_inbox_litter(now)
@@ -1904,12 +2239,21 @@ def scan_office():
     refresh = getattr(office_events, "refresh", None) if office_events is not None else None
     if refresh is not None and os.environ.get("OFFICE_EVENTS") != "0":
         refresh(_HOME)
-    config = load_config()
+    # R144-M3-S1b（差し戻し 1）: 走査の道の設定（読めない・壊れている回は直前に読めた設定＝走査ごと落とさない・止め札も最後の値のまま）
+    config = _scan_config()
     global _LANG
     _LANG = office_lang(config)
     bg = source_claude_bg.bg_index(_HOME, now, lang=_LANG)  # plan.md #23: detail は ja のときだけ通す
-    agents = (source_claude_bg.agents_cli(_HOME, now)
+    # R144-M3-S1a: 一覧の読み手へ実体の道筋（_claude_bin＝裸の claude を PATH から起こさない）と最小の環境（_child_env＝鍵を渡さない）を渡す
+    agents = (source_claude_bg.agents_cli(_HOME, now, **_agents_reader())
               if os.environ.get("OFFICE_AGENTS_CLI") != "0" else {})
+    # R144-M3-S1b: 止めてある（agentsOverlay が false）なら agents を空に。照会は上で済ませる（観測の数を止めない）
+    overlay_on = agents_overlay_enabled(config)
+    if not overlay_on:
+        agents = {}
+    # cand＝ask が無く agents が待ちと言った行・changed＝そのうち overlay で state が waiting に替わった行・
+    # kept＝changed のうち最後（hook の記録の重ねの後）まで waiting の行。画面に出す行だけ数える（門 G2 の e）
+    overlay_stat = {"on": overlay_on, "cand": 0, "changed": 0, "kept": 0}
     sources = {
         "claude": {"fg": 0, "bg": 0, "agentsCli": bool(agents)},
         "codex": {"connected": False, "n": 0, "reason": "disabled"},
@@ -1922,6 +2266,7 @@ def scan_office():
     # 許可の保留が記録に出る配線か（出ない配線で「道具が走っている」と言い切ると本物の許可待ちを隠す）
     holds_seen = setup["eventsWired"] and events_wired("PermissionRequest")
     employees = []
+    estimates = {}                     # R144-M3-S1b（差し戻し 2）: session → parse_session の estimate（組の言葉を組の state に合わせる材料・走査の中だけ）
     scan_dirs = PROJECTS.iterdir() if PROJECTS.is_dir() else ()
     for proj in scan_dirs:
         if not proj.is_dir():
@@ -1932,10 +2277,16 @@ def scan_office():
                     continue
             except OSError:
                 continue
-            info = parse_session(f, now)
+            estimate = {}
+            info = parse_session(f, now, estimate=estimate)
+            waits = changed = False
             if info:
                 job = bg.lookup(info["session"]) or bg.lookup(f.stem)
-                info = source_claude_bg.overlay(info, job, agents.get(info["session"]), now)
+                agent = agents.get(info["session"])
+                waits = bool(agent and agent.get("waiting")) and not info.get("ask")
+                before = info.get("state")
+                info = source_claude_bg.overlay(info, job, agent, now)
+                changed = waits and before != "waiting" and info.get("state") == "waiting"
                 # D6 接続口: overlay(info, home, now)。公式状態より強く、承認掲示より弱い。
                 # 心拍だけが listening の正本なのでイベントでは上書きさせない。
                 if office_events is not None and not info.get("ask"):
@@ -1944,6 +2295,8 @@ def scan_office():
                                                  holds_seen=holds_seen)
                     if info.get("gone"): continue
                     info["listening"] = listening
+                # R144-M3-S1b（差し戻し 1）: state から作った定型の言葉を、重ねの後の最後の state に合わせる（掲示のある行は変えない）
+                info = _align_state_phrase(info, estimate, before)
             # R86-D: mtime のゲートを通っても、**中身**が SHOW_WINDOW より古ければ退勤扱い。
             # Claude Code がアイドルな transcript を1時間ごとに touch するため、mtime だけだと
             # 数十時間前に終わったセッションが居座り続ける（実測53%が幽霊）。
@@ -1959,7 +2312,12 @@ def scan_office():
                 info["dept"] = dept
                 info["role"] = role
                 employees.append(info)
+                estimates[info["session"]] = estimate
                 sources["claude"]["bg" if info.get("bg") else "fg"] += 1
+                overlay_stat["cand"] += int(waits)
+                overlay_stat["changed"] += int(changed)
+                overlay_stat["kept"] += int(changed and info.get("state") == "waiting")
+    _OVERLAY_LAST[0] = dict(overlay_stat, at=now)
     employees.sort(key=lambda e: e["mtime"], reverse=True)
     counts = {}
     for e in employees:
@@ -2044,13 +2402,17 @@ def scan_office():
         pat = project_config_key(e.get("cwd", ""), config)
         if pat is None:
             pat = project_config_key((e.get("bg") or {}).get("cwd", ""), config)
-        meta = config.get("projects", {}).get(pat, {})
+        projects = config.get("projects")              # R144-M3-S1b（差し戻し 2）: 形の崩れた設定でも落ちない
+        meta = projects.get(pat, {}) if isinstance(projects, dict) else {}
+        if not isinstance(meta, dict):
+            meta = {}
         if "arch" in meta and (meta["arch"] is None or
                                isinstance(meta["arch"], str) and meta["arch"] in PROJECT_ARCHES):
             e["arch"] = meta["arch"]
         if isinstance(meta.get("color"), str) and meta["color"] in PROJECT_COLORS:
             e["color"] = meta["color"]
-    roster = group_by_project(employees, _LANG, mode=mode)
+    _apply_waits(employees, now, agents)
+    roster = group_by_project(employees, _LANG, mode=mode, estimates=estimates)
     # R91: 個体（セッション）単位の見た目はフォルダ設定より強い。本人指摘
     # 「統一で全部変わるぐらいだったらそこまでいらない」＝1体ずつ変えられるのが要件。
     avatars = config.get("avatars")
@@ -2586,11 +2948,17 @@ class CodexUnavailable(OSError):
     rc≠0（セッション未起動）や入力不正は恒久＝False で返す（relay は ack して落とす）。"""
 
 
+def _launch_home():
+    """子に渡す HOME の 1 本（R144-M3-S2a）。_child_env・端末の子・旗の門が前後で比べる設定の道筋（子の CLI が読む
+    <HOME>/.claude/settings.json・<HOME>/.codex/config.toml）は、ここから引く。OFFICE_HOME（_HOME＝この常駐が読む記録の置き場）とは別。"""
+    return str(Path.home())
+
+
 def _child_env(bin_):
     """子プロセスの最小 env。PATH は「実体のディレクトリ → 親の PATH → 既知の固定 dir」の順（重複除去）。
     npm 版の codex/claude は `#!/usr/bin/env node` の Node ラッパーなので、nvm 等で入れた node が
     固定 PATH から見えないと必ず失敗する（Astra レビュー指摘）。親の PATH を残せば daemon（launchd）
-    でも plist の PATH が引き継がれる。秘密になりうる他の env は渡さない。"""
+    でも plist の PATH が引き継がれる。秘密になりうる他の env は渡さない。HOME は _launch_home。"""
     dirs = []
     for d in ([os.path.dirname(bin_)] if bin_ else []) + os.environ.get("PATH", "").split(":") + list(_FIXED_PATH):
         if d and d not in dirs:
@@ -2598,7 +2966,7 @@ def _child_env(bin_):
     node = shutil.which("node")
     if node and os.path.dirname(node) not in dirs:
         dirs.append(os.path.dirname(node))
-    return {"PATH": ":".join(dirs), "HOME": str(Path.home()), "LANG": "en_US.UTF-8", "TERM": "dumb"}
+    return {"PATH": ":".join(dirs), "HOME": _launch_home(), "LANG": "en_US.UTF-8", "TERM": "dumb"}
 
 
 def _run_child(argv, timeout, cwd=None):
@@ -2675,6 +3043,161 @@ def _deliver_codex(session, text):
 # ＝セッションの文を Bot に入れない。
 INSTRUCT_SRCS = ("local", "relay", "mcp")
 
+# ── R142-S2a: 受信箱は追記（1 会話 1 ファイルの上書きをやめる）─────────────────────────
+# 形と掟の正本= .claude/rules/hooks.md。配る・領収を書く・消すのは hooks/office-inbox-wait.sh（同じロック・同じ id の決まり）。
+INBOX_SEP = "\n\n---\n\n"          # `text`（古い hook が読む全文）で items の本文をつなぐ区切り線
+INBOX_TEXT_MAX = 4000              # 1 通の上限（post_instruction の頭の確かめ）＝hook が 1 回に渡す本文の上限（DELIVER_MAX）と同じ値
+# あふれの守り（見直し H2）: 書き手は「未配達と合わせて 4000 字」では断らない（1 回に渡す量は hook が 4000 字までに分ける）。
+# 断るのは未配達をつないだ `text` が INBOX_QUEUE_MAX 字を超える・未配達が INBOX_ITEMS_MAX 件を超えるときだけ。
+# 満杯でもファイルは hook の読む上限（_INBOX_READ_MAX）を必ず下回る: JSON の逃がしで膨らむ最悪（制御文字＝1 字 6 バイト）でも
+# 本文は `text` と items の 2 か所＝12 バイト/字×40,000 字＋1 件あたりの枠（id・ts・src）×200 件＝約 0.5MB（テストで固定）。
+INBOX_QUEUE_MAX = 40000
+INBOX_ITEMS_MAX = 200
+INBOX_DELIVERED = ".delivered"     # 領収のフォルダ（hook が配った id ごとに空のファイル・フォルダ 0700／ファイル 0600）
+_INBOX_ID_RE = re.compile(r"[A-Za-z0-9_-]{8,64}")   # hook と同じ（id は領収のファイル名になる）
+_INBOX_READ_MAX = 1 << 20          # hook と同じ（これを超える受信箱は壊れ扱い＝書き手は新規として置く・hook は消す）
+# 書き手のロック待ちの上限（20ms おきに 150 回＝合計 約 3 秒）。hook や別の書き手がロックを握ったまま止まっても、
+# 投函が全部の会話で止まり続けない（取れなければ InboxBusy＝一時の拒否）。
+INBOX_LOCK_TRIES = 150
+INBOX_LOCK_STEP = 0.02
+
+
+class InboxFull(OSError):
+    """R142-S2a: まだ届いていない指示が多すぎる（あふれの守り＝未配達をつないだ `text` が INBOX_QUEUE_MAX 字・
+    または未配達が INBOX_ITEMS_MAX 件を超える）＝一時の拒否。
+    中継（src="relay"）にだけ例外で返す＝relay_agent の「OSError は残置して次周で再配達」に乗る
+    （ok=False は中継が恒久の不正として捨てる＝一時の拒否に使わない・正本 4 節 #14 と同じ流儀）。"""
+
+
+class InboxBusy(OSError):
+    """R142-S2a: 受信箱のロックが上限（約 3 秒）までに取れない（hook・掃除・別の書き手が握ったまま）＝一時の拒否。
+    InboxFull と同じ流儀: 中継（src="relay"）にだけ例外で返す（ack せず残置して次周で再配達）・local と mcp は (False, 理由)。"""
+
+
+def _inbox_lock():
+    """受信箱の 1 本のロック（INBOX/_inbox.lock・0600）。全部の書き手（常駐のスレッド・中継の配達員・MCP＝別プロセス）が
+    「読む→足す→置き換える」をこの中で 1 まとまりに行う。hook は「読む→出力→領収→消す」を、掃除は古さの確かめと消すのを
+    同じファイルの flock の中で行う。書き手は待ち続けない（`with _inbox_lock() as got:`・got が偽＝約 3 秒で取れなかった）。"""
+    return office_common.try_flock(INBOX / "_inbox", tries=INBOX_LOCK_TRIES, wait=INBOX_LOCK_STEP)
+
+
+def _inbox_try_lock():
+    """掃除のロック（hook と同じ作法＝すぐ取れなければ 50ms おきに 8 回まで・取れなければ今回は消さない）。"""
+    return office_common.try_flock(INBOX / "_inbox", tries=8, wait=0.05)
+
+
+def _inbox_delivered(item_id):
+    return os.path.lexists(INBOX / INBOX_DELIVERED / item_id)
+
+
+def _inbox_item_id(session, req_id):
+    """1 通ごとの id。req_id（中継の再配達でも同じ値）があれば会話と合わせた hash＝同じ投函を二度足さない。無ければ乱数。"""
+    if req_id is None or str(req_id) == "":
+        return secrets.token_hex(16)
+    raw = f"aioffice-inbox\n{session}\n{req_id}".encode("utf-8", "surrogatepass")
+    return hashlib.sha256(raw).hexdigest()[:32]
+
+
+def _inbox_legacy_id(doc):
+    """items の無い古い形（1 通だけ・前の版の書き手）の id。hook も同じ式で作る＝古い形を配っている最中に
+    書き手が items へ写しても、領収で二重に配らない。"""
+    raw = json.dumps([doc.get("ts"), doc.get("text")], ensure_ascii=True)
+    return "l" + hashlib.sha256(raw.encode("ascii")).hexdigest()[:31]
+
+
+def _inbox_pending(path, now):
+    """受信箱の未配達を読む（_inbox_lock の中で呼ぶ）。→ (まだ配る items, ファイルにある全部の id)。
+    無い（FileNotFoundError だけ）・リンク（辿らない）・JSON や形の壊れ＝([], 空)＝新規として置く。
+    それ以外の OSError（権限・fd の枯渇・入出力の失敗。読み込みの途中も）は握らずに上げる＝積んだ未配達を黙って上書きしない。
+    期限切れ・領収済み・形の違う item は落とす（hook の配る決まりと同じ）。"""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)    # リンクは辿らない（hook と同じ）
+    except FileNotFoundError:
+        return [], set()                            # 無い（ふつう）
+    except OSError as e:
+        if e.errno == errno.ELOOP:                  # リンク＝壊れと同じ扱い（rename はリンク自身を置き換える）
+            return [], set()
+        raise
+    with os.fdopen(fd, "rb") as f:
+        raw = f.read(_INBOX_READ_MAX + 1)           # 読み込みの途中の失敗も上げる
+    if len(raw) > _INBOX_READ_MAX:
+        return [], set()
+    try:
+        doc = json.loads(raw.decode("utf-8"))
+        if not isinstance(doc, dict):
+            return [], set()
+        ttl = float(doc.get("ttl") or 0)
+        top = float(doc.get("ts") or 0)
+    except (ValueError, TypeError, ArithmeticError, RecursionError):
+        return [], set()
+    rows = doc.get("items")
+    if not isinstance(rows, list):                  # 古い形＝`text` が 1 通
+        rows = [{"id": _inbox_legacy_id(doc), "text": doc.get("text"), "ts": top}]
+    keep, seen = [], set()
+    for it in rows:
+        try:
+            iid, text = it.get("id"), it.get("text")
+            ts = float(it.get("ts") or 0) or top
+        except (AttributeError, ValueError, TypeError, ArithmeticError):
+            continue
+        if not (isinstance(iid, str) and _INBOX_ID_RE.fullmatch(iid)
+                and isinstance(text, str) and text.strip()) or iid in seen:
+            continue
+        seen.add(iid)
+        if (ttl > 0 and ts > 0 and now - ts > ttl) or _inbox_delivered(iid):
+            continue
+        src = it.get("src")
+        keep.append({"id": iid, "text": text, "ts": ts, "src": src if src in INSTRUCT_SRCS else None})
+    return keep, seen
+
+
+def _post_inbox(session, text, src, req_id):
+    """普通の Claude 宛の投函（R142-S2a）。未配達があれば上書きせず items に足す。→ (ok, msg)
+    1 回に渡す量は hook が先頭から 4000 字までに分ける＝ここは「未配達と合わせて 4000 字」では断らない（見直し H2）。
+    一時の拒否（InboxBusy＝ロックが約 3 秒で取れない／InboxFull＝あふれの守り＝未配達が INBOX_QUEUE_MAX 字・
+    INBOX_ITEMS_MAX 件を超える）は、中継にだけ例外で返し（relay_agent が ack せず残置して次周で再配達）、
+    local と mcp には (False, 理由)＝画面と MCP に理由が出る。"""
+    INBOX.mkdir(parents=True, exist_ok=True)
+    target = INBOX / f"{session}.json"
+    item_id = _inbox_item_id(session, req_id)
+    now = time.time()
+    dup = False
+    try:
+        with _inbox_lock() as got:
+            if not got:
+                raise InboxBusy(L_now("いま受信箱が混んでいます。もう一度送ってください",
+                                      "The inbox is busy right now. Send this again"))
+            keep, seen = _inbox_pending(target, now)
+            # 同じ req_id の再投函（中継の再配達）＝足さない（未配達の items にある・または領収がある）
+            dup = req_id is not None and str(req_id) != "" and (item_id in seen or _inbox_delivered(item_id))
+            if not dup:
+                items = keep + [{"id": item_id, "text": text, "ts": now, "src": src}]
+                # `text`（古い hook が読む欄）は今までどおり未配達の全文の連結（4000 字を超えてよい）
+                joined = INBOX_SEP.join(it["text"] for it in items)
+                if len(joined) > INBOX_QUEUE_MAX or len(items) > INBOX_ITEMS_MAX:
+                    raise InboxFull(L_now(
+                        f"まだ届いていない指示が多すぎます（{INBOX_ITEMS_MAX} 件・合わせて {INBOX_QUEUE_MAX} 字まで）。"
+                        "届いてからもう一度送ってください",
+                        f"Too many instructions have not been delivered yet (up to {INBOX_ITEMS_MAX} items, "
+                        f"{INBOX_QUEUE_MAX} characters in total). Send this again after they are delivered"))
+                # R79: TTL を持たせる（期限切れは hook と掃除役が捨てる＝閉じたセッション宛の古い指示が突然実行されない）。
+                # 書き手ごとに別の一時ファイル＋原子的な置き換え（hook は rename の前後どちらかの全体だけを読む）。
+                office_common.atomic_write_json(target, {
+                    "text": joined, "ts": now, "from": "office", "ttl": INBOX_TTL,
+                    "items": items, "ids": [it["id"] for it in items]})
+    except (InboxBusy, InboxFull) as e:
+        if src == "relay":
+            raise
+        return False, str(e)
+    if dup:
+        return True, "投函しました"
+    try:
+        _record_instruction_history(session, text)
+    except OSError as e:
+        # 受信箱へは置けた＝投函は成功。ここで失敗を返すと中継が同じ指示を再配達し、追記が二重になる
+        print(f"⚠ 送信履歴を書けない（投函は済み）: {type(e).__name__}", file=sys.stderr, flush=True)
+    return True, "投函しました"
+
 
 def post_instruction(session, text, *, src, req_id=None):
     """指示を投函（Stop hook の office-inbox-wait.sh が配達する）。
@@ -2682,7 +3205,12 @@ def post_instruction(session, text, *, src, req_id=None):
     中継の site=macmini キューへ署名転送する（バリデーション・履歴は両経路共通）。
     R126: `src`（誰が投函したか）はキーワード専用・既定値なし（write_approval_reply と同じ流儀＝呼び忘れた経路が
     黙って「人」にならない）。bot-（出勤の口の Bot）宛は口の inbox へ＝人の呼び手（office_door.HUMAN_SRCS）だけ。
-    R127: req_id は bot- 宛だけが使う 1 通ごとの冪等の id（relay_agent がスマホの封筒の端末と nonce から作る＝再配達で二重に入れない）。"""
+    R127: req_id は投函 1 回分の冪等の id（同じ id の再投函は足さずに成功＝中継の再配達で二重に入れない）。作るのは relay_agent だけ
+    （スマホの封筒の鍵＝端末と nonce から。bot- 宛も普通の Claude 宛も封筒 1 通ずつ＝封筒 1 通の鍵の hash・
+    鍵の無い封筒は渡さない）。local と mcp は渡さない（1 通ごとに乱数の id）。
+    R142-S2a: 普通の Claude 宛は受信箱へ追記（未配達を消さない）。1 通は 4000 字まで（下の頭の確かめ）・未配達と合わせた長さでは
+    断らない（1 回に渡す量は hook が 4000 字までに分ける）。一時の拒否＝あふれの守り（未配達が 40,000 字・200 件を超える＝InboxFull）・
+    ロックが約 3 秒で取れない（InboxBusy）は、中継には例外（OSError の派生＝残置して次周で再配達）・ほかは (False, 理由)。"""
     if src not in INSTRUCT_SRCS:
         raise ValueError(f"unknown instruction source: {src!r}")
     if not re.fullmatch(r"[a-zA-Z0-9-]{8,64}", session or ""):
@@ -2725,18 +3253,12 @@ def post_instruction(session, text, *, src, req_id=None):
                            "Queued for OpenClaw (the relay will deliver it)")
     if session.startswith("cx-"):
         return _deliver_codex(session, text)
-    INBOX.mkdir(parents=True, exist_ok=True)
-    tmp = INBOX / f".{session}.tmp"
     # R79: TTL を持たせる。旧実装は期限が無く、閉じたセッション宛の指示が**無期限に保留**
     # された（受信フックの寿命は最長2時間・UIの表示窓は3時間・掃除も無し）。結果
     # 「2〜3時間前に止まったセッションは画面に出るのに指示は永遠に届かず📨が残り続ける」。
     # 期限切れは hook 側と _watch_loop の掃除役が捨てる＝古い指示が突然実行されない。
-    tmp.write_text(json.dumps({"text": text, "ts": time.time(), "from": "office",
-                               "ttl": INBOX_TTL},
-                              ensure_ascii=False), encoding="utf-8")
-    tmp.rename(INBOX / f"{session}.json")
-    _record_instruction_history(session, text)
-    return True, "投函しました"
+    # R142-S2a: 1 会話 1 ファイルの上書きをやめて追記（届く前の 2 通目で 1 通目が消えていた）。
+    return _post_inbox(session, text, src, req_id)
 
 
 def answer_bot(session, data):
@@ -2959,14 +3481,120 @@ def _host_app(pid):
     return ""
 
 
+def _front_run(argv):
+    """前面化の子（osascript／open）を 1 回起こす → (終了コード, 標準出力)。起こせない・時間切れは (None, "")。"""
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return None, ""
+    return r.returncode, r.stdout or ""
+
+
+def _front_app(app, tty=""):
+    """ホストアプリ（.app の道筋）を前面へ。Terminal.app はその tty のタブまで選ぶ。字は送らない。
+    → (ok, アプリの名前か理由, 確かめた)。ok は今までの意味（前面化の子を起こせた）・確かめた＝終了コード 0（Terminal で
+    tty を指したときはタブが見つかった印 "ok" も）＝R142-S3a の tmux の枝はこれが真のときだけ窓を選ぶ。
+    OFFICE_FAKE_FRONT はテスト用（osascript／open を起こさず、印のファイルへ {app, tty} を 1 行足すだけ＝確かめた扱い）。"""
+    name = Path(app).stem if app else ""
+    m = re.fullmatch(r"(?:/dev/)?(ttys[0-9]{1,4})", tty or "")
+    tty = m.group(1) if m else ""
+    if not app:
+        return False, L_now("ホストアプリを特定できません", "couldn't find the host app"), False
+    fake = os.environ.get("OFFICE_FAKE_FRONT")
+    if fake:
+        try:
+            with open(fake, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"app": app, "tty": tty}, ensure_ascii=False) + "\n")
+        except OSError:
+            return False, L_now("前面化に失敗しました", "failed to bring the app forward"), False
+        return True, (name or "Terminal"), True
+    if name == "Terminal":
+        find_tab = ('  repeat with w in windows\n'
+                    '    repeat with t in tabs of w\n'
+                    f'      if (tty of t) is "/dev/{tty}" then\n'
+                    '        set selected of t to true\n'
+                    '        set index of w to 1\n'
+                    '        return "ok"\n'
+                    '      end if\n'
+                    '    end repeat\n'
+                    '  end repeat\n'
+                    '  return "none"\n') if tty else ""
+        rc, out = _front_run(["osascript", "-e", 'tell application "Terminal"\n  activate\n' + find_tab + 'end tell'])
+        confirmed = rc == 0 and (not tty or out.strip() == "ok")
+    else:
+        rc, out = _front_run(["open", app])
+        confirmed = rc == 0
+    if rc is None:
+        return False, L_now("前面化に失敗しました", "failed to bring the app forward"), False
+    return True, (name or "Terminal"), confirmed
+
+
+# R142-S3a: ［ターミナルを前へ］の tmux の枝で前へ出せなかった理由（office_hosts.focus_plan の why）→ (ja, en)
+_FOCUS_WHY = {
+    "room": ("Remote Control の部屋の会話です（自分の画面はありません）",
+             "this is a Remote Control room session (it has no screen of its own)"),
+    "stale": ("tmux の窓を確かめられませんでした。もう一度押してください", "couldn't confirm the tmux window; try again"),
+    "query": ("tmux の窓を確かめられませんでした。もう一度押してください", "couldn't confirm the tmux window; try again"),
+    "own": ("アプリ専用の tmux の会話です（画面はアプリの中で開きます）",
+            "this conversation lives in the app's own tmux (it opens inside the app)"),
+    "no_client": ("この tmux の窓を開いている端末が見つかりません", "no terminal app is showing this tmux session"),
+    "no_pane": ("tmux の窓が見つかりません", "couldn't find the tmux window"),
+    "shared": ("この tmux の pane には会話が 2 本以上あります（どれの窓か決められないので前へ出しません）",
+               "this tmux pane holds more than one session (can't tell whose window it is)"),
+    "front": ("端末のアプリを前に出せませんでした（tmux の窓は切り替えていません）",
+              "couldn't bring the terminal app forward (the tmux window was not switched)"),
+    "changed": ("tmux の窓が替わりました。もう一度押してください", "the tmux window changed; try again"),
+    "failed": ("tmux の窓を切り替えられませんでした", "couldn't switch the tmux window"),
+    "hidden": ("ほかの pane が拡大表示されていて、この会話の pane は見えません（拡大も選んでいる pane も変えずにおきます）",
+               "another pane is zoomed and this session's pane is hidden (left as it is)"),
+    "pending": ("前の押下を処理中です（まだ確かめています）。少し待ってからもう一度押してください",
+                "the previous press is still being processed; try again in a moment"),
+}
+_FOCUS_WHY_DEFAULT = ("tmux の窓を前へ出せませんでした", "couldn't bring the tmux window forward")
+
+
+def _focus_why(why):
+    ja, en = _FOCUS_WHY.get(why, _FOCUS_WHY_DEFAULT)
+    return L_now(ja, en)
+
+
+def _focus_tmux(session):
+    """R142-S3a: ［ターミナルを前へ］の tmux の枝（正本= docs/hosts.md 8 節）。tmux の窓の会話なら (ok, 文)、そうでなければ None
+    （下の今までの道へ）。その tmux のセッションを開いている端末のアプリを前面にし、前に出たと確かめられたときだけ、その窓を
+    select-window で 1 回だけ選ぶ（宛先は =<セッション>:@<窓>・打つ直前に同じ窓かを読み取りで確かめる・同じ会話へは 2 秒に
+    1 回＝間引いた回は直前の結果・アプリ専用の tmux と鍵の無い会話には打たない）。"""
+    plan = office_hosts.focus_plan(session)
+    if plan is None:
+        return None
+    if plan.get("throttled"):
+        last = plan.get("result")                    # 成功と返すのは確定した ok だけ（未確定の間は「処理中」）
+        if last == "ok":
+            return True, "tmux"
+        return False, _focus_why(last if last in ("failed", "changed") else "pending")
+    if not plan.get("ok"):
+        return False, _focus_why(plan.get("why"))
+    ok, name, confirmed = _front_app(plan.get("app"), plan.get("tty"))
+    if not (ok and confirmed):
+        return False, _focus_why("front")
+    result = office_hosts.select_window(session, plan)
+    if result == "ok":
+        return True, name
+    return False, _focus_why(result if result in ("failed", "changed") else "pending")
+
+
 def focus_terminal(session):
     """そのセッションが動いている実ターミナルを前面へ。(ok, message) を返す。
-    Terminal.app はタブ精度（tabのtty一致）・その他のホストアプリはアプリ前面化。
+    R142-S3a: tmux の窓の会話は、地図（office_hosts・pid で結ぶ）で窓まで選ぶ（_focus_tmux）。
+    それ以外は今までどおり: Terminal.app はタブ精度（tabのtty一致）・その他のホストアプリはアプリ前面化。
     OFFICE_FAKE_FOCUS はテスト用マーカー（osascript/psを実行しない）。"""
     fake = os.environ.get("OFFICE_FAKE_FOCUS")
     if fake:
         Path(fake).write_text(json.dumps({"session": session}), encoding="utf-8")
         return True, "FAKE"
+    # R142-S3a: tmux の窓まで切り替える枝は ⚙ で入れたときだけ（既定は切ってある＝今までの道だけ・地図も引かない）
+    done = _focus_tmux(session) if tmux_focus_enabled() else None
+    if done is not None:
+        return done
     cwd, first_ts = _session_meta(session)
     if not cwd:
         return False, L_now("このセッションの作業フォルダを特定できません",
@@ -2975,31 +3603,8 @@ def focus_terminal(session):
     if not proc:
         return False, L_now("実行中のターミナルが見つかりません（セッション終了済み?）",
                             "no running terminal found (session may have exited)")
-    app = _host_app(proc["pid"])
-    app_name = Path(app).stem if app else ""
-    try:
-        if app_name == "Terminal":
-            script = ('tell application "Terminal"\n'
-                      '  activate\n'
-                      '  repeat with w in windows\n'
-                      '    repeat with t in tabs of w\n'
-                      f'      if (tty of t) is "/dev/{proc["tty"]}" then\n'
-                      '        set selected of t to true\n'
-                      '        set index of w to 1\n'
-                      '        return "ok"\n'
-                      '      end if\n'
-                      '    end repeat\n'
-                      '  end repeat\n'
-                      'end tell')
-            subprocess.run(["osascript", "-e", script],
-                           capture_output=True, text=True, timeout=15)
-        elif app:
-            subprocess.run(["open", app], capture_output=True, timeout=15)
-        else:
-            return False, L_now("ホストアプリを特定できません", "couldn't find the host app")
-    except (OSError, subprocess.TimeoutExpired):
-        return False, L_now("前面化に失敗しました", "failed to bring the app forward")
-    return True, (app_name or "Terminal")
+    ok, name, _confirmed = _front_app(_host_app(proc["pid"]), proc["tty"])   # 今までの道は今までどおりの答え
+    return ok, name
 
 
 def project_pattern(path):
@@ -4051,7 +4656,152 @@ _STRICT_POST = ("/api/approval/reply", "/api/pair/new", "/api/pair/revoke",
                 # R103-5: 接続テスト（鍵を相手へ送る＝画面の操作だけ）
                 "/api/providers/test",
                 # R128 #4: Bot パネル（Bot の登録・直し・削除・消音＝画面の操作だけ・DOOR_BOT_ROUTES と同じ 3 本＝test_door_panel がピン）
-                "/api/door/bot/add", "/api/door/bot/remove", "/api/door/bot/mute")
+                "/api/door/bot/add", "/api/door/bot/remove", "/api/door/bot/mute",
+                # R142-S1-0: 端末まわり（端末・のぞき窓・［ターミナルを前へ］・計器・R142 の設定の書き込み）は**接頭辞**で持つ
+                # （路を 1 本ずつ並べない＝後から同じ接頭辞に足した路が黙って開かない）。今ある路は /api/term/{open,input,resize,close}
+                # と /api/terminal/focus だけ（host・funnel・config/host_ は後の段が足す路の頭）。GET（/api/term/list・stream・streams）は
+                # 今のまま。持ち分の表と網羅の検査= tests/test_strict_post.py（後の段は自分の行を足す）
+                "/api/term/", "/api/host/", "/api/terminal/", "/api/funnel", "/api/config/host_",
+                # R143-S1a-2: ボスの POST（数える口・設定）は全部 Origin 必須（前方一致 1 本・GET の brief は loopback＋CSRF）
+                "/api/boss/")
+
+
+# ── R143-S1a-2: ボス（office_boss）に渡す持ち物 ─────────────────────────────────────────
+# 閉じた集合（office_boss.HOST_KEYS）。人の代わりに送る・許す・雇う・端末を開く・答える関数は入れない（門 G1 が AST で見る）。
+# 名簿は数えるのに要る鍵だけを写して渡す（本文・パス・問いの文はボスに届かない）。docs/boss.md。
+_BOSS_ROW_KEYS = ("session", "vendor", "state", "kind", "age", "approvalMin", "listening", "projectId", "title",
+                  "disp", "name", "dept", "minionsLive")
+
+
+def _boss_row(e, quiet=frozenset()):
+    """名簿の 1 行の写し（ボスの数え用）: 表示名と状態と数だけ。問いは有無だけ・ask と err は種類と数だけ。
+    R143-S1a-3: sid8＝会話の短い印（office_timeline.sid8＝sid の SHA-1 の先頭 8 桁・夜の控えに書くのはこれだけ）・
+    rosterFinished＝名簿の側の返事待ち（office_timeline.roster_finished の 1 本＝定義し直さない）・quiet＝消音の Bot（朝の通知で数えない）。"""
+    out = {k: e[k] for k in _BOSS_ROW_KEYS if isinstance(e.get(k), (str, int, float, bool))}
+    attn = e.get("attention")
+    out["attention"] = attn if isinstance(attn, bool) else bool(e.get("approvalMin") or e.get("question"))
+    out["question"] = bool(e.get("question"))
+    ask, err = e.get("ask"), e.get("err")
+    if isinstance(ask, dict):
+        out["ask"] = {k: ask[k] for k in ("tool", "kind", "min") if isinstance(ask.get(k), (str, int, float))}
+    if isinstance(err, dict):
+        out["err"] = {k: err[k] for k in ("k", "ago") if isinstance(err.get(k), (str, int, float))}
+    out["sid8"] = office_timeline.sid8(e.get("session"))
+    out["rosterFinished"] = bool(office_timeline.roster_finished(e))
+    out["quiet"] = e.get("session") in quiet
+    return out
+
+
+def _boss_office():
+    """名簿の写し（ボスの持ち物 office）: {roster, employees, res: {sevenDay, staleSec}}。本文の鍵は入れない。"""
+    office = office_json()
+    res = office.get("res") if isinstance(office.get("res"), dict) else {}
+    quiet = _quiet_sessions(office.get("employees"))
+    return {"roster": [_boss_row(r, quiet) for r in office.get("roster") or () if isinstance(r, dict)],
+            "employees": [_boss_row(e, quiet) for e in office.get("employees") or () if isinstance(e, dict)],
+            "res": {k: res[k] for k in ("sevenDay", "staleSec")
+                    if isinstance(res.get(k), (int, float)) and not isinstance(res.get(k), bool)}}
+
+
+def _boss_home():
+    return _HOME
+
+
+def _boss_config():
+    """ボスの設定（office_config.json の boss の鍵の写し）。実際に開いて決める: ファイルが無い（FileNotFoundError）ときだけ {}・
+    読めない（権限・親のフォルダに入れない・入出力）・壊れている（JSON として読めない・根が辞書でない・UTF-8 でない）ときは例外＝
+    既定と区別する（R143-S2a: 「ボスに読ませない」の有無が分からない回は返事を読まない）。exists() で先に見ない（入れない親の
+    フォルダでも False＝「無い」に化ける）。"""
+    try:
+        text = config_file().read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    try:
+        config = json.loads(text)
+    except ValueError as exc:
+        raise ValueError("office_config.json broken") from exc
+    if not isinstance(config, dict):
+        raise ValueError("office_config.json is not an object")
+    raw = config.get("boss")
+    return copy.deepcopy(raw) if isinstance(raw, dict) else {}
+
+
+def _boss_write_config(update):
+    """office_config.json の boss の鍵だけを、ロックの中で update(今の boss の写し) の値に置き換える（ほかの鍵は触らない）。"""
+    with _lock, _file_flock(config_file()):
+        cf = config_file()
+        try:
+            cfg = json.loads(cf.read_text(encoding="utf-8")) if cf.exists() else {"projects": {}}
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError("office_config.json unreadable") from exc
+        if not isinstance(cfg, dict):
+            raise ValueError("office_config.json unreadable")
+        old = cfg.get("boss")
+        new = update(copy.deepcopy(old) if isinstance(old, dict) else {})
+        if not isinstance(new, dict):
+            raise ValueError("bad boss config")
+        cfg["boss"] = new
+        _write_config(cfg)
+    return copy.deepcopy(new)
+
+
+def _boss_finished(now, employees):
+    """返事待ちの人（正本= office_timeline.finished_json・読むだけ）。"""
+    return office_timeline.finished_json(_HOME, now, employees=employees)
+
+
+def _boss_codex_gauge(now):
+    """Codex の枠（status_board の Codex の行＝rollout の末尾を読むだけ・外へ出ない）。"""
+    return status_board.collect_codex(now)
+
+
+def _boss_notify(title, body, quiet=False):
+    """R143-S1a-3: ボスの朝の通知（件数だけの文・ローカルの通知だけ）。quiet＝音なし（notify_mac の 1 つの引数）。
+    テスト／dev（OFFICE_HOME 注入）では偽の通知の行き先が無ければ鳴らさない（_notify_security と同じ掟）。"""
+    if os.environ.get("OFFICE_HOME") and not os.environ.get("OFFICE_FAKE_NOTIFY"):
+        return
+    notify_mac(title, body, quiet=quiet)
+
+
+def _boss_session_meta(what, now, arg):
+    """R143-S1a-3: 会話の記録と時間軸の鍵と時刻だけ（本文を返さない・読むだけ）。"firstSpeech"＝日ごとの最初の人の発話（arg＝日数）／
+    "replay"＝夜の控えの再現の数（arg＝{at, ids, employees}）。ほかの what は ValueError。"""
+    if what == "firstSpeech":
+        return office_timeline.first_speech(_HOME, now, arg)
+    if what == "humanSince":                  # 朝の後の最初の人の発話（arg＝{since, after}・時刻だけ）
+        return office_timeline.human_since(_HOME, now, arg["since"], arg.get("after"))
+    if what == "replay":
+        return office_timeline.night_replay(_HOME, now, arg["at"], arg["ids"], employees=arg.get("employees"))
+    raise ValueError("unknown session meta")
+
+
+def _boss_reply_tail(sid):
+    """R143-S2a: 最後の返事（会話ファイルの末尾 256KB だけを読み、最後の assistant の text ブロック 1 つの全体・読むだけ＝
+    コードの囲みはボスが全体で決めてから末尾 1,500 字の中の行だけを拾う）。AI なしの提案の回収の材料＝ボスは拾った行を
+    手元の画面（GET /api/boss/report）に出すだけ（ファイルにも中継にも出さない）。
+    正本= office_timeline.reply_tail（tools/boss_stats.py --proposals も同じ読み手）。"""
+    return office_timeline.reply_tail(_HOME, sid)
+
+
+def _boss_host():
+    return {"now": time.time, "lang": office_lang, "home": _boss_home, "config": _boss_config,
+            "write_boss_config": _boss_write_config, "office": _boss_office, "finished": _boss_finished,
+            "codex_gauge": _boss_codex_gauge, "notify": _boss_notify, "session_meta": _boss_session_meta,
+            "reply_tail": _boss_reply_tail}
+
+
+_BOSS_LOCK = threading.Lock()
+_BOSS_HOST = {}
+
+
+def _boss():
+    """持ち物を渡したボス（初めて使うときに 1 回だけ渡す・import の時には何もしない＝中継と MCP のプロセスでは渡さない）。"""
+    with _BOSS_LOCK:
+        if not _BOSS_HOST:
+            _BOSS_HOST.update(_boss_host())
+        if not office_boss.attached(_BOSS_HOST):
+            office_boss.attach(_BOSS_HOST)
+    return office_boss
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -4366,7 +5116,7 @@ class Handler(BaseHTTPRequestHandler):
             if not self._csrf_ok():
                 return self._deny(403, "cross-site request blocked")
             return self._events()
-        if route in ("/api/term/list", "/api/term/stream", "/api/term/streams"):
+        if route in ("/api/term/list", "/api/term/stream", "/api/term/streams", "/api/term/targets", "/api/term/verdict"):
             # R99: 端末はこの Mac の前の人だけ（loopback＋CSRF）。中継・別オリジンからは届かない。
             if not self._loopback() or not self._csrf_ok():
                 return self._deny(403, "cross-site request blocked")
@@ -4374,10 +5124,42 @@ class Handler(BaseHTTPRequestHandler):
                 return self._term_stream()
             if route == "/api/term/streams":
                 return self._term_streams()          # R111-B0: 複数の端末を 1 接続で（多重化）
+            if route == "/api/term/verdict":
+                # R144-M3-S2b-1: 場所の札（判定・読み取りだけ・pid を返さない・office_json に載せない・要求のたびに取り直す）
+                code, body = term_verdict_query(self.path.partition("?")[2])
+                return self._send(code, json.dumps(body, ensure_ascii=False).encode("utf-8"),
+                                  "application/json; charset=utf-8")
+            if route == "/api/term/targets":
+                # R144-M3-S2a: 新しく始める先の候補・使える置き場・旗の門の札（パスは返さない・office_json に載せない）
+                return self._send(200, json.dumps(term_targets(), ensure_ascii=False).encode("utf-8"),
+                                  "application/json; charset=utf-8")
             # 一覧を取りに来た＝コックピットが開いている（見えていない端末も「見られている」に数える）
             return self._send(200, json.dumps({"terms": office_pty.list_public(touch=True),
                                                "max": office_pty.MAX_TERMS}).encode("utf-8"),
                               "application/json; charset=utf-8")
+        if route == "/api/hosts":
+            # R142-S3a: 置き場の地図（会話と tmux の窓の対応・正本= docs/hosts.md）。この Mac の前の画面だけ（loopback＋CSRF）・
+            # office_json に載せない（中継に出ない）。呼ばれたときだけ引く（画面が見ている間だけ・10 秒まで使い回す）
+            if not self._loopback() or not self._csrf_ok():
+                return self._deny(403, "cross-site request blocked")
+            return self._send(200, json.dumps(office_hosts.hosts_json(), ensure_ascii=False).encode("utf-8"),
+                              "application/json; charset=utf-8")
+        if route in ("/api/boss/brief", "/api/boss/report", "/api/boss/drafts"):
+            # R143-S1a-2: ボスの常時のまとめ（AI なし・本文なし・office_json に載せない＝中継と MCP に出ない）。loopback＋CSRF。
+            # 走査で呼び手を待たせない＝裏で作った最後の値を即返す（初回は warming・OFFICE_BOSS=0 は disabled）。docs/boss.md
+            # R143-S2a: report＝まとめ＋「返事の提案」（終わった人の返事の末尾から正規表現で拾った行だけ・手元の画面だけ・書かない）
+            # R143-S2b: drafts＝AI なしの下書き（推しの行を固定の型に入れた文・宛先の会話の id つき＝画面の入力欄に置くだけ・
+            # ボスは送らない・投函へ回す道は無い＝送るのは人の送信ボタンが叩く既存の口だけ）
+            if not self._loopback() or not self._csrf_ok():
+                return self._deny(403, "cross-site request blocked")
+            boss = _boss()
+            if route == "/api/boss/brief":
+                # 12/01: `?notify=1`＝押すとボスが開く頁（通知を許した明るい画面）＝引き取りを待っている知らせを付ける（docs/boss.md 9 節）
+                page = parse_qs(self.path.partition("?")[2]).get("notify") == ["1"]
+                value = boss.brief(page=page)
+            else:
+                value = {"/api/boss/report": boss.report, "/api/boss/drafts": boss.drafts}[route]()
+            return self._send(200, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
         elif self.path.startswith("/api/office"):
             # M4: 他GETと同様CSRFゲートを掛ける。office_json は templates全文・recipes・
             # results.output・question本文を含み、かつ res_summary() が**ユーザーのAPIキーで
@@ -4385,8 +5167,10 @@ class Handler(BaseHTTPRequestHandler):
             # ローカルUIの api() は GET にも X-Office-Local を付けるのでUI側の変更は不要。
             if not self._csrf_ok():
                 return self._deny(403, "cross-site request blocked")
-            self._send(200, json.dumps(office_json(), ensure_ascii=False).encode("utf-8"),
+            data = office_json()
+            self._send(200, json.dumps(data, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
+            _funnel_ask_seen(data)               # R142-S1-0 ②: 返した後に、初めて画面へ出た掲示を計器へ（askId ごとに 1 回）
         elif route == "/api/diagnostics":
             # R105: β の「診断情報をコピー」。数と状態だけ（本文・フォルダ名・プロジェクト名は入れない＝office_diag）。
             # 見せてから本人が貼る＝テレメトリではない。ローカル UI 専用（office と同じ CSRF 境界）
@@ -4399,7 +5183,21 @@ class Handler(BaseHTTPRequestHandler):
             qs_lang = parse_qs(self.path.partition("?")[2]).get("lang", [""])[0]
             office = office_json()                     # 先に読む＝設定の言語（_LANG）が反映されてから既定を決める
             diag_lang = qs_lang if qs_lang in LANGS else (office.get("lang") if office.get("lang") in LANGS else _LANG)
-            text = office_diag.build(office, office_diag.collect_env(log_dir), diag_lang)
+            diag_env = office_diag.collect_env(log_dir)
+            diag_env["funnelMiss"] = _ASK_SEEN_MISS[0]      # R142-S1-0 ②: 計器の書き損じの数だけ
+            try:
+                diag_env["identity"] = identity_summary()   # R144-M3-S1a: 識別の 1 行（数と閉じた鍵だけ）
+            except Exception:                              # noqa: BLE001 - 診断の文は落とさない（行が出ないだけ）
+                pass
+            try:
+                diag_env["flagGate"] = flag_gate_summary()  # R144-M3-S2a: 旗の門の 1 行（版と閉じた語だけ）
+            except Exception:                              # noqa: BLE001 - 診断の文は落とさない（行が出ないだけ）
+                pass
+            try:
+                diag_env["overlay"] = overlay_summary()     # R144-M3-S1b: agents の待ちの重ねの 1 行（直近の走査の数だけ）
+            except Exception:                              # noqa: BLE001 - 診断の文は落とさない（行が出ないだけ）
+                pass
+            text = office_diag.build(office, diag_env, diag_lang)
             self._send(200, json.dumps({"text": text}, ensure_ascii=False).encode("utf-8"),
                        "application/json; charset=utf-8")
         elif self.path.split("?", 1)[0] == "/api/external/openclaw":
@@ -4407,6 +5205,18 @@ class Handler(BaseHTTPRequestHandler):
             if not self._csrf_ok():
                 return self._deny(403, "cross-site request blocked")
             self._send(200, json.dumps(external_openclaw_json(), ensure_ascii=False).encode("utf-8"),
+                       "application/json; charset=utf-8")
+        elif route == APPROVAL_NOTIFY_ROUTE:
+            # R142-S1-0 ①b: ⚙「許可の通知のまとめ」の今の値（loopback＋CSRF・office_json に載せない＝中継に出ない）
+            if not self._loopback() or not self._csrf_ok():
+                return self._deny(403, "cross-site request blocked")
+            self._send(200, json.dumps({"ok": True, "on": approval_notify_batch()}).encode("utf-8"),
+                       "application/json; charset=utf-8")
+        elif route == TMUX_FOCUS_ROUTE:
+            # R142-S3a: ⚙「tmux の窓まで切り替える（試験中）」の今の値（loopback＋CSRF・office_json に載せない）
+            if not self._loopback() or not self._csrf_ok():
+                return self._deny(403, "cross-site request blocked")
+            self._send(200, json.dumps({"ok": True, "on": tmux_focus_enabled()}).encode("utf-8"),
                        "application/json; charset=utf-8")
         elif route == "/api/door/bots":
             # R128 #4: ⚙ の Bot パネルの一覧（名前・役・最後に動いた時刻・相談の有無・未読の数・消音・登録コマンド）。
@@ -4532,7 +5342,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
 
     def _term_post(self, route, data):
-        """R99: 端末の操作。do_POST の門（Host＋CSRF）を通ったあと、ここでも loopback を見る。"""
+        """R99: 端末の操作。do_POST の門（Host＋CSRF＋Origin＝R142-S1-0 から _STRICT_POST の /api/term/）を通ったあと、
+        ここでも loopback を見る。"""
         if not self._loopback():
             return self._deny(403, "loopback required")
 
@@ -4541,17 +5352,9 @@ class Handler(BaseHTTPRequestHandler):
                               "application/json; charset=utf-8")
 
         if route == "/api/term/open":
-            argv, cwd, env, session, err = term_spec(data.get("kind"), data.get("projectId"))
-            if err:
-                code, msg = _TERM_ERRORS[err]
-                return reply(code, {"ok": False, "error": err, "message": msg})
-            term, err = office_pty.open_term(argv, cwd=cwd, env=env, cols=data.get("cols"),
-                                             rows=data.get("rows"), kind=data.get("kind"),
-                                             session=session, project_id=data.get("projectId") or None)
-            if term is None:
-                code, msg = _TERM_ERRORS[err]
-                return reply(code, {"ok": False, "error": err, "message": msg})
-            return reply(200, {"ok": True, "term": term.public()})
+            # R144-M3-S2a: 道具・表の値・スマホから触る／名前・置き場を検めて、term_spec の argv で起こす（監査 term_open つき）
+            code, out = _term_open(data)
+            return reply(code, out)
         term = office_pty.get(data.get("id"))
         if term is None:
             return reply(404, {"ok": False, "error": "no_term", "message": "端末が見つかりません"})
@@ -4567,6 +5370,22 @@ class Handler(BaseHTTPRequestHandler):
             return reply(200, {"ok": True})
         return self._deny(404, "not found")
 
+    def _boss_post(self, route, data):
+        """R143-S1a-2: ボスの POST（do_POST の門＝_STRICT_POST の /api/boss/＝Origin 必須を通った後・ここでも loopback を見る）。
+        受けるのは閉じた表の値だけ（自由文を受けない・投函へ回さない）。数える口＝/api/boss/event・設定＝/api/boss/config。"""
+        if not self._loopback():
+            return self._deny(403, "loopback required")
+        if route == "/api/boss/event":
+            code, out = _boss().post_event(data)
+        elif route == "/api/boss/notice":
+            code, out = _boss().claim_notice(data)       # 12/01: 頁が知らせを出す前に引き取る（id だけ・自由文を受けない）
+        elif route == "/api/boss/config":
+            code, out = _boss().post_config(data)
+        else:
+            return self._deny(404, "not found")
+        return self._send(code, json.dumps(out, ensure_ascii=False).encode("utf-8"),
+                          "application/json; charset=utf-8")
+
     def do_POST(self):
         if not self._host_ok():
             return self._deny(403, "invalid host")
@@ -4576,6 +5395,7 @@ class Handler(BaseHTTPRequestHandler):
         # 振り分けは self.path の前方一致（startswith）なので、判定も前方一致にそろえる
         # （完全一致だと /api/pair/newX が Origin 無しで振り分けの枝に入った・R100-0 のレビュー）。
         if route.startswith(_STRICT_POST) and not self._csrf_strict():
+            office_boss.count_denied(route)       # R143-S1a-2: 拒否の件数を数だけ（M0 の警告の材料・ファイルへは裏で）
             return self._deny(403, "browser origin required")
         try:
             n = int(self.headers.get("Content-Length", 0))
@@ -4588,6 +5408,8 @@ class Handler(BaseHTTPRequestHandler):
         extra = {}
         if route.startswith("/api/term/"):
             return self._term_post(route, data)
+        if route.startswith("/api/boss/"):
+            return self._boss_post(route, data)
         if route in DOOR_BOT_ROUTES:
             # R128 #4: Bot パネル（上の _STRICT_POST の門＝Origin 必須を通った後・ここでも loopback を見る）。断りは code と口の文
             if not self._loopback():
@@ -4619,11 +5441,17 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/instruct"):
             try:
                 ok, msg = post_instruction(data.get("session", ""), data.get("text", ""), src="local")
-            except OSError:
-                # R90-D10: Codex への一時障害（応答なし・起動不能）。relay は残置して再試行するが、
-                # ローカル UI には正直に失敗を返す（例外を握って接続を切らない）
-                ok, msg = False, L_now("Codex が応答しません（少し待ってからもう一度）",
-                                       "Codex did not respond (try again shortly)")
+            except OSError as e:
+                # relay は残置して再試行するが、ローカル UI には正直に失敗を返す（例外を握って接続を切らない）
+                if str(data.get("session") or "").startswith("cx-"):
+                    # R90-D10: Codex への一時障害（応答なし・起動不能）
+                    ok, msg = False, L_now("Codex が応答しません（少し待ってからもう一度）",
+                                           "Codex did not respond (try again shortly)")
+                else:
+                    # R142-S2a: 受信箱を読めない・書けない（権限・ディスク・入出力）。積んだ未配達を上書きしないために失敗で返す。
+                    # 出すのは失敗の種類だけ（例外の文には道筋が入る）
+                    ok, msg = False, L_now(f"受信箱に置けませんでした（{type(e).__name__}）。少し待ってからもう一度",
+                                           f"Could not put this in the inbox ({type(e).__name__}). Try again shortly")
         elif route == "/api/approval/reply" and _is_bot_session(str(data.get("session") or "")):
             # R127: Bot（出勤の口）の相談への答え。掲示板は使わない＝言葉だけを口の inbox へ（allow は 400・askId で 1 件）
             ok, msg, extra = answer_bot(str(data.get("session")), data)
@@ -4653,20 +5481,37 @@ class Handler(BaseHTTPRequestHandler):
                     ok, msg = False, L_now("回答の内容が空です", "empty answer")
                 else:
                     try:
-                        write_approval_reply(sess, behavior, text, src="local", ask_id=ask["askId"])
+                        # R142-S1-0 ②: 画面の入口の記号 via（許可表だけ・write_approval_reply が検める）を回答ファイルへ
+                        rec = write_approval_reply(sess, behavior, text, src="local", ask_id=ask["askId"],
+                                                   extra={"via": data.get("via")})
                         if behavior == "allow":
                             # R100-0: 許可は必ず Mac に見える形で残す（同じユーザーの別プロセスが黙って allow を
                             # 書いても気づける）。本文はローカルの通知だけ（中継には出ない）。
-                            _notify_security(L_now("✅ Mac で許可", "✅ Approved on the Mac"),
-                                             f"{ask['tool']}: {short(ask['title'], 60)}")
+                            # R142-S1-0 ①a: 通知は裏のスレッドで出す＝返事は通知を待たない。①b: 同じ 60 秒の分は 1 通にまとめ、
+                            # 音は危ない段・段の分からない掲示・入口の印（回答ファイルに写った via）の無い許可だけ（⚙ で毎回に戻せる）
+                            _notify_mac_approval(ask, rec.get("via"))
                         ok = True
                         msg = (L_now("許可しました", "approved") if behavior == "allow"
                                else L_now("回答を届けました", "answer delivered"))
                         extra = {"kind": ask["kind"], "askId": ask["askId"]}
                     except (OSError, ValueError) as e:
                         ok, msg = False, str(e)
+        elif route == "/api/funnel":
+            # R142-S1-0 ②: 画面の計器（_STRICT_POST の /api/funnel＝Origin 必須を通った後・ここでも loopback を見る）。
+            # 受けるのは事象名（office_funnel.UI_EVENTS）と所要の ms だけ（ほかの鍵が 1 つでもあれば 400）・ファイルには度数の枠（記号）だけを書く
+            if not self._loopback():
+                return self._deny(403, "loopback required")
+            rec, why = office_funnel.parse_ui(data)
+            if rec is None:
+                ok, msg = False, why
+            elif not office_funnel.ui_rate_ok():
+                return self._deny(429, "too many events")
+            else:
+                ok = office_funnel.append(_HOME, rec.pop("ev"), **rec)
+                msg = "" if ok else "could not record"
         elif route == "/api/terminal/focus":
-            # R53: ロボ→実ターミナルジャンプ（loopback+CSRF配下・osascriptはローカル操作のみ）
+            # R53: ロボ→実ターミナルジャンプ（loopback+CSRF+Origin 配下＝R142-S1-0 から _STRICT_POST の /api/terminal/・
+            # osascriptはローカル操作のみ）
             sess = data.get("session", "")
             if not re.fullmatch(r"[a-zA-Z0-9-]{8,64}", sess or ""):
                 ok, msg = False, "session id が不正です"
@@ -4832,6 +5677,22 @@ class Handler(BaseHTTPRequestHandler):
             ok, msg = set_dialog_relay(data.get("on"))
             if ok:
                 extra = {"dialogRelay": msg}
+        elif route == APPROVAL_NOTIFY_ROUTE:
+            # R142-S1-0 ①b: ⚙「許可の通知のまとめ」（_STRICT_POST の /api/config/host_＝Origin 必須を通った後・ここでも loopback を見る）。
+            # 受けるのは {on: 真偽} だけ＝見せ方の設定（許可の決定・監査には触らない）
+            if not self._loopback():
+                return self._deny(403, "loopback required")
+            ok, msg = set_approval_notify_batch(data.get("on"))
+            if ok:
+                extra = {"on": msg}
+        elif route == TMUX_FOCUS_ROUTE:
+            # R142-S3a: ⚙「tmux の窓まで切り替える（試験中）」（_STRICT_POST の /api/config/host_＝Origin 必須を通った後・ここでも
+            # loopback を見る）。受けるのは {on: 真偽} だけ
+            if not self._loopback():
+                return self._deny(403, "loopback required")
+            ok, msg = set_tmux_focus(data.get("on"))
+            if ok:
+                extra = {"on": msg}
         elif self.path.startswith("/api/action/exec"):
             # R79-10: 実行者は office_server（Automation TCC同意済み＝osascript経路を持つ）。
             # relay_agent は act-封筒を検証してここへ 127.0.0.1 で回すだけの配達員でいる。
@@ -5172,16 +6033,18 @@ def _launch_target_for(project_id):
 
 
 
-# ── R99 Phase 2: コックピットの本物の端末 ─────────────────────────────────────────────
+# ── R99 Phase 2: コックピットの本物の端末 ／ R144-M3-S2a: 新しく始める ──────────────────────────────────
 # 掟:
-#   - **argv はサーバーが組む**。クライアントが渡せるのは kind（shell/claude/codex）と projectId だけ
-#     ＝画面から任意のコマンドを起こす口は無い（起こした後に打つのは本人＝それが端末の仕事）。
-#   - cwd は projects_index に在る登録済みプロジェクトだけ（_launch_target_for＝launch/hire と同じ）。
-#     shell だけはプロジェクト無しでホームに開ける。
+#   - **argv はサーバーが組む**（term_spec の 1 本＝置き場に依らない起動の引数の正本・~/.claude/plans/r142-r144-shared.md 4 節 #11）。
+#     クライアントが渡せるのは道具（shell/claude/codex）・projectId・表の値（model・effort＝office_tools.check が ui/core/tools.json から
+#     引き直す）・「スマホから触る」（真偽）と名前（office_tools.check_flags＝旗の許可リスト 1 つで検めた物だけ）・置き場 place（3 語）だけ
+#     ＝画面から任意のコマンドや旗を起こす口は無い（起こした後に打つのは本人＝それが端末の仕事）。**指定しなければ旗を付けない**。
+#   - cwd は projects_index に在る登録済みプロジェクトか、人が使った Codex の会話の cwd だけ（_term_cwd）。shell だけはホームでも開ける。
 #   - claude は `--session-id <uuid>` で起こす＝**どの端末がどのセッションかを推測でなく確定で持つ**
 #     （外で起きたセッションの pty は奪えないので、対応が取れるのはここで起こしたものだけ）。
-#   - 出力は office_pty のメモリにだけ在る。office_json にも /api/events にも載せない。
-#   - loopback+CSRF のみ（do_GET/do_POST の門＋ここでも loopback を見る）。中継からは届かない。
+#   - 続きから開く（resume）はこの口で受けない（S2b-2 の /api/term/resume）。
+#   - 出力は office_pty のメモリにだけ在る。office_json にも /api/events にも載せない。候補（/api/term/targets）も載せない・パスを返さない。
+#   - loopback+CSRF のみ（do_GET/do_POST の門＋ここでも loopback を見る）。中継からは届かない。POST は Origin 必須（_STRICT_POST）。
 TERM_KINDS = ("shell", "claude", "codex")
 
 
@@ -5200,9 +6063,21 @@ def _login_shell():
     return "/bin/zsh" if os.access("/bin/zsh", os.X_OK) else None
 
 
-def _pty_env(bin_, shell):
-    """端末の子の env。_child_env（最小集合・秘密は渡さない）に、端末として要るものだけ足す。"""
+def _launch_context(kind, cwd):
+    """起動の場（R144-M3-S2a）を 1 回だけ決める → {"home", "cwd", "env"}。端末はこの cwd と env で起こし、旗の門は**同じ cwd と
+    env** で CLI の版を引き（プロジェクトごとに版を切り替える shim でも、起こす版と同じ版を鍵にする）、同じ HOME の下の設定を比べる。
+    env は _pty_env（_launch_home の HOME）の 1 本。"""
+    home = _launch_home()
+    bin_ = _claude_bin() if kind == "claude" else _codex_bin() if kind == "codex" else None
+    return {"home": home, "cwd": cwd, "env": _pty_env(bin_, _login_shell(), home)}
+
+
+def _pty_env(bin_, shell, home=None):
+    """端末の子の env。_child_env（最小集合・秘密は渡さない）に、端末として要るものだけ足す。home＝起動の前に決めた
+    _launch_home（旗の門が比べる設定と同じ道筋・省略は今の _launch_home）。"""
     env = _child_env(bin_)
+    if home:
+        env["HOME"] = home
     user = os.environ.get("USER") or os.environ.get("LOGNAME") or ""
     if not user:
         try:
@@ -5219,39 +6094,746 @@ def _pty_env(bin_, shell):
     return env
 
 
-def term_spec(kind, project_id=None):
-    """(argv, cwd, env, session, error) を返す。error が空でなければ起こさない。純粋にほぼ決定的
-    （claude の session だけ新しい uuid）。argv にクライアント由来の文字列は 1 つも入らない。"""
+# 置き場（本人の裁定 2026-11-20＝両方・始めるときに選ぶ・正本の 4 節 #8）: app＝アプリ専用の置き場（型 A・R142-S3b-1 がつなぐ）／
+# borrow＝自分の tmux に（間借り・R142-S4c がつなぐ）／pty＝アプリの端末（常に使える・同時 MAX_TERMS 本まで）。
+# 型 A の会話を起こす新しい HTTP の口は作らない＝この口が place で選び、同じ term_spec の argv を置き場の起こし口へそのまま渡す。
+# _PLACE_OPENERS は器: つなぐ段が {"usable": () -> 真偽, "open": (project_id, argv, env, cwd) -> (公開の形, 理由コード)} を入れる。
+# 入るまで app・borrow は使えない（place_unavailable）＝S2a で使えるのはアプリの端末だけ。
+TERM_PLACES = ("app", "borrow", "pty")
+_PLACE_OPENERS = {"app": None, "borrow": None}
+TERM_MODES = ("new",)            # 続きから（S2b-2）・分けて開く（S3）は後の段が足す
+TERM_TARGETS_MAX = 24
+_TERM_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _place_usable(place):
+    """その置き場がいま使えるか（pty は常に・app と borrow はつないだ段の usable が真のときだけ）。照会の失敗は使えない。"""
+    if place == "pty":
+        return True
+    hook = _PLACE_OPENERS.get(place)
+    try:
+        return bool(hook and hook["usable"]())
+    except Exception:  # noqa: BLE001 - 置き場の照会の失敗は「使えない」側
+        return False
+
+
+def _term_places():
+    """使える置き場の一覧と既定（省略時）: 型 A が使えれば型 A・使えなければアプリの端末（間借りは明示したときだけ＝本人の tmux へ黙って窓を足さない）。"""
+    usable = [p for p in TERM_PLACES if _place_usable(p)]
+    return {"usable": usable, "default": "app" if "app" in usable else "pty"}
+
+
+def _term_place(kind, raw, given=True):
+    """引数 place → (置き場, 理由コード)。既定（使える中の既定）を使うのは鍵が無いとき（given=False）だけ・明示の値は 3 語だけ
+    （null・空・型違いを含めて 3 語以外は bad_place）・使えない置き場は place_unavailable（黙って別の置き場へ替えない）。
+    シェルはアプリの端末だけ。"""
+    if not given:
+        return ("pty" if kind == "shell" else _term_places()["default"]), ""
+    if not isinstance(raw, str) or raw not in TERM_PLACES:
+        return None, "bad_place"
+    if (kind == "shell" and raw != "pty") or not _place_usable(raw):
+        return None, "place_unavailable"
+    return raw, ""
+
+
+def term_spec(kind, session, model, effort, mode, extra_flags=(), launch=None):
+    """起動の引数の正本（置き場に依らない 1 本・正本の 4 節 #11）→ (argv, gate, 理由コード)。理由コードが空でなければ起こさない。
+    model・effort は表の値（office_tools.check で引き直す・""＝指定なし）、extra_flags は旗の許可リスト（office_tools.check_flags）で
+    検め直す＝呼び手を信じない。**指定しなければ旗を付けない**（いつも打つ claude・codex と同じ）。
+    Claude: [bin, --session-id <session>, (--model m)?, (--effort e)?, *旗]／Codex: [bin, (-m m)?, (-c model_reasoning_effort=e)?]／
+    シェル: [shell, -il]。gate は model か effort を付けるときだけ＝旗の門の控え（起動の前の既定の設定・起こせたら _flag_gate_arm へ）。
+    launch＝起動の場（呼び手が _launch_context で 1 回決める {home, cwd, env}・省略は常駐の場）＝旗の門は同じ cwd と env で版を引き、
+    同じ HOME の下の設定を控える。argv は launch に依らない。"""
     if kind not in TERM_KINDS:
-        return None, None, None, None, "bad_kind"
-    cwd = ""
-    if project_id:
-        cwd, _label = _launch_target_for(str(project_id))
-    if not cwd and kind != "shell":
-        # claude/codex はプロジェクトの中でだけ起こす（どの仕事か分からないセッションを作らない）
-        return None, None, None, None, "no_project"
-    # シェルはフォルダが引き当てられなくてもホームで開く（Codex のセッションなど、
-    # projects_index に無いフォルダは普通に在る。そこで「開けない」にすると＋が死ぬ）
-    cwd = cwd or str(Path.home())
-    shell = _login_shell()
+        return None, None, "bad_kind"
+    if mode not in TERM_MODES:
+        return None, None, "bad_mode"
+    m, e = office_tools.check(kind, model, effort)
+    if m is None:
+        return None, None, "bad_model"
+    if e is None:
+        return None, None, "bad_effort"
+    flags, why = office_tools.check_flags(kind, extra_flags)
+    if why:
+        return None, None, why
     if kind == "shell":
-        if not shell:
-            return None, None, None, None, "no_shell"
-        return [shell, "-il"], cwd, _pty_env(None, shell), None, ""
+        shell = _login_shell()
+        return ([shell, "-il"], None, "") if shell else (None, None, "no_shell")
     if kind == "claude":
         bin_ = _claude_bin()
         if not bin_:
-            return None, None, None, None, "no_claude"
-        sid = str(uuid.uuid4())
-        return [bin_, "--session-id", sid], cwd, _pty_env(bin_, shell), sid, ""
-    bin_ = _codex_bin()
+            return None, None, "no_claude"
+        if not isinstance(session, str) or not _TERM_UUID.fullmatch(session):
+            return None, None, "bad_session"
+        argv = [bin_, "--session-id", session] + (["--model", m] if m else []) + (["--effort", e] if e else [])
+    else:
+        bin_ = _codex_bin()
+        if not bin_:
+            return None, None, "no_codex"
+        if session is not None:
+            return None, None, "bad_session"
+        argv = [bin_] + (["-m", m] if m else []) + (["-c", "model_reasoning_effort=" + e] if e else [])
+    gate = None
+    if m or e:
+        gate, why = _flag_gate_open(kind, bin_, launch or _launch_context(kind, None))
+        if why:
+            return None, None, why
+    return argv + list(flags), gate, ""
+
+
+def _term_cwd(kind, project_id):
+    """projectId → (cwd, 理由コード)。Claude の記録（projects_index と roster＝_launch_target_for）か、人が使った Codex の会話の cwd
+    （source_codex.local_projects＝候補と同じ絞り）だけ＝任意のパスでは起こさない。shell は引き当てられなければホームで開く。"""
+    cwd = ""
+    if project_id:
+        cwd, _label = _launch_target_for(str(project_id))
+        if not cwd and kind != "shell" and isinstance(project_id, str) and re.fullmatch(r"[0-9a-f]{12}", project_id):
+            cwd = next((row["cwd"] for row in source_codex.local_projects(_HOME, project_id_for, source_codex.TARGETS_SCAN)
+                        if row["projectId"] == project_id), "")
+    if not cwd and kind != "shell":
+        # claude/codex はプロジェクトの中でだけ起こす（どの仕事か分からないセッションを作らない）
+        return None, "no_project"
+    # シェルはフォルダが引き当てられなくてもホームで開く（Codex のセッションなど、
+    # projects_index に無いフォルダは普通に在る。そこで「開けない」にすると＋が死ぬ）
+    return cwd or str(Path.home()), ""
+
+
+def _term_request(data):
+    """POST /api/term/open の本文 → (要求, 理由コード)。読む鍵は kind・projectId・cols・rows・model・effort・remoteControl・name・place だけ
+    （ほかの鍵は読まない）。resume・replaceTerm は断る（続きから開くのは S2b-2 の口）。旗の文字列そのものは受けない＝
+    remoteControl（真偽）と name（文字列）からサーバーが --remote-control・-n <名前> に組み、旗の許可リストで検める。"""
+    kind = data.get("kind")
+    if kind not in TERM_KINDS:
+        return None, "bad_kind"
+    if data.get("resume") is not None or data.get("replaceTerm") is not None:
+        return None, "bad_resume"
+    place, why = _term_place(kind, data.get("place"), "place" in data)
+    if why:
+        return None, why
+    remote, name = data.get("remoteControl"), data.get("name")
+    if not (remote is None or type(remote) is bool) or not (name is None or isinstance(name, str)):
+        return None, "bad_flag"
+    flags, why = office_tools.check_flags(kind, (["--remote-control"] if remote else []) + (["-n", name] if name else []))
+    if why:
+        return None, why
+    model, effort = office_tools.check(kind, data.get("model"), data.get("effort"))
+    if model is None:
+        return None, "bad_model"
+    if effort is None:
+        return None, "bad_effort"
+    return {"kind": kind, "place": place, "model": model, "effort": effort, "flags": flags,
+            "projectId": data.get("projectId"), "cols": data.get("cols"), "rows": data.get("rows")}, ""
+
+
+def _term_launch(req):
+    """検めた要求 → cwd・会話の id・argv（term_spec）・子の環境 → 置き場の分岐で起こす → (返す形, 理由コード)。"""
+    kind = req["kind"]
+    cwd, why = _term_cwd(kind, req["projectId"])
+    if why:
+        return None, why
+    session = str(uuid.uuid4()) if kind == "claude" else None
+    # 起動の場（HOME・cwd・env）を起動の前に 1 回だけ決める＝旗の門の版の照会と前後の比べも、端末と同じ場を使う
+    launch = _launch_context(kind, cwd)
+    argv, gate, why = term_spec(kind, session, req["model"], req["effort"], "new", req["flags"], launch=launch)
+    if why:
+        return None, why
+    # 子の環境は _pty_env（_child_env に端末として要る物だけ＝USER・LOGNAME を含む・鍵になりうる変数は渡さない）
+    env = launch["env"]
+    watch = None                       # 旗の門が窓の間の生死を見る端末の id（置き場の起こし口は生死を答えない＝None）
+    if req["place"] == "pty":
+        # R144-M3-S1c: Claude の端末は一覧の pid の行で会話を結ぶ（linked・/clear の追従＝term_link_once・正の観測だけ）
+        term, why = office_pty.open_term(argv, cwd=cwd, env=env, cols=req["cols"], rows=req["rows"], kind=kind,
+                                         session=session, project_id=req["projectId"] or None,
+                                         linked=kind in session_identity.LINK_KINDS)
+        if term is None:
+            return None, why
+        out, watch = {"place": "pty", "term": term.public()}, term.id
+    else:
+        hook = _PLACE_OPENERS.get(req["place"])
+        try:
+            public, why = hook["open"](req["projectId"], list(argv), dict(env), cwd)
+        except Exception:  # noqa: BLE001 - 置き場の起こし口の例外は「起こせなかった」
+            public, why = None, "spawn_failed"
+        if why or public is None:
+            return None, why or "spawn_failed"
+        out = {"place": req["place"], "window": public}
+    if gate:
+        _flag_gate_arm(gate, watch)
+    return out, ""
+
+
+def _audit_term_open(data, req, why, t0):
+    """監査 term_open（正本の 4 節 #22）: 道具・指定の有無・置き場・結果コード・所要だけ。本文・パス・cwd・名前・モデルと effort の値は
+    書かない。置き場は 3 語のどれかのときだけ書く（断った要求は本文の place が 3 語のときだけ）。"""
+    kind = data.get("kind")
+    rec = {"kind": "term_open", "ts": int(time.time()), "tool": kind if kind in TERM_KINDS else "other",
+           "model": data.get("model") not in (None, ""), "effort": data.get("effort") not in (None, ""),
+           "remoteControl": data.get("remoteControl") is True,
+           "name": isinstance(data.get("name"), str) and data.get("name") != "",
+           "result": why or "ok", "ms": int((time.monotonic() - t0) * 1000)}
+    place = req["place"] if req else data.get("place")
+    if isinstance(place, str) and place in TERM_PLACES:
+        rec["place"] = place
+    office_actions._audit(rec)
+
+
+def _term_open(data):
+    """POST /api/term/open → (HTTP の番号, 返す形)。起こせたら旗の門の比べ直しを仕掛ける。断った要求も含めて監査 term_open に 1 行。"""
+    t0 = time.monotonic()
+    req, why = _term_request(data)
+    out = None
+    if not why:
+        out, why = _term_launch(req)
+    if why and why not in _TERM_ERRORS:
+        why = "spawn_failed"
+    _audit_term_open(data, req, why, t0)
+    if why:
+        code, msg = _TERM_ERRORS[why]
+        return code, {"ok": False, "error": why, "message": msg}
+    return 200, {"ok": True, **out}
+
+
+TARGET_HINT_MAX = 40
+
+
+def _target_name(name, cwd):
+    """候補の名前: 人が付けた表示名（projects_index の name）がパスの形（区切り / か \\ を含む・~ で始まる）か空なら、フォルダの
+    末尾の名前に置き換える（応答に道筋を出さない）。末尾の名前も空（/ の直下＝根）なら空＝候補にしない。"""
+    text = name if isinstance(name, str) else ""
+    if not text.strip() or "/" in text or "\\" in text or text.startswith("~"):
+        text = os.path.basename(os.path.normpath(cwd))
+    return text
+
+
+def _target_hint(cwd):
+    """同じ名前の候補を見分ける 1 語＝親フォルダの名前（絶対パス・ホームからの道筋は返さない）。親がホームそのものなら「~」
+    （フォルダの名前＝ユーザー名を出さない）・親の名前が無い（/ の直下）なら空。表示できない字は落とし、TARGET_HINT_MAX 字まで。"""
+    parent = os.path.dirname(os.path.normpath(cwd))
+    if parent in {os.path.normpath(str(_HOME)), os.path.normpath(_launch_home())}:
+        return "~"
+    word = "".join(ch for ch in os.path.basename(parent) if ch.isprintable() and ch not in "/\\")
+    return word[:TARGET_HINT_MAX]
+
+
+def term_targets():
+    """GET /api/term/targets（ローカル専用・office_json に載せない・**パスを返さない**）→ 新しく始める先の候補（新しい順に
+    TERM_TARGETS_MAX 件まで・{projectId, name, claude, codex, hint?}）・使える置き場の一覧と既定・道具ごとの旗の門の札。
+    候補＝Claude の記録（projects_index）＋人が使った Codex の会話の cwd（source_codex.local_projects）。どちらも worktree の根・
+    一時の置き場・実在しないフォルダは外す（自動の仕事の跡で候補の枠を埋めない）。同じフォルダは 1 件に畳む。
+    返す候補の中で名前がぶつかった物にだけ hint（_target_hint＝親フォルダの名前 1 語）を添える。"""
+    items = {}
+    try:
+        rows = projects_index.projects_json().get("projects") or []
+    except Exception:  # noqa: BLE001 - 候補の読みの失敗は空の候補（選び口は「まだありません」と出す）
+        rows = []
+    for prj in rows:
+        cwd = prj.get("cwd") if isinstance(prj, dict) else None
+        if (not isinstance(cwd, str) or "\x00" in cwd or not os.path.isabs(cwd) or source_codex.scratch_folder(cwd)
+                or not os.path.isdir(cwd)):
+            continue
+        name = _target_name(prj.get("name"), cwd)
+        pid = project_id_for(cwd)
+        if name and pid not in items:
+            at = prj.get("lastActive")
+            items[pid] = {"projectId": pid, "name": name, "claude": True, "codex": False,
+                          "at": float(at) if isinstance(at, (int, float)) and not isinstance(at, bool) else 0.0, "cwd": cwd}
+    for row in source_codex.local_projects(_HOME, project_id_for, TERM_TARGETS_MAX * 2):
+        item = items.get(row["projectId"])
+        name = _target_name(row["name"], row["cwd"])
+        if item:
+            item["codex"], item["at"] = True, max(item["at"], row["at"])
+        elif name:
+            items[row["projectId"]] = {"projectId": row["projectId"], "name": name, "claude": False, "codex": True,
+                                       "at": row["at"], "cwd": row["cwd"]}
+    ordered = sorted(items.values(), key=lambda it: it["at"], reverse=True)[:TERM_TARGETS_MAX]
+    names = collections.Counter(it["name"] for it in ordered)
+    targets = []
+    for it in ordered:
+        out = {k: it[k] for k in ("projectId", "name", "claude", "codex")}
+        hint = _target_hint(it["cwd"]) if names[it["name"]] > 1 else ""
+        if hint:
+            out["hint"] = hint
+        targets.append(out)
+    return {"ok": True, "targets": targets,
+            "places": _term_places(), "gate": {kind: _flag_gate_view(kind) for kind in ("claude", "codex")}}
+
+
+# ── R144-M3-S2a: 旗の門（既定のモデルを書き換えないための実行時の門・計画 3.5 の (c)(d)）──────────────────────
+# 旗つきの起動（--model／--effort／-m／-c）のたびに、起動の前の既定の設定（子に渡す HOME＝_launch_home の下の
+# .claude/settings.json の model・effortLevel／.codex/config.toml の先頭の model・model_reasoning_effort）を控え、FLAG_GATE_WAIT 秒後に
+# 同じ道筋を比べ直す。不変で、起こした端末の子が窓の間ずっと動いていたらその版を手元の台帳（OFFICE_DATA/cli_attest_local.json・0600）に
+# 「確かめた」、変わっていたら「旗を止めた」（変わった鍵の名前と時刻だけ・値は書かない）と書き、通知・監査・選び口に「変わった鍵の名前と
+# 前の値」を出す。「旗を止めた」版では以後 model・effort の指定を flag_blocked_version で断る（指定なしでは開ける）。止めた版は常駐の
+# メモリ（_FLAG_BLOCKED）にも持つ＝台帳に書けなくても、その常駐の間は止まる（書けなかったことも通知と監査へ）。設定 cliFlagsStrict
+# （既定は偽）が真のときは「確かめた」が無い版でも断る。版は CLI の --version の接尾辞まで含めた文字列（台帳の鍵）・旗つきの起動では
+# 実際に起こす実体の版をその場で引き直す（控えを使わない）・選び口の札と診断は CLI_VERSION_TTL 秒の控え。設定が読めたと言い切れない形
+# （TOML の引用・点つきの鍵・インラインの表・複数行の文字列など・JSON の形違い）は比べない（unknown＝「確かめた」を書かない）。
+# 新しい版の最初の 1 回は通す（設定の置き場の写しで先に確かめる形は U16 の後）。
+# 台帳と控えは office_json・中継に載せない（I8）。開発者が段の関門で確かめた形と版は server/cli_attest.json（診断の差に使うだけ）。
+FLAG_GATE_WAIT = 30.0
+CLI_VERSION_TTL = 600.0
+CLI_VERSION_RETRY = 30.0
+FLAG_LEDGER_KEEP = 20
+_SETTINGS_MAX = 4 * 1024 * 1024
+_CLI_VERSION = {}                # (道具, 実体) → (取った時刻, 版 or None)
+# 版の字面: x.y.z から、続く英数字・. + - まで（1.2.3-alpha.1・1.2.3+build）。末尾の . + - は落とす・32 字を超えれば読めない（None）
+_CLI_VERSION_RE = re.compile(r"(?<![\d.])\d+\.\d+\.\d+[0-9A-Za-z.+-]*")
+_VERSION_OK = re.compile(r"[0-9][0-9A-Za-z.+-]{0,31}")
+_FLAG_KEYS = {"claude": ("model", "effortLevel"), "codex": ("model", "model_reasoning_effort")}
+_FLAG_BLOCKED = {}               # (道具, 版 or "?") → {"keys", "prev"}＝この常駐の間に止めた版（台帳に書けなくても止める・前の値は選び口の札へ）
+
+
+def _cli_version(kind, bin_, fresh=False, launch=None):
+    """CLI の版（--version の最初の版の字面・接尾辞まで）。読めなければ None。モデルは呼ばない。
+    launch なし＝常駐の場（今の cwd・_child_env）で引き、CLI_VERSION_TTL 秒持つ（読めなかった回は CLI_VERSION_RETRY 秒・選び口の札と
+    診断の版）。fresh＝控えを使わずその場で引き直す（CLI が裏で更新された直後に古い版の判定で起こさない）。launch あり＝起動の場
+    （_launch_context の cwd と env＝端末と同じ）でその場で引く（控えは使わず・書かない＝プロジェクトごとの版を常駐の場の控えに混ぜない）。"""
     if not bin_:
-        return None, None, None, None, "no_codex"
-    return [bin_], cwd, _pty_env(bin_, shell), None, ""
+        return None
+    now = time.monotonic()
+    hit = _CLI_VERSION.get((kind, bin_))
+    if launch is None and hit and not fresh and now - hit[0] < (CLI_VERSION_TTL if hit[1] else CLI_VERSION_RETRY):
+        return hit[1]
+    env = launch["env"] if launch else _child_env(bin_)
+    cwd = launch.get("cwd") if launch else None
+    rc, out, _err, why = office_proc.run_capture([bin_, "--version"], 3.0, env, limit=4096, cwd=cwd)
+    found = _CLI_VERSION_RE.search(out.decode("utf-8", "replace")) if rc == 0 and not why else None
+    text = found.group(0).rstrip(".+-") if found else ""
+    version = text if _VERSION_OK.fullmatch(text) else None
+    if launch is None:
+        _CLI_VERSION[(kind, bin_)] = (now, version)
+    return version
+
+
+def _read_small(path, limit):
+    """通常のファイルだけを limit バイトまで読む（FIFO で止まらない）。無い＝FileNotFoundError・大きすぎ／通常でない＝OSError。"""
+    fd = os.open(str(path), os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "not a regular file")
+        with os.fdopen(fd, "rb") as f:
+            fd = None
+            raw = f.read(limit + 1)
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if len(raw) > limit:
+        raise OSError(errno.EFBIG, "too big")
+    return raw
+
+
+class _TomlUnknown(Exception):
+    """設定を読めたと言い切れない（旗の門は比べない＝unknown）。"""
+
+
+_TOML_BARE = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-")
+_TOML_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_TOML_TIME = re.compile(r"\d{2}:\d{2}")
+
+
+def _toml_top_strings(text, keys):
+    """config.toml の、どの表にも属さない keys の値 → {鍵: 文字列 or None（無い）}。TOML の書き方に沿って文を 1 つずつ区切る
+    （注釈・4 種の文字列・並び・インラインの表〔1.1 の改行と末尾の , も〕・数・真偽・日時〔日付と時刻の間の空白 1 つも〕を、
+    対象の鍵に当たらない限り行の終わりまで飛ばす＝複数行の文字列や並びの中の「model = 」を鍵にしない）。
+    対象の鍵に当たりうる形で、値を言い切れない物は _TomlUnknown: 引用した鍵（逃がし文字つきを含む）・点つきの鍵（model.x）・
+    表の見出しの先頭（[model]・[[model]]・[ "model" ]）・文字列でない値（インラインの表・並び・数）・複数行の文字列・逃がし文字つきの
+    値・同じ鍵の 2 回目。ほかに、文の区切りを読めない形（閉じない文字列や並び・行の途中の余り・空の鍵・知らない字）も _TomlUnknown。"""
+    n, out, seen, in_table = len(text), dict.fromkeys(keys), set(), False
+
+    def ws(i):
+        while i < n and text[i] in " \t":
+            i += 1
+        return i
+
+    def gap(i):                        # 空白・改行・注釈（文の間と、並びの中）
+        while i < n:
+            if text[i] in " \t\n":
+                i += 1
+            elif text.startswith("\r\n", i):
+                i += 2
+            elif text[i] == "#":
+                while i < n and text[i] not in "\r\n":
+                    i += 1
+            else:
+                break
+        return i
+
+    def eol(i):                        # 文の後ろ: 空白と注釈の後に行末か終わり
+        i = ws(i)
+        if i < n and text[i] == "#":
+            while i < n and text[i] not in "\r\n":
+                i += 1
+        if i >= n:
+            return n
+        if text.startswith("\r\n", i):
+            return i + 2
+        if text[i] == "\n":
+            return i + 1
+        raise _TomlUnknown
+
+    def one_line(i, quote):            # 1 行の文字列（基本は \ の次の字を飛ばす）→ (中身の字面, 次の位置)
+        j = i + 1
+        while j < n and text[j] not in "\r\n":
+            if quote == '"' and text[j] == "\\":
+                if j + 1 >= n or text[j + 1] in "\r\n":
+                    raise _TomlUnknown
+                j += 2
+                continue
+            if text[j] == quote:
+                return text[i + 1:j], j + 1
+            j += 1
+        raise _TomlUnknown
+
+    def multi_line(i, quote):          # 複数行の文字列（閉じの後ろに引用が 2 つまで続いてよい）→ 次の位置
+        j, close = i + 3, quote * 3
+        while j < n:
+            if quote == '"' and text[j] == "\\":
+                j += 2
+                continue
+            if text.startswith(close, j):
+                j += 3
+                for _ in range(2):
+                    if j < n and text[j] == quote:
+                        j += 1
+                return j
+            j += 1
+        raise _TomlUnknown
+
+    def key(i):                        # 点つきの鍵 → (次の位置, [(区切り, 引用の字か "")])
+        segs = []
+        while True:
+            i = ws(i)
+            if i < n and text[i] in "\"'":
+                quote = text[i]
+                seg, i = one_line(i, quote)
+                segs.append((seg, quote))
+            else:
+                j = i
+                while j < n and text[j] in _TOML_BARE:
+                    j += 1
+                if j == i:
+                    raise _TomlUnknown
+                segs.append((text[i:j], ""))
+                i = j
+            j = ws(i)
+            if j < n and text[j] == ".":
+                i = j + 1
+                continue
+            return i, segs
+
+    def value(i):                      # 値を 1 つ飛ばす → 次の位置
+        if i >= n:
+            raise _TomlUnknown
+        if text.startswith('"""', i) or text.startswith("'''", i):
+            return multi_line(i, text[i])
+        c = text[i] if i < n else ""
+        if c in "\"'":
+            return one_line(i, c)[1]
+        if c == "[":                   # 並び（改行と注釈を含んでよい）
+            j = gap(i + 1)
+            while j < n and text[j] != "]":
+                j = gap(value(j))
+                if j < n and text[j] == ",":
+                    j = gap(j + 1)
+                elif j >= n or text[j] != "]":
+                    raise _TomlUnknown
+            if j >= n:
+                raise _TomlUnknown
+            return j + 1
+        if c == "{":                   # インラインの表（鍵 = 値 を , で・1.1 の改行・注釈・末尾の , も＝区切りは括弧で決まる）
+            j = gap(i + 1)
+            while j < n and text[j] != "}":
+                j, _segs = key(j)
+                j = ws(j)
+                if j >= n or text[j] != "=":
+                    raise _TomlUnknown
+                j = gap(value(ws(j + 1)))
+                if j < n and text[j] == ",":
+                    j = gap(j + 1)
+                elif j >= n or text[j] != "}":
+                    raise _TomlUnknown
+            if j >= n:
+                raise _TomlUnknown
+            return j + 1
+
+        def bare(j):                   # 数・真偽・日時の 1 語: 区切りまで（引用・括弧・= が混じれば読めない）
+            k = j
+            while k < n and text[k] not in " \t\r\n#,]}":
+                if text[k] in "\"'[{=":
+                    raise _TomlUnknown
+                k += 1
+            return k
+
+        j = bare(i)
+        if j == i:
+            raise _TomlUnknown
+        # 日時は日付と時刻の間を空白 1 つで書ける（1979-05-27 07:32:00Z）＝時刻の側まで 1 つの値として飛ばす
+        if _TOML_DATE.fullmatch(text, i, j) and j + 1 < n and text[j] == " " and _TOML_TIME.match(text, j + 1):
+            j = bare(j + 1)
+        return j
+
+    def may_hit(seg):                  # 鍵の区切りが対象の鍵に当たりうるか（逃がし文字つきの引用は解かない＝当たりうる）
+        name, quote = seg
+        return name in keys or (quote == '"' and "\\" in name)
+
+    i = 0
+    while True:
+        i = gap(i)
+        if i >= n:
+            return out
+        if text[i] == "[":             # 表の見出し（[a.b]・[[a]]）: 先頭が対象に当たりうれば、対象の鍵が表になる
+            double = text.startswith("[[", i)
+            j, segs = key(i + (2 if double else 1))
+            j = ws(j)
+            close = "]]" if double else "]"
+            if not text.startswith(close, j) or may_hit(segs[0]):
+                raise _TomlUnknown
+            i, in_table = eol(j + len(close)), True
+            continue
+        j, segs = key(i)
+        j = ws(j)
+        if j >= n or text[j] != "=":
+            raise _TomlUnknown
+        start = ws(j + 1)
+        end = value(start)
+        i = eol(end)
+        if in_table or not may_hit(segs[0]):
+            continue
+        name, quote = segs[0]
+        raw = text[start:end]
+        if quote or len(segs) > 1 or name in seen or raw[:3] in ('"""', "'''") or raw[:1] not in ('"', "'") \
+                or (raw[:1] == '"' and "\\" in raw):
+            raise _TomlUnknown
+        seen.add(name)
+        out[name] = raw[1:-1]
+
+
+def _settings_snapshot(kind, home=None):
+    """既定のモデルと effort の値だけを控える → {鍵: 値}。読む道筋は子に渡す HOME（home・省略は _launch_home）の下。
+    ファイルが無い＝全部 None・読めない／読めたと言い切れない形（UTF-8 でない・JSON の根が辞書でない・値が文字列でも null でもない・
+    TOML は _toml_top_strings が断る形）＝None（比べられない）。ほかの鍵（環境変数・許可の規則など）は持たない・書かない・出さない。"""
+    keys = _FLAG_KEYS.get(kind)
+    if not keys:
+        return None
+    path = Path(home or _launch_home()) / (".claude/settings.json" if kind == "claude" else ".codex/config.toml")
+    try:
+        text = _read_small(path, _SETTINGS_MAX).decode("utf-8")
+    except FileNotFoundError:
+        return dict.fromkeys(keys)
+    except (OSError, UnicodeDecodeError):
+        return None
+    if kind == "claude":
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+        if not isinstance(data, dict) or any(not (data.get(k) is None or isinstance(data.get(k), str)) for k in keys):
+            return None
+        return {k: data.get(k) for k in keys}
+    try:
+        return _toml_top_strings(text, keys)
+    except (_TomlUnknown, RecursionError):
+        return None
+
+
+def _flag_ledger_path():
+    return DATA / "cli_attest_local.json"
+
+
+def _flag_ledger_read():
+    """台帳 → {道具: {版: {"state", "at", "keys"?}}}（読めない・形が違う＝{}）。行の各欄の型を検める（1 行の壊れで口全体を
+    落とさない）: state が verified／blocked 以外の行は無いもの・at は整数（でなければ 0）・keys は文字列の並びの文字列だけ
+    （並びでなければ空＝鍵を書かない）。blocked の行は keys が壊れていても blocked のまま（止めた事は消さない）。"""
+    try:
+        raw = json.loads(_flag_ledger_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError, UnicodeDecodeError):
+        return {}
+    tools = raw.get("tools") if isinstance(raw, dict) else None
+    if not isinstance(tools, dict):
+        return {}
+    out = {}
+    for kind, rows in tools.items():
+        if kind not in _FLAG_KEYS or not isinstance(rows, dict):
+            continue
+        clean = {}
+        for version, row in rows.items():
+            state = row.get("state") if isinstance(row, dict) else None
+            if not isinstance(version, str) or not isinstance(state, str) or state not in ("verified", "blocked"):
+                continue
+            at, keys = row.get("at"), row.get("keys")
+            keys = [k for k in keys if isinstance(k, str)] if isinstance(keys, list) else []
+            clean[version] = {"state": state, "at": at if type(at) is int else 0, **({"keys": keys} if keys else {})}
+        out[kind] = clean
+    return out
+
+
+def _flag_ledger_entry(kind, version):
+    entry = _flag_ledger_read().get(kind, {}).get(version or "?")
+    return entry if isinstance(entry, dict) and entry.get("state") in ("verified", "blocked") else None
+
+
+def _flag_ledger_mark(kind, version, state, keys=()):
+    """台帳に 1 行（ロックの中で読む→足す→原子的に置き換える・0600・版は新しい FLAG_LEDGER_KEEP 個まで）。
+    「旗を止めた」版は「確かめた」で上書きしない（解くのは版が替わるか、使い捨ての環境で確かめ直して書き換えたとき）。"""
+    path = _flag_ledger_path()
+    try:
+        with _file_flock(path):
+            tools = _flag_ledger_read()
+            rows = tools.get(kind, {})
+            key = version or "?"
+            if state == "verified" and isinstance(rows.get(key), dict) and rows[key].get("state") == "blocked":
+                return False
+            rows[key] = {"state": state, "at": int(time.time()), **({"keys": sorted(set(keys))} if keys else {})}
+            ages = sorted(rows, key=lambda k: rows[k].get("at", 0) if isinstance(rows[k], dict) else 0)
+            for old in ages[:max(0, len(ages) - FLAG_LEDGER_KEEP)]:
+                rows.pop(old, None)
+            tools[kind] = rows
+            office_common.atomic_write_json(path, {"schema": 1, "tools": tools}, 0o600)
+        return True
+    except OSError:
+        return False
+
+
+def _flag_strict():
+    return load_config().get("cliFlagsStrict") is True
+
+
+def _flag_gate_state(kind, version):
+    """その版の門の状態: "blocked"（この常駐の間に止めた＝_FLAG_BLOCKED か、台帳の「旗を止めた」）／"verified"／""（未確認）。"""
+    if (kind, version or "?") in _FLAG_BLOCKED:
+        return "blocked"
+    entry = _flag_ledger_entry(kind, version)
+    return entry["state"] if entry else ""
+
+
+def _flag_gate_open(kind, bin_, launch):
+    """旗の門（起動の前）→ (控え, 理由コード)。版は実際に起こす実体から、端末と同じ起動の場（launch の cwd と env）でその場で引く。
+    「旗を止めた」版・厳しい形（cliFlagsStrict）で「確かめた」が無い版（版が読めない回を含む）は flag_blocked_version。
+    控えは子に渡す HOME（launch の home）の下の設定。"""
+    version = _cli_version(kind, bin_, fresh=True, launch=launch)
+    state = _flag_gate_state(kind, version)
+    if state == "blocked" or (_flag_strict() and (version is None or state != "verified")):
+        return None, "flag_blocked_version"
+    home = launch["home"]
+    return {"kind": kind, "version": version, "home": home, "before": _settings_snapshot(kind, home)}, ""
+
+
+def _flag_gate_arm(gate, term_id):
+    """起こせた旗つきの起動の FLAG_GATE_WAIT 秒後に、控えと今の既定の設定を比べる（裏の 1 本・常駐が落ちたらその回は比べない）。
+    term_id＝窓の間の生死を見る端末（アプリの端末の id・生死を答えない置き場は None＝その回は「確かめた」の根拠にしない）。"""
+    timer = threading.Timer(FLAG_GATE_WAIT, _flag_gate_finish, args=({**gate, "term": term_id},))
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
+def _flag_gate_watched(term_id):
+    """窓の間ずっと、起こした端末の子が動いていたか（端末が一覧に在り・生きていて・子のプロセスが終わっていない）。"""
+    term = office_pty.get(term_id) if term_id else None
+    try:
+        return bool(term is not None and term.alive and term.proc.poll() is None)
+    except (AttributeError, OSError):
+        return False
+
+
+def _gate_value(value):
+    """通知・監査・選び口に出す「前の値」（60 字まで・制御文字なし）。"""
+    text = L_now("なし", "none") if value is None else value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return "".join(ch for ch in text if ch.isprintable())[:60]
+
+
+def _flag_gate_finish(gate):
+    """旗の門（起動の後）: 控えと今の既定の設定（同じ HOME の下）を比べ、台帳・監査・通知へ →
+    "unknown"（読めたと言い切れない＝比べない）／"blocked"（変わった＝止める・子の生死を問わない）／
+    "ended"（変わっていないが、窓の間に子が終わっていた・見張る端末が無い＝「確かめた」の根拠にしない）／"verified"。"""
+    kind, version, before = gate.get("kind"), gate.get("version"), gate.get("before")
+    after = _settings_snapshot(kind, gate.get("home"))
+    rec = {"kind": "term_flag_gate", "ts": int(time.time()), "tool": kind, "version": version or "?"}
+    if kind not in _FLAG_KEYS or before is None or after is None:
+        office_actions._audit({**rec, "result": "unknown"})
+        return "unknown"
+    changed = [k for k in _FLAG_KEYS[kind] if before.get(k) != after.get(k)]
+    if not changed:
+        if not _flag_gate_watched(gate.get("term")):
+            office_actions._audit({**rec, "result": "ended"})
+            return "ended"
+        saved = bool(version) and _flag_ledger_mark(kind, version, "verified")   # 版が読めない回は「確かめた」と書かない
+        office_actions._audit({**rec, "result": "verified", "saved": saved})
+        return "verified"
+    prev = {k: _gate_value(before.get(k)) for k in changed}
+    _FLAG_BLOCKED[(kind, version or "?")] = {"keys": changed, "prev": prev}   # 台帳に書けなくても、この常駐の間は止める
+    saved = _flag_ledger_mark(kind, version, "blocked", changed)
+    office_actions._audit({**rec, "result": "blocked", "keys": changed, "before": prev, "saved": saved})
+    label = {"claude": "Claude Code", "codex": "Codex"}[kind]
+    keys = L_now("・", ", ").join(f"{k}（{L_now('前', 'was')}: {v}）" for k, v in prev.items())
+    lost = "" if saved else L_now("台帳に書けませんでした（この常駐が動いている間だけ止めます・再起動の後はまた指定できます）。",
+                                  " The ledger could not be written (paused only until the office restarts).")
+    _notify_security(L_now("既定のモデルの設定が変わりました", "Your default model setting changed"),
+                     L_now(f"{label} {version or '?'}: {keys}。原因はこの起動とは限りません。この版ではモデルと effort の指定を止めます"
+                           f"（指定なしでは開けます）。{lost}",
+                           f"{label} {version or '?'}: {keys}. It may not be caused by this launch. Model and effort are paused "
+                           f"for this version (you can still start without them).{lost}"))
+    return "blocked"
+
+
+def _flag_gate_view(kind):
+    """選び口の札: open（指定できる）／blocked（この版では指定を止めた・変わった鍵の名前と、この常駐の間に止めたなら前の値）／
+    strict（厳しい形で、この版は未確認）／none（CLI が無い）。版は控え（CLI_VERSION_TTL 秒）＝起動のときは引き直して判定する。"""
+    bin_ = _claude_bin() if kind == "claude" else _codex_bin()
+    if not bin_:
+        return {"state": "none"}
+    version = _cli_version(kind, bin_)
+    state = _flag_gate_state(kind, version)
+    if state == "blocked":
+        memo = _FLAG_BLOCKED.get((kind, version or "?")) or {}
+        entry = _flag_ledger_entry(kind, version) or {}
+        keys = [k for k in (memo.get("keys") or entry.get("keys") or []) if isinstance(k, str) and k in _FLAG_KEYS[kind]]
+        prev = memo.get("prev")
+        return {"state": "blocked", "keys": keys, **({"prev": prev} if prev else {})}
+    if _flag_strict() and (version is None or state != "verified"):
+        return {"state": "strict"}
+    return {"state": "open"}
+
+
+def _cli_attest_versions():
+    """開発者が段の関門で確かめた版（server/cli_attest.json）→ {道具: 版}。"""
+    try:
+        data = json.loads((HERE / "cli_attest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    out = {}
+    for kind in _FLAG_KEYS:
+        v = (data.get(kind) or {}).get("version") if isinstance(data, dict) and isinstance(data.get(kind), dict) else None
+        if isinstance(v, str) and _VERSION_OK.fullmatch(v):
+            out[kind] = v
+    return out
+
+
+def flag_gate_summary():
+    """診断の 1 行の材料（閉じた語と版だけ）: 道具ごとに今の版・台帳の状態・開発で確かめた版・厳しい形か。"""
+    attest = _cli_attest_versions()
+    out = {"strict": _flag_strict()}
+    for kind in ("claude", "codex"):
+        bin_ = _claude_bin() if kind == "claude" else _codex_bin()
+        version = _cli_version(kind, bin_) if bin_ else None
+        state = _flag_gate_state(kind, version) if bin_ else ""
+        out[kind] = {"version": version or "", "dev": attest.get(kind, ""),
+                     "state": state or ("unchecked" if bin_ else "none")}
+    return out
 
 
 _TERM_ERRORS = {
     "bad_kind": (400, "端末の種類が不正です"),
+    "bad_model": (400, "この道具では選べないモデルです"),
+    "bad_effort": (400, "このモデルでは選べない effort です"),
+    "bad_flag": (400, "使えない起動の指定です（スマホから触る・名前だけ。名前は字・数字・空白・_ - . / : ( ) ・ で 120 字まで）"),
+    "skip_permissions": (400, "権限の確認を飛ばす起動はしません"),
+    "bad_resume": (400, "続きから開くのはこの口ではありません"),
+    "bad_place": (400, "置き場の指定が不正です"),
+    "bad_mode": (500, "起動の形が不正です"),
+    "bad_session": (500, "会話の id を作れませんでした"),
+    "place_unavailable": (409, "その置き場はいま使えません（別の置き場へは替えません）"),
+    "flag_blocked_version": (409, "この版ではモデルと effort の指定を止めています（指定なしでは開けます）"),
     "no_project": (404, "プロジェクトが見つかりません（過去に開いたフォルダだけ起こせます）"),
     "no_shell": (500, "ログインシェルが見つかりません"),
     "no_claude": (404, "claude が見つかりません"),
@@ -5289,6 +6871,23 @@ def _claude_bin():
         if os.access(c, os.X_OK):
             return c
     return None
+
+
+def _agents_reader():
+    """一覧の読み手（source_claude_bg.read_live・agents_cli）へ渡す実体の道筋と子の環境（R144-M3-S1a）。
+    子の環境は _child_env（PATH・HOME・LANG・TERM だけ＝ANTHROPIC_* などの鍵を渡さない＝サブスク枠だけの決まり）。"""
+    bin_ = _claude_bin()
+    return {"bin_": bin_, "env": _child_env(bin_)}
+
+
+def _app_pids():
+    """アプリの端末の親＝この常駐（場所の札 app_shell）。"""
+    return (os.getpid(),)
+
+
+# R142-S3a: 置き場の地図に、一覧の読み手の材料（実体の道筋と子の環境＝_agents_reader と同じ 1 本）・設定（tmuxBin）・
+# アプリの端末の親を渡す。import で照会は起こさない（地図は /api/hosts と［ターミナルを前へ］が呼んだときだけ引く）。
+office_hosts.configure(reader=_agents_reader, config=load_config, app_pids=_app_pids)
 
 
 def hire_session(project_id, prompt, name="", worktree=False, req_id=None, device=""):
@@ -5427,25 +7026,301 @@ def _notify_security(title, body):
     notify_mac(title, body)
 
 
-def notify_mac(title, body):
-    """macOS通知（fail-soft）。OFFICE_FAKE_NOTIFY はテスト注入口（ファイルへ追記）。"""
-    fake = os.environ.get("OFFICE_FAKE_NOTIFY")
-    if fake:
-        try:
-            with open(fake, "a", encoding="utf-8") as f:
-                f.write(f"{title}\t{body}\n")
-        except OSError:
-            pass
+# R142-S1-0 ①a: Mac で出した許可の通知は、返事を待たせずに裏の 1 本のスレッドで出す（osascript の起動と表示＝数十〜数百 ms を
+# 許可の POST の返事に乗せない）。同じ 60 秒の分を 1 通にまとめて音を絞るのは ①b（下の _notify_mac_approval・⚙ で毎回＝1 件 1 行に戻せる）。
+# 行き先（偽の通知のファイルか本物か）は呼んだスレッドの今の環境で決めて渡す＝裏で環境を読み直さない（テストが環境を戻した後に
+# 本物の通知を鳴らさない）。送る順は受けた順（1 本の待ち行列）。スレッドを起こせないときは今までどおり返事の前に出す（落とさない）。
+# 別モデルの見直し（2026-11-20・high）: 待ち行列に上限（NOTIFY_QUEUE_MAX 件）＝裏が osascript に詰まっても遅れとメモリが際限なく伸びない。
+# 満杯なら返事の側で空きを NOTIFY_PUT_WAIT 秒まで待ち（受けた順を保つ）、それでも空かなければその場で出す（落とさない・その 1 件だけ順が前後する）。
+# 見直し 2 回目（medium）: 待ち行列へ入れる所を直列にする＝先に待っていた要求より後の要求が先に空きを取らない（順番待ちの列 _NOTIFY_WAITERS の
+# 先頭だけが入れる・空いたら裏のスレッドが知らせる）。待ちの合計は NOTIFY_PUT_WAIT まで（それを超えたらその場で出す）は変えない。
+NOTIFY_QUEUE_MAX = 16
+NOTIFY_PUT_WAIT = 1.0
+_NOTIFY = {"thread": None, "queue": None}
+_NOTIFY_LOCK = threading.Lock()
+_NOTIFY_TURN = threading.Condition()
+_NOTIFY_WAITERS = collections.deque()
+
+
+def _notify_security_later(title, body, quiet=False):
+    """_notify_security と同じ行き先・同じ 1 件 1 行を、呼び手を待たせずに裏で出す。quiet＝音なし（notify_mac と同じ引数）。"""
+    if os.environ.get("OFFICE_HOME") and not os.environ.get("OFFICE_FAKE_NOTIFY"):
         return
+    _notify_later((_notify_route(), title, body, quiet))
+
+
+def _notify_later(item):
+    """(行き先, 題, 本文, 音なし) を裏の 1 本の待ち行列へ積む（行き先は呼び手が決めて渡す）。積めなければその場で出す（落とさない）。"""
+    with _NOTIFY_LOCK:
+        th, q = _NOTIFY["thread"], _NOTIFY["queue"]
+        if th is None or not th.is_alive():
+            q = queue.Queue(maxsize=NOTIFY_QUEUE_MAX)
+            th = threading.Thread(target=_notify_loop, args=(q,), name="office-notify", daemon=True)
+            try:
+                th.start()
+            except RuntimeError:
+                th = q = None
+            _NOTIFY.update(thread=th, queue=q)
+    if q is not None and _notify_enqueue(q, item, NOTIFY_PUT_WAIT):
+        return
+    _notify_send(*item)
+
+
+def _notify_enqueue(q, item, wait):
+    """受けた順に待ち行列へ入れる。入れるのは順番待ちの列の先頭だけ（後から来た要求は前の要求を追い越さない）。
+    wait 秒のうちに入れなければ False（呼び手がその場で出す）。"""
+    me = object()
+    deadline = time.monotonic() + wait
+    with _NOTIFY_TURN:
+        _NOTIFY_WAITERS.append(me)
+        try:
+            while True:
+                if _NOTIFY_WAITERS[0] is me:
+                    try:
+                        q.put_nowait(item)
+                        return True
+                    except queue.Full:
+                        pass
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return False
+                _NOTIFY_TURN.wait(left)
+        finally:
+            _NOTIFY_WAITERS.remove(me)
+            _NOTIFY_TURN.notify_all()              # 次の順番の人へ（先頭が替わった・空きが残っているかもしれない）
+
+
+def _notify_loop(q):
+    """裏の 1 本: 受けた順に出す。None は終わりの合図（テストが入れ替えたスレッドを止めるときだけ使う）。"""
+    while True:
+        item = q.get()
+        try:
+            if item is None:
+                return
+            with _NOTIFY_TURN:
+                _NOTIFY_TURN.notify_all()          # 1 件取った＝空きができた（順番待ちの先頭へ）
+            _notify_send(*item)
+        except Exception:                      # noqa: BLE001 - 通知はベストエフォート（裏のスレッドを止めない）
+            pass
+        finally:
+            q.task_done()
+
+
+def _notify_pending():
+    """裏の待ち行列でまだ出していない通知の数（テストと診断用）。"""
+    q = _NOTIFY["queue"]
+    return q.unfinished_tasks if q is not None else 0
+
+
+# R142-S1-0 ①b: Mac で出した許可（src="local"・/api/approval/reply の allow）の通知を 60 秒でまとめ、音を絞る。⚙「許可の通知のまとめ」
+# （office_config.json の approvalNotifyBatch・既定はまとめる）で毎回（①a のまま＝1 件 1 行・音つき）に戻せる。
+#   まとめ: 窓の最初の 1 件はすぐ出す（今までと同じ「✅ Mac で許可」の 1 行）・同じ窓（NOTIFY_BATCH_SEC 秒）の 2 件目からは数えるだけで、
+#     窓の終わりに 1 通「✅ Mac で許可 ほか N 件」（道具ごとの件数）＝連続の許可は 1 分に最大 2 通。どの許可も最初の 1 通か終わりの 1 通の
+#     どちらかに必ず数える（落とさない・窓のタイマーを起こせなければ窓を開かない＝1 件ごとに出す）。
+#   まとめない許可（R142-S1-A2＝数字 1 つで通せるようになった後の手当て）: 危ない段（mac）・判定できなかった段（unjudged）・段の無い掲示
+#     （旧 hook・質問・計画の承認）は窓に入れない＝今までどおり 1 件ずつ・すぐ・音つき・掲示の題つき（気づける通知を遅らせない・束に埋めない）。
+#   音: まとめる許可（段が remote・review）のうち、画面の入口の印（via）の無い許可だけ。終わりの 1 通は、数えた中に 1 件でもあれば鳴る
+#     （音つきの許可を無音にしない）。
+# 見せ方だけ: 許可の決定・回答ファイル・監査（hook の decide の行は 1 件ずつ）・allow を出す道には触らない。スマホからの許可（src="remote"・
+# office_approve の notify＝_notify_security）はここを通らない＝今までどおり 1 件ごと・音つき（不変条件 7）。
+# 行き先は返事の側で決めて窓に持たせる（裏で環境を読み直さない・行き先が変わったら前の窓を先に閉じる）。プロセスが落ちる瞬間の窓の残りは
+# 出ない（①a の待ち行列と同じ・hook の decide の行は残る）。
+NOTIFY_BATCH_SEC = 60.0
+APPROVAL_NOTIFY_KEY = "approvalNotifyBatch"
+APPROVAL_NOTIFY_ROUTE = "/api/config/host_approval_notify"   # GET＝今の値・POST {on}＝保存（Origin 必須の接頭辞 /api/config/host_）
+_BATCH = {"win": None}
+_BATCH_LOCK = threading.Lock()
+
+
+def approval_notify_batch(config=None):
+    """⚙「許可の通知のまとめ」: True＝60 秒でまとめて音を絞る（既定）・False＝毎回（1 件ごと・音つき）。読めなければ既定。"""
     try:
-        subprocess.run(
-            ["osascript", "-e",
-             'display notification "{}" with title "{}" sound name "Glass"'.format(
-                 str(body).replace("\\", "").replace('"', "'")[:500],
-                 str(title).replace("\\", "").replace('"', "'")[:60])],
-            capture_output=True, timeout=10)
-    except (OSError, subprocess.TimeoutExpired):
+        cfg = config if isinstance(config, dict) else load_config()
+    except OSError:
+        return True
+    return cfg.get(APPROVAL_NOTIFY_KEY) is not False
+
+
+def set_approval_notify_batch(on):
+    """⚙「許可の通知のまとめ」を保存する（真偽だけ）。Origin 必須の POST（/api/config/host_）からだけ呼ぶ。"""
+    if not isinstance(on, bool):
+        return False, "on must be true/false"
+    with _lock, _file_flock(config_file()):
+        cf = config_file()
+        try:
+            cfg = json.loads(cf.read_text(encoding="utf-8")) if cf.exists() else {"projects": {}}
+        except (OSError, json.JSONDecodeError):
+            return False, "office_config.json が読めません（壊れている可能性・手動確認を）"
+        if not isinstance(cfg, dict):
+            return False, "office_config.json が読めません（壊れている可能性・手動確認を）"
+        cfg[APPROVAL_NOTIFY_KEY] = on
+        _write_config(cfg)
+    return True, on
+
+
+# R142-S3a: ［ターミナルを前へ］で tmux の窓まで切り替える（office_hosts の地図＋select-window）は、**既定で切ってある**
+# （本人の裁定 2026-11-22: 別モデルの見直しが 2 回とも不合格＝直した後は未見直し・人の tmux の窓を動かす所は「最初は切って入れ、
+# 使いながら直す」）。⚙「［ターミナルを前へ］で tmux の窓まで切り替える（試験中）」（office_config.json の tmuxFocus・真のときだけ）で入れる。
+# 切ってある間は今までの道だけ（地図も引かない＝tmux への照会 0）。GET /api/hosts（読むだけ）はこの設定に依らない。
+TMUX_FOCUS_KEY = "tmuxFocus"
+TMUX_FOCUS_ROUTE = "/api/config/host_tmux_focus"   # GET＝今の値・POST {on}＝保存（Origin 必須の接頭辞 /api/config/host_）
+
+
+def tmux_focus_enabled(config=None):
+    """⚙ の tmuxFocus が真のときだけ True（既定・読めない・真偽でない値は False＝切ってある）。"""
+    try:
+        cfg = config if isinstance(config, dict) else load_config()
+    except OSError:
+        return False
+    return cfg.get(TMUX_FOCUS_KEY) is True
+
+
+def set_tmux_focus(on):
+    """⚙ の tmuxFocus を保存する（真偽だけ）。Origin 必須の POST（/api/config/host_）からだけ呼ぶ。"""
+    if not isinstance(on, bool):
+        return False, "on must be true/false"
+    with _lock, _file_flock(config_file()):
+        cf = config_file()
+        try:
+            cfg = json.loads(cf.read_text(encoding="utf-8")) if cf.exists() else {"projects": {}}
+        except (OSError, json.JSONDecodeError):
+            return False, "office_config.json が読めません（壊れている可能性・手動確認を）"
+        if not isinstance(cfg, dict):
+            return False, "office_config.json が読めません（壊れている可能性・手動確認を）"
+        cfg[TMUX_FOCUS_KEY] = on
+        _write_config(cfg)
+    return True, on
+
+
+def _approval_batchable(ask):
+    """60 秒の窓にまとめてよい許可か: 段が remote・review の掲示だけ（危ない段・判定できなかった段・段の無い掲示はまとめない）。"""
+    return ask.get("level") in ("remote", "review")
+
+
+def _approval_loud(ask, via):
+    """音を鳴らす許可か: 段が remote・review で、画面の入口の印（許可表の via）があるときだけ無音。"""
+    return not _approval_batchable(ask) or not (isinstance(via, str) and via in office_funnel.APPROVAL_VIA)
+
+
+def _notify_mac_approval(ask, via):
+    """Mac で出した許可 1 件の通知（返事を待たせない・裏で出す）。via は回答ファイルに写った入口の記号（無ければ None）。"""
+    if os.environ.get("OFFICE_HOME") and not os.environ.get("OFFICE_FAKE_NOTIFY"):
+        return
+    title = L_now("✅ Mac で許可", "✅ Approved on the Mac")
+    body = f"{ask['tool']}: {short(ask['title'], 60)}"
+    if not approval_notify_batch() or not _approval_batchable(ask):
+        # 毎回＝①a のまま／危ない段・判定できなかった段・段の無い掲示＝窓が開いていてもまとめない（どちらも 1 件 1 行・すぐ・音つき）
+        return _notify_security_later(title, body)
+    route, loud = _notify_route(), _approval_loud(ask, via)
+    stale = None
+    with _BATCH_LOCK:
+        now, win = time.monotonic(), _BATCH["win"]
+        if win is not None and not win["done"] and now < win["until"] and win["route"] == route:
+            win["items"].append((ask["tool"], loud))             # 同じ窓の 2 件目から＝終わりの 1 通に数える
+            return
+        if win is not None and not win["done"] and win["route"] != route:
+            stale, _BATCH["win"] = win, None                     # 行き先が変わった＝前の窓は今閉じる（下で出す）
+        win = {"until": now + NOTIFY_BATCH_SEC, "route": route, "items": [], "done": False}
+        timer = threading.Timer(NOTIFY_BATCH_SEC, _approval_batch_flush, args=(win,))
+        timer.daemon = True
+        try:
+            timer.start()
+            win["timer"] = timer
+            _BATCH["win"] = win
+        except RuntimeError:
+            _BATCH["win"] = None                                 # 窓を開けない＝次の許可も 1 件ごとに出す（落とさない）
+    if stale is not None:
+        _approval_batch_flush(stale)
+    _notify_later((route, title, body, not loud))
+
+
+def _approval_batch_body(items):
+    """終わりの 1 通の本文: 道具ごとの件数（多い順・4 つまで）。道具の名前だけ（掲示の題・コマンドは入れない）。"""
+    counts = {}
+    for tool, _loud in items:
+        counts[tool] = counts.get(tool, 0) + 1
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    text = "・".join(f"{tool or '?'} {n}" for tool, n in ranked[:4])
+    return text + ("・…" if len(ranked) > 4 else "")
+
+
+def _approval_batch_flush(win):
+    """窓の終わり（タイマー）: 2 件目からの数を 1 通で出す（無ければ何もしない）。窓は閉じる＝次の許可はまた最初の 1 件としてすぐ出る。"""
+    with _BATCH_LOCK:
+        if win["done"]:
+            return
+        win["done"] = True
+        items = list(win["items"])
+        if _BATCH["win"] is win:
+            _BATCH["win"] = None
+    if not items:
+        return
+    loud = any(flag for _tool, flag in items)
+    title = L_now(f"✅ Mac で許可 ほか{len(items)}件", f"✅ Approved on the Mac (+{len(items)} more)")
+    _notify_later((win["route"], title, _approval_batch_body(items), not loud))
+
+
+def _approval_batch_stop():
+    """開いている窓を今閉じて、数えた分を出す（試験の後始末と診断用・本番では呼ばない）。"""
+    with _BATCH_LOCK:
+        win = _BATCH["win"]
+    if win is not None:
+        timer = win.get("timer")
+        if timer is not None:
+            timer.cancel()
+        _approval_batch_flush(win)
+
+
+def notify_mac(title, body, quiet=False):
+    """macOS通知（fail-soft）。OFFICE_FAKE_NOTIFY はテスト注入口（ファイルへ追記）。
+    quiet＝音を鳴らさない（R142-S1-0 ①b の許可のまとめと R143-S1a-3 の朝の通知が同じこの 1 つの引数を使う・別名を作らない）。"""
+    _notify_send(_notify_route(), title, body, quiet)
+
+
+def _notify_route():
+    """通知の行き先: 偽の通知のファイル（OFFICE_FAKE_NOTIFY）か、None＝本物の macOS の通知。"""
+    return os.environ.get("OFFICE_FAKE_NOTIFY") or None
+
+
+def _notify_plain(text):
+    """通知へ渡せない字を落とした文: NUL と、サロゲートの全域（U+D800〜U+DFFF）。
+    U+DC80〜U+DCFF は subprocess が ValueError を出さずに生のバイトで渡し（surrogateescape）、osascript が終了 1 で黙って終わる
+    （Python 3.9 でも新しい版でも同じ）＝例外で見分ける形では拾えない。偽の通知の UTF-8 の書き込みはどのサロゲートでも断る。"""
+    return "".join(c for c in str(text) if c != "\x00" and not 0xD800 <= ord(c) <= 0xDFFF)
+
+
+_NOTIFY_FIXED = ("（通知の本文に表示できない字がありました。Mac の画面で確かめてください）",
+                 "(the notification text had characters that cannot be shown; check on the Mac)")
+
+
+def _notify_send(route, title, body, quiet=False):
+    """通知を 1 件出す（fail-soft）。route は _notify_route() の値・quiet＝音なし。
+    別モデルの見直し（2026-11-20・medium）: 渡せない字（_notify_plain）は渡す前にいつも落とす（偽の通知も本物も同じ）＝題は渡せる字だけ・
+    本文に渡せない字があれば本文は固定の文。見直し 2 回目: 本物の通知（osascript）が 0 以外で終わったら、固定の文でもう 1 回だけ出す
+    （黙って落とさない・繰り返さない＝最大 2 回）。見直し 3 回目: 送る本文を先に決めてから 1 回目を送る＝最初から固定の文だった時も
+    0 以外なら出し直す。許可は必ず Mac に見える形で残す。"""
+    try:
+        title, body = _notify_plain(title) or "AI Office", str(body)
+        if _notify_plain(body) != body:
+            body = L_now(*_NOTIFY_FIXED)
+        if not _notify_once(route, title, body, quiet):
+            _notify_once(route, title, L_now(*_NOTIFY_FIXED), quiet)
+    except (ValueError, OSError, subprocess.TimeoutExpired):
         pass                          # 通知はベストエフォート（本流を殺さない）
+
+
+def _notify_once(route, title, body, quiet=False):
+    """1 回だけ出してみる（字は呼び手が落としてから渡す）。→ 出せたら True・本物の通知が 0 以外で終わったら False。
+    偽の通知の行は「題<TAB>本文」・音なしの通知だけ末尾に「<TAB>quiet」（音ありの行の形は今までと同じ）。本物は音なしなら sound を付けない。"""
+    if route:
+        with open(route, "a", encoding="utf-8") as f:
+            f.write(f"{title}\t{body}\tquiet\n" if quiet else f"{title}\t{body}\n")
+        return True
+    script = 'display notification "{}" with title "{}"'.format(
+        body.replace("\\", "").replace('"', "'")[:500], title.replace("\\", "").replace('"', "'")[:60])
+    done = subprocess.run(["osascript", "-e", script if quiet else script + ' sound name "Glass"'],
+                          capture_output=True, timeout=10)
+    return done.returncode == 0
 
 
 def _bot_ask_id(prj):
@@ -5688,85 +7563,21 @@ def _notification_projects(office, attention=False):
     return list(projects.values())
 
 
-def _notification_ask(row):
-    ask = row.get("ask") or {}
-    if ask.get("kind") == "permission":
-        # Only a tool identifier, never the command/question/title from the ask.
-        tool = ask.get("tool") or row.get("stuckTool") or ""
-        tool = tool if re.fullmatch(r"[A-Za-z][A-Za-z0-9_.:-]{0,63}", tool) else ""
-        return L_now(f"{tool} の許可" if tool else "許可",
-                     f"{tool} permission" if tool else "permission")
-    if ask.get("kind") == "question" or row.get("question"):
-        return L_now("質問", "an answer")
-    return L_now("承認", "approval")
+# R143-S1a-3: 08:30 の朝のまとめ（build_morning_report＝tasksDone〔いつも 0〕と /api/seen の since で毎朝鳴っていた）は撤去した。
+# 朝の通知はボス（office_boss.tick＝_watch_once の最後）が、最初の発話の少し前に件数だけで出す（何も無ければ鳴らさない・07:00 より前は
+# 音なし・消音の Bot の相談は数えない）。日報（18 時）の冒頭にはボスのまとめの文（prose）を足す（_with_boss_prose）。
 
 
-def _notification_asked_at(row, now):
-    ask = row.get("ask") or {}
-    if isinstance(ask.get("ts"), (int, float)):
-        return ask["ts"]
-    # Project age belongs to the most recently active member, not necessarily
-    # the representative who is asking. Session briefs retain that member's age.
-    lead = next((s for s in row.get("sessions", [])
-                 if s.get("session") == row.get("session")), row)
-    age = (row.get("approvalMin") or 0) * 60 or lead.get("age") or 0
-    return now - age
-
-
-def _notification_wait(row, now):
-    return max(0, int((now - _notification_asked_at(row, now)) // 60))
-
-
-def build_morning_report(office, now=None):
-    """One unread summary across local midnights; None means deliberate silence."""
-    now = time.time() if now is None else now
-    today = datetime.fromtimestamp(now).date()
+def _with_boss_prose(md):
+    """日報の見出しの次にボスのまとめの文（brief の prose と同じ関数・数と固定の語だけ）を足す。止めている・作れないならそのまま。"""
     try:
-        digest = office_timeline.digest_json(_HOME, day=today.isoformat(), now=now)
-        since = digest["since"]   # Same server-owned timestamp as /api/seen.
-    except Exception:
-        return None              # No unread evidence in legacy cumulative stats.
-    done = digest["totals"].get("tasksDone", 0)
-    # The timeline retains 90 days. Include yesterday's evening even when the
-    # last visit was before midnight; a day digest alone would miss that work.
-    first = max(datetime.fromtimestamp(since).date(), today - timedelta(days=90))
-    day = first
-    while day < today:
-        previous = _notification_digest(day.isoformat(), since=since, now=now)
-        if previous:
-            done += previous["totals"].get("tasksDone", 0)
-        day += timedelta(days=1)
-    # R128 #4: 消音の Bot の相談は朝のまとめを鳴らす根拠にも、本文の待ち人にもしない（鳴らさないだけ＝画面には出ている）
-    quiet = _quiet_sessions(office.get("employees"))
-    waiting = [row for row in _notification_projects(office, attention=True) if row.get("session") not in quiet]
-    new_attention = any(since < _notification_asked_at(row, now) <= now for row in waiting)
-    if not done and not new_attention:
-        # An ask can arise and be answered before 08:30. Query existence only,
-        # without the timeline endpoint's 500-event limit or any message text.
-        try:
-            db = office_timeline._reader(_HOME)
-            try:
-                new_attention = bool(db.execute("""SELECT 1 FROM spans
-                    WHERE start>? AND start<=? AND kind='ask' AND label='confirmed'
-                    LIMIT 1""", (since, now)).fetchone())
-            finally:
-                db.close()
-        except Exception:
-            pass
-    if not done and not new_attention:
-        return None
-    title = L_now("🏢 おはようございます", "🏢 Good morning")
-    body = L_now(f"{title} — 夜のあいだに ✅{done}件 終了、❗{len(waiting)}体 が待っています",
-                 f"{title} — Overnight: ✅{done} completed, ❗{len(waiting)} waiting")
-    if waiting:
-        top = max(waiting, key=lambda row: _notification_wait(row, now))
-        minutes = _notification_wait(top, now)
-        elapsed = (L_now(f"{minutes // 60}時間", f"{minutes // 60}h") if minutes >= 60
-                   else L_now(f"{minutes}分", f"{minutes}m"))
-        disp = " ".join(str(top.get("title") or top.get("disp") or "?").split())[:80]
-        body += L_now(f"（{disp}・{_notification_ask(top)}・{elapsed}）",
-                      f" ({disp} · {_notification_ask(top)} · {elapsed})")
-    return title, body
+        lines = _boss().daily_prose(_BOSS_HOST)
+    except Exception:                            # noqa: BLE001 - 日報はボスが無くても出す
+        lines = []
+    if not lines:
+        return md
+    head, _sep, rest = md.partition("\n")
+    return head + "\n\n" + "\n".join(lines) + "\n" + rest
 
 
 def _build_digest_report(office, date_label, digest):
@@ -5841,15 +7652,16 @@ def build_daily_report(office, date_label):
 
 def _watch_state():
     """_watch_loop が周をまたいで持つ記憶。prev＝❗の鍵・seen＝R54 の❗の滞在時間（projectId→初見epoch＝日報の応答実績）・
-    nudge＝R125 秘書の芽（None＝最初の 1 回は覚えるだけ）・morning＝朝のまとめを済ませた日。"""
-    return {"prev": set(), "seen": {}, "nudge": None, "morning": None}
+    nudge＝R125 秘書の芽（None＝最初の 1 回は覚えるだけ）。朝の通知の済みの印はボスの state.json（R143-S1a-3・常駐を作り直しても残る）。"""
+    return {"prev": set(), "seen": {}, "nudge": None}
 
 
 def _watch_once(st, now_local=None):
-    """_watch_loop の 1 周（60 秒ごと）: ❗エッジ検出・秘書の芽（止まった人・待たせすぎ＝R125）・08:30 の未読まとめ・18 時以降の日報。
+    """_watch_loop の 1 周（60 秒ごと）: ❗エッジ検出・秘書の芽（止まった人・待たせすぎ＝R125）・18 時以降の日報・**最後に**ボスの tick
+    （R143-S1a-3＝最初の発話の少し前の件数だけの朝の通知・夜の控え・最初の発話の時刻の数え直し）。
     st（_watch_state）は呼び手が持ち回る＝例外で抜けても、そこまでに進めた記憶は残る（1 本のループだった頃と同じ）。
-    R128 #4: 消音の Bot（_quiet_sessions）の相談では新しい ❗・待たせすぎ・朝のまとめを鳴らさない（記憶には入れる＝解いても古い相談で
-    鳴らさない）。テストが 1 周だけ回せる（now_local で時刻を渡す＝朝のまとめと日報の時間帯に入らない時刻を選べる）。"""
+    R128 #4: 消音の Bot（_quiet_sessions）の相談では新しい ❗・待たせすぎ・朝の通知を鳴らさない（記憶には入れる＝解いても古い相談で
+    鳴らさない）。テストが 1 周だけ回せる（now_local で時刻を渡す＝朝の通知と日報の時間帯に入らない時刻を選べる）。"""
     office = office_json()
     quiet = _quiet_sessions(office.get("employees"))
     st["seen"], resolved = _attn_track(st["seen"], office.get("roster"), time.time())
@@ -5875,26 +7687,23 @@ def _watch_once(st, now_local=None):
             notify_mac(title, body)
     now_local = datetime.now() if now_local is None else now_local
     day = now_local.strftime("%Y-%m-%d")
-    if now_local.hour == 8 and now_local.minute >= 30 and st["morning"] != day:
-        marker = DAILY_DIR / f"{day}.morning"
-        if not marker.exists():
-            report = build_morning_report(office, now=now_local.timestamp())
-            DAILY_DIR.mkdir(parents=True, exist_ok=True)
-            marker.touch()  # Also remember silence; later events get ordinary edge pushes.
-            if report:
-                notify_mac(*report)
-        st["morning"] = day
     if now_local.hour >= DAILY_HOUR:
         out = DAILY_DIR / f"{day}.md"
         if not out.exists():
             title, body, md = build_daily_report(office, day)
             DAILY_DIR.mkdir(parents=True, exist_ok=True)
-            out.write_text(md, encoding="utf-8")
+            out.write_text(_with_boss_prose(md), encoding="utf-8")   # R143-S1a-3: 冒頭にボスのまとめの文
             notify_mac(title, body)
+    # R143-S1a-3: ボスの tick は**最後**に独立の try/except で（前に置くと、ボスの例外で ❗・日報が毎周飛ぶ）。tick は判断だけ
+    # （時刻・止め方・済みの印）＝子を起こさない・AI を呼ばない。ログは固定の理由コードと例外の種類だけ（本文を出さない）
+    try:
+        _boss().tick(_BOSS_HOST, now_local)
+    except Exception as e:                          # noqa: BLE001 - ボスの失敗で見回りを止めない
+        print(f"⚠ watch_loop: boss-tick {type(e).__name__}", file=sys.stderr, flush=True)
 
 
 def _watch_loop():
-    """60秒ごとに _watch_once（❗エッジ検出・秘書の芽・08:30の未読まとめ・18時以降の日報）。監視は死なない。"""
+    """60秒ごとに _watch_once（❗エッジ検出・秘書の芽・18時以降の日報・最後にボスの tick＝朝の通知と夜の控え）。監視は死なない。"""
     st = _watch_state()
     while True:
         time.sleep(60)
@@ -5910,6 +7719,282 @@ def start_watcher():
     if os.environ.get("OFFICE_HOME") and not os.environ.get("OFFICE_FAKE_NOTIFY"):
         return
     threading.Thread(target=_watch_loop, daemon=True).start()
+
+
+# ── R144-M3-S1a: 動いている会話の観測（画面も判定も変えない・数だけ・正本= docs/session-identity.md の 10 節）─────
+# 一覧の読み手の本物の照会のたびに数を足し（_identity_observe＝照会したスレッドで速く・CLI を新しく起こさない）、
+# 1 分に 1 回まで、その照会と同じころの ps の木と登録簿を裏の 1 本のスレッドで読んで比べる（_identity_tree_obs）。
+# 数は 10 分ごとに ~/.claude/office_identity_stats.json（0600・1 時間の行・14 日で削る）へ足し込む。
+# 書くのは件数と閉じた記号だけ（本文・パス・コマンド・セッション id を書かない）・office_json と中継には載せない（掟 I8）。
+# 常駐の serve の間だけ（main）。OFFICE_IDENTITY=0 で止める。門 G1 は tools/identity_gate.py がこのファイルを読む。
+_IDENTITY = {"on": False, "gen": 0, "pending": {}, "last_obs": 0.0, "last_flush": 0.0,
+             "prev_mis": frozenset(), "place": {}}
+_IDENTITY_LOCK = threading.Lock()
+_IDENTITY_Q = queue.Queue(maxsize=4)
+
+
+def _identity_file():
+    return office_identity.stats_path(_HOME)
+
+
+def _identity_observe(live, sec, data):
+    """read_live の本物の照会のあと（照会したスレッドで呼ばれる）。数を足し、木の観測が要る回だけ裏へ渡す。例外を出さない。"""
+    try:
+        now = time.time()
+        interactive = source_claude_bg.interactive_count(data)
+        novelty = source_claude_bg.unknown_keys(data)
+        with _IDENTITY_LOCK:
+            office_identity.fold_query(office_identity.record_for(_IDENTITY["pending"], now), live, sec,
+                                       interactive=interactive, novelty=novelty)
+            due = (getattr(live, "why", "") in ("", "bad_row")
+                   and now - _IDENTITY["last_obs"] >= office_identity.OBS_EVERY)
+            if due:
+                _IDENTITY["last_obs"] = now
+        if due:
+            _IDENTITY_Q.put_nowait(live)
+    except Exception:                         # noqa: BLE001 - 観測で一覧の読み手（走査）を止めない
+        pass
+
+
+def _identity_tree_obs(live):
+    """照会の結果と同じころの ps の木と登録簿を読み、1 回の観測の数を足す（裏のスレッド）。外へ返す物は無い。"""
+    tree = source_procs.read_tree(source_procs.TREE_TIMEOUT)
+    now = time.time()
+    facts, place, mismatch = None, {}, frozenset()
+    if tree is not None:
+        rows = tuple(getattr(live, "rows", ()) or ())
+        registry = source_procs.read_registry(_HOME, [r.pid for r in rows if r.kind == "interactive"])
+        with _IDENTITY_LOCK:
+            prev = _IDENTITY["prev_mis"]
+        facts = office_identity.tree_facts(live, tree, registry, prev, now)
+        mismatch = frozenset(facts["reg"] or ())
+        app = (os.getpid(),)                  # アプリの端末の親＝この常駐（app_shell の札）
+        place = dict(collections.Counter(session_identity.where_label(tree, r.pid, app) for r in rows))
+    with _IDENTITY_LOCK:
+        office_identity.fold_tree(office_identity.record_for(_IDENTITY["pending"], now), facts)
+        if facts is not None:
+            _IDENTITY["prev_mis"] = mismatch
+            _IDENTITY["place"] = place
+
+
+def _identity_flush(now, force=False):
+    """まだ書いていない数をファイルへ足し込む（FLUSH_EVERY ごと・force で今すぐ）。書けなければメモリへ戻す。"""
+    with _IDENTITY_LOCK:
+        if not force and now - _IDENTITY["last_flush"] < office_identity.FLUSH_EVERY:
+            return False
+        pending, _IDENTITY["pending"] = _IDENTITY["pending"], {}
+        _IDENTITY["last_flush"] = now
+    if not pending:
+        return False
+    try:
+        office_identity.save_add(_identity_file(), pending, now)
+        return True
+    except OSError:
+        with _IDENTITY_LOCK:
+            for h, rec in pending.items():
+                office_identity.add_into(_IDENTITY["pending"].setdefault(h, office_identity.new_record(h)), rec)
+        return False
+
+
+def _identity_loop(gen):
+    while True:
+        with _IDENTITY_LOCK:
+            if not _IDENTITY["on"] or _IDENTITY["gen"] != gen:
+                return
+        try:
+            live = _IDENTITY_Q.get(timeout=30)
+        except queue.Empty:
+            live = None
+        try:
+            if live is not None:
+                _identity_tree_obs(live)
+            _identity_flush(time.time())
+        except Exception as e:                # noqa: BLE001 - 観測は死なない・本文やパスは出さない
+            print(f"⚠ identity: {type(e).__name__}", file=sys.stderr, flush=True)
+
+
+def start_identity():
+    """常駐の serve の間だけ観測を始める（OFFICE_IDENTITY=0 で起こさない）。"""
+    if os.environ.get("OFFICE_IDENTITY") == "0":
+        return False
+    with _IDENTITY_LOCK:
+        if _IDENTITY["on"]:
+            return True
+        _IDENTITY["on"] = True
+        _IDENTITY["gen"] += 1
+        gen = _IDENTITY["gen"]
+    source_claude_bg.set_live_observer(_identity_observe)
+    threading.Thread(target=_identity_loop, args=(gen,), name="office-identity", daemon=True).start()
+    return True
+
+
+def stop_identity():
+    source_claude_bg.set_live_observer(None)
+    with _IDENTITY_LOCK:
+        was, _IDENTITY["on"] = _IDENTITY["on"], False
+    if was:
+        try:
+            _IDENTITY_Q.put_nowait(None)
+        except queue.Full:
+            pass
+        _identity_flush(time.time(), force=True)
+
+
+# ── R144-M3-S1c: アプリの端末の会話の結び（表示・正本= docs/session-identity.md 13 節）──────────────────────────
+# /clear は同じ pid のまま sessionId だけが替わる（F3）＝端末の session を一覧（claude agents --json）の pid の行で結び直す。
+# 掟: 生きたアプリの Claude 端末が 1 本以上あるときだけ・TERM_LINK_EVERY 秒に 1 回まで・裏の 1 本（0 本なら照会 0 回）。読み手は
+# read_live の 1 本（_agents_reader の実体と最小の環境・新しい照会）。書くのは正の観測だけ（session_identity.link_for_term が sid を
+# 返した端末を office_pty.relink＝子が照会の前後で生きている・pid が同じ）。照会の失敗・行なし・形違いでは何も書かない（I3・R2-4）。
+# 時刻・cwd・名前の近さで結ばない（I1）。結びの状態は端末のメモリだけ（/api/term/list の linkState・identityAgeSec）・office_json と
+# 中継に載せない（I8）。常駐の serve の間だけ（main）・OFFICE_AGENTS_CLI=0 なら照会は disabled＝何も書かない。
+TERM_LINK_EVERY = 4.0             # 表示の結びの照会の間（3.1.5「4 秒に 1 回まで」）
+TERM_LINK_TIMEOUT = 3.0           # 表示の照会の上限（3.1.3「裏で 1 本・上限 3 秒」）
+_TERM_LINK = {"on": False, "gen": 0}
+_TERM_LINK_LOCK = threading.Lock()
+
+
+def term_link_once(now=None):
+    """アプリの Claude 端末の会話の結びを 1 回だけ取り直す → 書き換えた端末の数。例外を外へ出さない側の呼び手（_term_link_loop）が包む。
+    1) 結ぶ端末（linked・子が生きている＝挟み撃ちの前側）の控え（最後に結んだ行の pid＝書き手を含む）→ 0 本なら照会しない
+    2) 一覧を 1 回（新しい照会・single-flight）
+    3) 端末ごとに link_row_for_term（端末の子の pid の完全一致を先に）→ 行が無く、書き手が端末の子そのものでない（まだ結んでいない
+       ・包みの中の claude と結んだ）端末だけ、この端末の中の pid（owned_pids＝ps -t・掟 8）を足してもう 1 回（まだ結んでいない端末は
+       中で一意の行・結んだ端末は書き手の行が今もこの端末の中に居るときだけ）
+    4) office_pty.relink（子が生きていて pid が同じときだけ書く＝後ろ側・行の pid を書き手として覚える・行が無い回は何も書き換えない）"""
+    views = [session_identity.TermView(v["id"], v["kind"], v["pid"], v["alive"], v["session"], frozenset(), v["writer"])
+             for v in office_pty.link_views() if v["kind"] in session_identity.LINK_KINDS]
+    if not views:
+        return 0
+    reader = _agents_reader()
+    live = source_claude_bg.read_live(reader["bin_"], reader["env"], timeout=TERM_LINK_TIMEOUT)
+    stamp = time.monotonic() if now is None else now
+    wrote = 0
+    for view in views:
+        row = session_identity.link_row_for_term(view, live)
+        if row is None and view.writer != view.pid and live.ok:
+            view = view._replace(owned=office_pty.owned_pids(view.id))
+            row = session_identity.link_row_for_term(view, live)
+        wrote += bool(office_pty.relink(view.id, view.pid, row.sid if row else None, stamp, row.pid if row else None))
+    return wrote
+
+
+def _term_link_loop(gen):
+    while True:
+        with _TERM_LINK_LOCK:
+            if not _TERM_LINK["on"] or _TERM_LINK["gen"] != gen:
+                return
+        started = time.monotonic()
+        try:
+            term_link_once()
+        except Exception as e:                # noqa: BLE001 - 結びは表示だけ＝落ちても次の回で取り直す・本文やパスは出さない
+            print(f"⚠ term_link: {type(e).__name__}", file=sys.stderr, flush=True)
+        time.sleep(max(0.0, TERM_LINK_EVERY - (time.monotonic() - started)))
+
+
+def start_term_link():
+    """常駐の serve の間だけ、端末の会話の結びの裏の 1 本を始める。"""
+    with _TERM_LINK_LOCK:
+        if _TERM_LINK["on"]:
+            return False
+        _TERM_LINK["on"] = True
+        _TERM_LINK["gen"] += 1
+        gen = _TERM_LINK["gen"]
+    threading.Thread(target=_term_link_loop, args=(gen,), name="office-term-link", daemon=True).start()
+    return True
+
+
+def stop_term_link():
+    with _TERM_LINK_LOCK:
+        _TERM_LINK["on"] = False
+
+
+# ── R144-M3-S2b-1: 場所の札（判定・読み取りだけ・正本= docs/session-identity.md 14 節・計画 3.1.8・3.4.2）─────────────────
+# GET /api/term/verdict?kind=claude|codex&session=<会話の id> → {answer, action, termId, where, status, reason, ageSec}。
+# 掟: 判定は要求のたびに取り直す（I7＝一覧は newer_than＝要求の時刻・地図も同じ・控えの使い回しをしない）・書く操作は無い
+# （外の pid へ signal を送らない・tmux へキーを送らない・設定を書かない）・pid・argv・cwd・地図の鍵を返さない（会話の鍵は
+# サーバーの pid を含む＝host も返さない）・office_json と中継に載せない（I8）・loopback＋X-Office-Local（do_GET の門）。
+# S2b-1 の action はいつも none（続きから開く resume は S2b-2・開き直す replace と分岐 fork は S3）。here の端末は照会の後にもう一度
+# 生きていて pid が同じかを見る（挟み撃ちの後ろ側・崩れたら unknown/query）。
+TERM_VERDICT_TIMEOUT = 3.0        # 判定の一覧の照会の上限（3.1.3「agents 3 秒」）
+_VERDICT_SID_RE = re.compile(r"\A[A-Za-z0-9_-]{1,64}\Z")
+_VERDICT_QUERY = ("kind", "session")
+
+
+def _verdict_views():
+    """判定の端末の控え（生きている全種類の端末・照会の前）。中の pid（ps -t）は master を握っていて子が生きている間だけ（掟 8）。"""
+    return tuple(session_identity.TermView(v["id"], v["kind"], v["pid"], v["alive"], v["session"],
+                                           office_pty.owned_pids(v["id"]), v["writer"])
+                 for v in office_pty.term_views())
+
+
+def _verdict_age(*observations):
+    """答えの古さ（秒・整数）＝使った観測のうち一番古い照会の開始（monotonic）から今まで。観測が無ければ 0。"""
+    starts = [x for x in (getattr(o, "at", None) for o in observations)
+              if isinstance(x, (int, float)) and not isinstance(x, bool)]
+    return max(0, int(time.monotonic() - min(starts))) if starts else 0
+
+
+def term_verdict(kind, session):
+    """GET /api/term/verdict の本体 → (HTTP の番号, 本文)。読み取りだけ（docs/session-identity.md 14 節）。
+    Claude: 一覧（read_live・newer_than＝要求の時刻）・ps の木・生きた登録簿・裏のセッション・置き場の地図（snapshot・同じ newer_than）・
+    閉じている途中の会話・アプリの端末の控え → session_identity.verdict。Codex: 書き手の印（read_locks）・ps の木・端末の控え。"""
+    if kind not in ("claude", "codex"):
+        return 400, {"ok": False, "error": "bad_kind"}
+    if not isinstance(session, str) or not _VERDICT_SID_RE.match(session):
+        return 400, {"ok": False, "error": "bad_session"}
+    t0 = time.monotonic()
+    views = _verdict_views()
+    live = locks = hosts = registry = bg = None
+    if kind == "claude":
+        reader = _agents_reader()
+        live = source_claude_bg.read_live(reader["bin_"], reader["env"], timeout=TERM_VERDICT_TIMEOUT, newer_than=t0)
+    else:
+        locks = source_codex.read_locks(_HOME, [session_identity._thread_of(session)])
+    tree = source_procs.read_tree(source_procs.TREE_TIMEOUT)
+    if kind == "claude":
+        registry = source_procs.read_registry_live(_HOME, tree)
+        bg = source_claude_bg.bg_live_sids(_HOME, tree, time.time())
+        hosts = office_hosts.snapshot(newer_than=t0)
+    got = session_identity.verdict(kind, session, live=live, locks=locks, terms=views, tree=tree, registry=registry,
+                                   bg=bg, hosts=hosts, stopping=office_pty.stopping_sessions(), now=time.time())
+    if got.answer == "here":
+        before = next((v.pid for v in views if v.id == got.term), None)
+        after = next((v["pid"] for v in office_pty.term_views() if v["id"] == got.term), None)
+        if before is None or after != before:      # 照会の間に端末の子が終わった・替わった＝確かめられない
+            got = session_identity.Verdict("unknown", None, None, "", "", "query")
+    return 200, {"answer": got.answer, "action": "none",
+                 "termId": got.term if got.answer == "here" else None,
+                 "where": got.where if got.answer == "elsewhere" else "",
+                 "status": got.status if got.answer in ("here", "hosted", "elsewhere") else "",
+                 "reason": got.reason if got.answer == "unknown" else "",
+                 "ageSec": _verdict_age(live, locks, hosts)}
+
+
+def term_verdict_query(raw_query):
+    """GET /api/term/verdict のクエリ → (HTTP の番号, 本文)。鍵は kind・session の 2 つだけ（それぞれ 1 回・空でない・128 字まで）。"""
+    qs = parse_qs(raw_query, keep_blank_values=True)
+    if set(qs) != set(_VERDICT_QUERY) or any(len(v) != 1 or not v[0] or len(v[0]) > 128 for v in qs.values()):
+        return 400, {"ok": False, "error": "bad_query"}
+    try:
+        return term_verdict(qs["kind"][0], qs["session"][0])
+    except Exception as e:                         # noqa: BLE001 - 判定の失敗は値で返す（本文・パスは出さない）
+        print(f"⚠ term_verdict: {type(e).__name__}", file=sys.stderr, flush=True)
+        return 200, {"answer": "unknown", "action": "none", "termId": None, "where": "", "status": "",
+                     "reason": "query", "ageSec": 0}
+
+
+def identity_summary(now=None):
+    """診断の識別の 1 行の材料（ファイルの行＋まだ書いていない数＋直近の観測の場所）。数と閉じた鍵だけ。"""
+    now = time.time() if now is None else now
+    with _IDENTITY_LOCK:
+        pending = copy.deepcopy(_IDENTITY["pending"])
+        place = dict(_IDENTITY["place"])
+        on = _IDENTITY["on"]
+    records = office_identity.combine(office_identity.load(_identity_file()), pending)
+    summ = office_identity.summary(records, now)
+    summ["place"] = place
+    summ["observing"] = on
+    return summ
 
 
 def main():
@@ -5941,6 +8026,8 @@ def main():
               file=sys.stderr, flush=True)
         sys.exit(1)
     print(f"🏢 AIオフィス起動: http://localhost:{args.port}  (Ctrl+Cで停止)")
+    # R142-S1-0 ②: 画面の計器の古い行の掃除は、ポートを取れた常駐が serve を始める前に 1 回だけ（失敗しても起動は止めない・次の起動でまた試す）
+    office_funnel.prune(_HOME)
     events_enabled = office_events is not None and os.environ.get("OFFICE_EVENTS") != "0"
     timeline = None
     try:
@@ -5956,11 +8043,15 @@ def main():
         if events_enabled:
             office_events.start(_HOME, on_change=lambda kind: _invalidate_cache())
         start_watcher()
+        start_identity()                       # R144-M3-S1a: 動いている会話の観測（数だけ・画面も判定も変えない）
+        start_term_link()                      # R144-M3-S1c: アプリの Claude 端末の会話の結び（/clear の追従・正の観測だけ）
         srv.serve_forever()
     except KeyboardInterrupt:
         print("\n退勤しました。")
     finally:
         _SWR = _ASYNC_RES = False
+        stop_term_link()
+        stop_identity()
         if events_enabled:
             office_events.stop()
         if timeline is not None:

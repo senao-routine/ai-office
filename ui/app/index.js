@@ -1,34 +1,41 @@
 // 明るい3列のアプリ様式。会話・送信・許可の実処理は共有HUDを使う。
-import { agoStr, buildWorld, summarizeWorld } from "/ui/core/world.js";
-import { attnKind, isBot, permModeOf, waitMinutes, waitWord } from "/ui/core/kind.js";
-import { optionLabel, questionStem, sameQuestion } from "/ui/core/activity.js";
+import { buildWorld, summarizeWorld } from "/ui/core/world.js";
+import { listGroups } from "/ui/core/listgroups.js";
+import { attnKind, waitMinutes, waitWord } from "/ui/core/kind.js";
+import { questionStem } from "/ui/core/activity.js";
 import { sessionLine } from "/ui/core/session_line.js";
+import { shortModelName, toolById } from "/ui/core/tools.js";
 import { epochNow, frozen, loop, now, setTime } from "/ui/platform/clock.js";
-import { getActivity, getDigest } from "/ui/platform/api.js";
 import { createArrivals } from "/ui/platform/arrivals.js";
 import { installProbe } from "/ui/platform/probe.js";
 import { STYLES } from "/ui/platform/style.js";
-import { activityPaintKey, createActivityFeed, samePaint } from "/ui/hud/activity_feed.js";
-import { createActivityView, formatDuration } from "/ui/hud/activity.js";
+import { formatDuration } from "/ui/hud/activity.js";
 import { attnKeyFor, attnLine, departmentBoard, mutedSessions } from "/ui/hud/board.js";
 import { init as initSend } from "/ui/hud/send.js";
 import { init as initSheet } from "/ui/hud/sheet.js";
 import { init as initDialog } from "/ui/hud/dialog.js";
-import { init as initTray, answerActs } from "/ui/hud/tray.js";
+import { init as initTray } from "/ui/hud/tray.js";
 import { init as initAdmin } from "/ui/hud/admin.js";
 import { init as initModals } from "/ui/hud/modals.js";
 import { init as initGauges, billingOf, fmtTok } from "/ui/hud/gauges.js";
 import { init as initHire } from "/ui/hud/hire.js";
 import { init as initSession } from "/ui/hud/session.js";
 import { applyStaticStrings, el } from "/ui/hud/shell.js";
-import { plainT, plainText } from "/ui/hud/plain.js";
+import { plainT } from "/ui/hud/plain.js";
 import { T as rawT, lang, setLang } from "/ui/hud/strings.js";
-import { createPressHold } from "/ui/hud/press_hold.js";
-import { drawTodayCard } from "/ui/hud/today_card.js";
-import { todayFileName, todaySummary } from "/ui/core/today.js";
-import { init as initTerm } from "/ui/cockpit/term.js";
+import { bindFloor } from "./floor.js";
 import { createOffice } from "./office.js";
 import { applyAppStrings, template } from "./shell.js";
+import { createUsageView } from "./usage.js";
+import { createActivityPanel } from "./activity.js";
+import { bindComposer } from "./composer.js";
+import { createLists } from "./lists.js";
+import { bindDrawers, bindRoomModes, paintRoomWide } from "./room_controls.js";
+import { bindTodayCard } from "./today_card.js";
+import { createTurnNavigation, editing } from "./turns.js";
+import { createOpenTerms, termIdOfKey, termKey } from "./open_terms.js";
+import { createBoss } from "./boss.js";
+import { createPlace } from "./place.js";
 
 export const STYLE = STYLES.APP;
 const T = plainT(rawT);
@@ -50,15 +57,22 @@ export async function mount(root) {
     await new Promise((resolve) => { css.onload = resolve; css.onerror = resolve; document.head.append(css); });
   }
   const q = (selector) => shell.querySelector(selector);
-  let officeData = null, built = null, board = [], all = [], selected = null;
-  let terminal = false, termUi = null, session = null, gauges = null, disposed = false;
-  let activityResult = null, beforeScroll = null, composing = false, sending = false;
-  // draftAsk: 下書きを書き始めた時点の要求の番号（R100-0 と同じ縛り）。途中で要求が替わっても別の要求へ文章を答えない。
-  const views = new Map(), drafts = new Map(), draftAsk = new Map();
-  const getWorld = () => built && ({ ...built, agents: all });
-  const member = () => all.find((a) => a.session === selected) || null;
-  const liveTerm = () => termUi?.forSession(selected);
-  const strings = () => { applyStaticStrings(shell, T); applyAppStrings(shell, T); };
+  // 選択や表示中の番は、非同期の送信やタイマーが動く時点でこの状態から読む。
+  const state = {
+    built: null, all: [], selected: null, catalog: listGroups([]), turnNumbers: new Map(),
+    roomWide: false, terminal: false, activityResult: null, sending: false, disposed: false,
+    turnShown: [], selectSeq: 0, nextHint: null,
+    keyBound: null,   // R144-M3-S1c: 表示の結び { term: 端末の id, sid: 結んだときに選んでいた会話 }（作業ビューはこの端末を出す＝activity.js）
+    left: null,       // R144-M3-S2b-1（R2-7）: 一覧から消えた選んでいた会話の最後の姿（待ち・問いは外す・ui/app/place.js の keep）
+  };
+  let officeData = null, session = null, gauges = null, boss = null;   // boss＝R143-S2a の報告（左の 1 行・報告パネル・ui/app/boss.js）
+  let place = null;   // R144-M3-S2b-1: 場所の札（見出しの札と 1 行・ui/app/place.js）
+  const drafts = new Map();
+  const getWorld = () => state.built && ({ ...state.built, agents: state.all });
+  const member = () => state.all.find((a) => a.session === state.selected)
+    || (state.left && state.left.session === state.selected ? state.left : null);
+  const usage = createUsageView(shell, T, lang);
+  const strings = () => { applyStaticStrings(shell, T); applyAppStrings(shell, T); paintRoomWide(q, T, state); usage.paint(); boss?.render(); };
   strings();
   const words = () => Object.fromEntries(["read", "edit", "write", "run", "think", "rest", "ask"].map((key) => [key, T(`app_line_${key}`)]));
   // R123-B: 質問はサーバーが付けた「（選択肢 / …）」の連結を外して言う＝ボタンや会話の中の選択肢と二重にしない。
@@ -68,12 +82,14 @@ export async function mount(root) {
     ? T("attn_question", bare ? "" : questionStem(m.question, m.questionOptions), waitWord(waitMinutes(m), lang()))
     : attnLine(T, m, lang());
   const line = (m) => sessionLine(m, lang(), asked(m), words());
-  // 待たせている行は「最後に動いた時刻」ではなく待ち始めた時刻で言う（同じ行の「質問 · 1分」と食い違わない）
-  const rowAgo = (m) => agoStr(m.attention ? waitMinutes(m) * 60 : Math.max(0, Number(m.age) || 0), lang());
-  const shortTime = (seconds) => seconds >= 60 ? T("app_minutes", Math.floor(seconds / 60)) : T("app_seconds", Math.max(0, Math.floor(seconds)));
   const stateWord = (m) => T(m?.attention ? "app_waiting" : m?.state === "working" ? "app_working" : "app_resting");
   const statusClass = (m) => m.attention ? "is-attention" : m.state === "working" ? "is-working" : "is-idle";
-  const permissionWord = (m) => T("perm_mode", permModeOf(m)) || T("app_permission_confirm");
+  function toolBadge(m, compact = false, family) {
+    const label = compact ? T(`board_vendor_${m.vendor}`) : toolById(m.vendor)?.label || T("board_vendor_other");
+    return rawT("app_tool_badge", family ?? label, shortModelName(m.model), compact ? "" : m.effort);
+  }
+
+  const display = { shell, q, T, DEMO, state, line, toolBadge, statusClass, stateWord };
 
   const modals = initModals({ shell });
   const common = { shell, T, getWorld, render: () => render() };
@@ -82,477 +98,221 @@ export async function mount(root) {
   const sheet = initSheet({ ...common, lang, DEMO, attnKeyFor, delivery, dialog,
     focusOn() {}, focusOff() {}, getTemplates: () => admin.getTemplates(),
     openTemplateEditor: (text) => admin.openTemplateEditor(text) });
-  const tray = initTray({ ...common, el, attnKeyFor, delivery, sheet, modals, DEMO });
+  // 中央のカードの答えは隠しトレイのボタンを押す形（answerFromCenter）。届いたら明るい画面の「次の番へ」を始める（R142-S1-A1a）・
+  // 数字キーで通した許可なら「取り違えた」を添える（R142-S1-A2）
+  const tray = initTray({ ...common, el, attnKeyFor, delivery, sheet, modals, DEMO,
+    onAnswered: (sid, key) => { scheduleAdvance(sid); activity.landed(sid, key); } });
   const admin = initAdmin({ ...common, root, lang, setLang, demo: DEMO, modals, billingOf, fmtTok,
     showToast: delivery.showToast, applyStaticStrings: strings,
+    onSettingChange: (key, value) => {
+      if (key === "seasonalDecor") office.setSeasonalDecor(value);
+      if (key === "robotColor") office.setColorMode(value);
+      if (key === "labels") office.setLabels(value);
+      if (key === "notify") lists.paintLists();
+      if (key === "allowKey") activity.allowKeySaved();   // R142-S1-A2: 許可のカードの札（⚙「数字キーで許可」）を描き直す
+      if (key === "bossDrafts") boss?.setDrafts(value);   // R143-S2b: ⚙「ボスの下書きを出す」を保存できた＝切ったらすぐ枠を隠す・入れたら取り直す
+    },
     version: () => officeData?.app?.version || null,
     reapplyWorld: () => { if (officeData) apply({ ...officeData, lang: lang() }); } });
   const arrivals = createArrivals({ isolated: frozen, demo: DEMO });
   const hire = initHire({ ...common, lang, DEMO, modals, arrivals, refresh: () => session?.refresh(), showToast: delivery.showToast });
-  const office = createOffice({ host: q("#app-room"), T, demo: DEMO, onSelect: (a) => select(a.session || a.id) });
-  const paintRoomMode = () => {
-    q("#app-room-3d").setAttribute("aria-pressed", String(office.mode() === "3d"));
-    q("#app-room-pixel").setAttribute("aria-pressed", String(office.mode() === "pixel"));
-  };
-  q("#app-room").addEventListener("app-room-change", paintRoomMode);
-  for (const mode of ["3d", "pixel"]) q(`#app-room-${mode}`).addEventListener("click", () => { office.setMode(mode); paintRoomMode(); });
-  paintRoomMode();
-
-  // R128: Bot へ送れた後の取り直し。取得中に送れたら、その取得が終わってからもう 1 回（取得中の load は黙って何もしない）
-  let reloadAfter = null;
-  const reloadBot = (sid) => {
-    const m = member();
-    if (!m || m.session !== sid) return;
-    if (feed.busy) reloadAfter = sid; else feed.load(m);
-  };
-  const feed = createActivityFeed({ fetchActivity: getActivity, now, frozen, demo: DEMO,
-    onChange: (sid, _page, options) => {
-      if (options.settled && reloadAfter === sid) { reloadAfter = null; reloadBot(sid); }
-      if (disposed || sid !== selected || terminal) return;
-      const scroll = q("#app-activity-scroll");
-      const atBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
-      paintActivity();
-      if (options.before && beforeScroll?.session === sid) {
-        scroll.scrollTop = beforeScroll.top + scroll.scrollHeight - beforeScroll.height;
-        beforeScroll = null;
-      } else if (atBottom) scroll.scrollTop = scroll.scrollHeight;
-    } });
-
-  function answerFromCenter(m, index, label, key) {
-    const current = all.find((a) => a.session === m.session);
-    if (!current || attnKeyFor(current) !== key) { delivery.showToast(T("ask_changed"), false); render(); return; }
-    if (!tray.show(m.session)) { sheet.openCompose(current); return; }
-    const button = q(`#attn button[data-idx="${index}"]`);
-    if (button && button.textContent === `${index + 1} ${label}`) button.click();
-    else sheet.openCompose(current);
-  }
-
-  function decorateActivity(host, activity, options) {
-    const { page, member: m } = options;
-    if (page?.beg && !page.top) {
-      const more = el("button", "app-before", T("cp_activity_before"));
-      more.type = "button"; more.disabled = feed.busy;
-      more.addEventListener("click", () => {
-        const scroll = q("#app-activity-scroll");
-        beforeScroll = { session: m.session, top: scroll.scrollTop, height: scroll.scrollHeight };
-        feed.load(m, { before: true });
-      });
-      host.prepend(more);
-    } else if (page?.loaded && page.top) host.prepend(el("p", "act-note", T(isBot(m) ? "bot_record_start" : "cp_activity_start")));
-    if (page?.gap) host.prepend(el("p", "act-note", T("cp_activity_gap")));
-    if (!m?.attention && !m?.ask) return;
-    // R123-B: 同じ質問が会話の末尾（選択肢つき）に見えているなら、カードは種類と待ち時間とボタンだけ。
-    // 「同じ」は本文の全部と選択肢の並び（先頭だけだと、状態が会話より先に替わったとき古い質問を見ながら新しい要求に答えてしまう）
-    const above = isQuestion(m) && sameQuestion(activity?.blocks?.at(-1), m.question, m.questionOptions);
-    const box = el("section", `app-answer act-pending${above ? " is-follow" : ""}`); box.id = "app-answer";
-    box.dataset.ask = m.question ? "question" : m.ask?.kind === "permission" ? "permission" : "ask";
-    box.append(el("p", above ? "app-question-kind" : "app-question", asked(m, above) || T("ask_live")));
-    if (m.attention && !DEMO) {
-      const acts = el("div", "app-answer-actions"), key = attnKeyFor(m);
-      const opts = isQuestion(m) && Array.isArray(m.questionOptions) ? m.questionOptions : [];
-      if (delivery.answeredKey(m.session) === key) acts.append(el("span", "act-note", T("dstate_pending")));
-      else answerActs(m, T, 3).forEach((act, index) => {
-        // 選択肢のボタンは「(Recommended)」を文から外して札にする（会話の中の選択肢と同じ見せ方）。届く文は元のまま
-        const shown = !act.compose && index < opts.length ? optionLabel(opts[index]) : { label: act.label, rec: false };
-        const b = el("button", act.allow ? "app-primary" : "", shown.label || act.label);
-        if (shown.rec) b.append(el("span", "app-rec", T("app_recommended")));
-        b.type = "button"; b.dataset.answer = String(index);
-        b.addEventListener("click", () => answerFromCenter(m, index, act.label, key));
-        acts.append(b);
-      });
-      box.append(acts);
-    }
-    host.append(box);
-  }
-
-  // 押している間は中央を描き直さない（作り直しが来ると押したボタンのクリックが消える＝ui/hud/press_hold.js）
-  const hold = createPressHold(q("#app-activity"));
-  let painted = null;   // 前回描いた { host, rows, key, first, last }＝同じなら描き直さない（activity_feed.js の activityPaintKey）
-  function paintActivity() {
-    if (hold.defer(paintActivity)) return;
-    const m = member(), host = q("#app-activity");
-    if (!m) { painted = null; host.replaceChildren(el("p", "app-empty", T("app_empty"))); activityResult = null; paintDetails(); return; }
-    if (!views.has(m.session)) views.set(m.session, createActivityView({ lang, decorate: decorateActivity }));
-    const page = feed.page(m.session);
-    // 固定時刻/デモの既存本文は取得せず、ワールドに載った最後の返事だけを表示する。
-    const rows = !page.loaded && (frozen || DEMO) && m.lastSaid ? [{ k: "a", t: m.lastSaid }] : page.rows;
-    // R128: 出勤の口の Bot は記録（server/source_door_log.py の行・同じ GET /api/session/activity）。record＝考え中を出さない・日時を添える
-    const bot = isBot(m), live = m.state === "working" && !m.attention;
-    // 同じ人・同じ行・同じ相談の材料なら描き直さない（文の選択と押したボタンを保つ・経過秒は下の毎秒のループが書き換える）
-    const key = activityPaintKey(m, [lang(), live, bot, page.loaded, page.top, page.beg, page.gap, feed.busy, DEMO,
-      delivery.answeredKey(m.session) || "", attnKeyFor(m), asked(m), asked(m, true)]);
-    if (activityResult && samePaint(painted, host, rows, key)) { paintHeader(); paintDetails(); return; }
-    activityResult = views.get(m.session).render(host, rows, {
-      live, now: epochNow(), member: m, page, gap: page.gap,
-      state: m.state, ask: m.ask, record: bot,
-    });
-    if (!rows.length && !m.attention && (bot ? page.loaded : m.state !== "working")) host.append(el("p", "act-note", T(bot ? "bot_record_empty" : "cp_term_empty")));
-    painted = { host, rows, key, first: host.firstElementChild, last: host.lastElementChild };
-    paintHeader(); paintDetails();
-  }
-
-  // 行は session ごとに 1 つの節を使い回す＝再取得のたびに作り直すとフォーカスと押しかけのクリックが失われる。
-  const rowCache = new WeakMap(), groupCache = new Map();
-  function fillRow(b, m, people) {
-    const cls = `app-session-row ${statusClass(m)}${selected === m.session ? " is-selected" : ""}`;
-    if (b.className !== cls) b.className = cls;
-    b.setAttribute("aria-current", selected === m.session ? "true" : "false");
-    const [dot, copy, time] = b._parts;
-    dot.setAttribute("aria-label", stateWord(m));
-    const [name, said] = copy.children;
-    if (name.textContent !== m.name) name.textContent = m.name;
-    const text = line(m);
-    if (said.textContent !== text) said.textContent = text;
-    const ago = rowAgo(m);
-    if (time.textContent !== ago) time.textContent = ago;
-    const want = people ? [dot, copy, time] : [copy, m.state === "working" && !m.attention ? dot : time];
-    if (want.length !== b.children.length || want.some((n, i) => b.children[i] !== n)) b.replaceChildren(...want);
-  }
-  function syncChildren(host, nodes) {
-    if (nodes.length !== host.children.length || nodes.some((n, i) => host.children[i] !== n)) host.replaceChildren(...nodes);
-  }
-  function syncRows(host, list, people = false, lead = []) {
-    let cache = rowCache.get(host);
-    if (!cache) rowCache.set(host, cache = new Map());
-    const nodes = list.map((m) => {
-      let b = cache.get(m.session);
-      if (!b) {
-        b = el("button", ""); b.type = "button"; b.dataset.appSession = m.session;
-        b._parts = [el("span", "app-row-dot"), el("span", "app-row-copy"), el("span", "app-row-time")];
-        b._parts[1].append(el("span", "app-row-name"), el("span", "app-row-line"));
-        b.addEventListener("click", () => select(b.dataset.appSession));
-        cache.set(m.session, b);
-      }
-      fillRow(b, m, people);
-      return b;
-    });
-    const keep = new Set(list.map((m) => m.session));
-    for (const sid of cache.keys()) if (!keep.has(sid)) cache.delete(sid);
-    syncChildren(host, [...lead, ...nodes]);
-  }
-
-  function paintLists() {
-    const filter = q("#app-search").value.trim().toLocaleLowerCase();
-    // 名前（自動タイトル）でもプロジェクト名でも引ける
-    const matches = (m) => !filter || [m.name, m.projectName].some((v) => String(v || "").toLocaleLowerCase().includes(filter));
-    const waiting = all.filter((a) => a.attention);
-    q("#app-your-count").textContent = String(waiting.length);
-    q(".app-your-turn").classList.toggle("is-empty", !waiting.length);
-    syncRows(q("#app-attention-list"), waiting.filter(matches));
-    const projects = q("#app-projects"), sections = [], keep = new Set();
-    for (const group of board) {
-      const sessions = group.sessions.filter(matches);
-      if (!sessions.length) continue;
-      let g = groupCache.get(group.key);
-      if (!g) groupCache.set(group.key, g = { section: el("section", "app-project-group"), head: el("h2", "") });
-      if (g.head.textContent !== group.name) g.head.textContent = group.name;
-      syncRows(g.section, sessions, false, [g.head]);
-      sections.push(g.section); keep.add(group.key);
-    }
-    for (const key of groupCache.keys()) if (!keep.has(key)) groupCache.delete(key);
-    if (!sections.length) {
-      const empty = projects.querySelector(":scope > .app-empty") || el("p", "app-empty");
-      empty.textContent = T(filter ? "app_no_matches" : "app_no_sessions");
-      sections.push(empty);
-    }
-    syncChildren(projects, sections);
-    const rank = (a) => a.attention ? 0 : a.state === "working" ? 1 : 2;
-    const people = [...all].sort((a, b) => rank(a) - rank(b));
-    syncRows(q("#app-people"), people, true);
-  }
-
-  function paintHeader() {
-    const m = member(), live = liveTerm(), bot = isBot(m);
-    q("#app-title").textContent = m?.name || "AI Office";
-    // 名前がプロジェクト名そのもの（/rename も自動タイトルも無い）なら、同じ字を 2 回並べない
-    const project = q("#app-project");
-    project.textContent = m && m.projectName !== m.name ? m.projectName || "" : "";
-    project.hidden = !project.textContent;   // 空の要素で題と札の間の gap が 2 つ分にならない
-    const state = q("#app-state"); state.hidden = !m;
-    if (m) {
-      const turn = [...(activityResult?.blocks || [])].reverse().find((b) => b.type === "user" && Number.isFinite(b.ts));
-      const elapsed = turn && epochNow() >= turn.ts ? shortTime(epochNow() - turn.ts) : "";
-      state.className = `app-state ${statusClass(m)}`;
-      // R128: Bot の作業の経過は人の言葉からではない（Bot の記録の吹き出しは答え・指示）＝最後に動いた時刻で言う
-      const when = m.attention ? waitWord(waitMinutes(m), lang()) : m.state === "working" && !bot ? elapsed : agoStr(m.age, lang());
-      state.textContent = [stateWord(m), when].filter(Boolean).join(" · ");
-    }
-    q("#app-terminal-toggle").hidden = !live;
-    q("#app-terminal-toggle").textContent = T(terminal ? "app_conversation" : "app_terminal");
-    // R128: Bot にはターミナルが無い＝「ターミナルを前へ」を出さない（押すと失敗の文で終わっていた）
-    q("#app-jump").hidden = !m || Boolean(m.external) || bot || DEMO;
-    q("#app-input").disabled = !m || DEMO || sending;
-    q("#app-send").disabled = !m || DEMO || sending;
-    q("#app-input").placeholder = T(bot ? (m.ask ? "app_input_bot_answer_ph" : "app_input_bot_ph") : "app_input_ph");
-    q("#app-delivery").textContent = m ? T(bot ? "app_delivery_bot" : m.state === "working" ? "app_delivery_break" : m.listening === false ? "app_delivery_terminal" : "app_delivery_ready") : T("app_empty");
-    q("#app-activity-scroll").hidden = terminal && Boolean(live);
-    q("#app-terminal").hidden = !terminal || !live;
-    if (terminal && live) termUi.show(live.id, { host: q("#app-terminal"), focus: false });
-    else { terminal = false; termUi?.hide(); }
-  }
-
-  function paintDetails() {
-    const m = member();
-    const running = activityResult?.blocks.find((b) => b.type === "run");
-    q("#app-current").textContent = m ? running?.step?.ds || line(m) : T("app_empty");
-    const rows = m ? feed.page(m.session).rows : [];
-    const todoRow = [...rows].reverse().find((r) => r.k === "todo" && Array.isArray(r.i));
-    const items = todoRow ? todoRow.i.filter(Array.isArray).map(([state, text]) => ({ state, text }))
-      : [
-        ...(m?.work?.done || []).map((text) => ({ state: "c", text })),
-        ...(m?.work?.now || []).map((text) => ({ state: "i", text })),
-        ...(m?.work?.next || []).map((text) => ({ state: "p", text })),
-      ];
-    const counts = !todoRow && m?.work?.counts;
-    const done = counts ? Math.max(0, Number(counts.completed) || 0) : items.filter((i) => i.state === "c").length;
-    const total = counts ? done + Math.max(0, Number(counts.pending) || 0) + Math.max(0, Number(counts.in_progress) || 0) : items.length;
-    q("#app-todo-count").textContent = total ? T("app_todo_progress", done, total) : "";
-    q("#app-todo-progress").hidden = !total;
-    q("#app-todo-progress i").style.width = `${total ? 100 * done / total : 0}%`;
-    q("#app-todos").replaceChildren(...(items.length ? items.map((item) => {
-      const row = el("div", `app-todo${item.state === "c" ? " is-done" : item.state === "i" ? " is-current" : ""}`);
-      const mark = el("span", "", item.state === "c" ? "✓" : item.state === "i" ? "●" : "○"); mark.setAttribute("aria-hidden", "true");
-      row.append(mark, el("span", "", String(item.text))); return row;
-    }) : [el("p", "app-muted", T("app_no_todos"))]));
-    const files = activityResult?.summary?.files || [];
-    q("#app-file-count").textContent = T("app_files", files.length);
-    const added = files.reduce((sum, f) => sum + (Number(f.add) || 0) + (Number(f.wl) || 0), 0);
-    const removed = files.reduce((sum, f) => sum + (Number(f.rem) || 0), 0);
-    q("#app-file-delta").textContent = files.length ? `+${added} −${removed}` : T("app_no_changes");
-    q("#app-files").hidden = !files.length;
-    q("#app-file-list").replaceChildren(...files.map((f) => el("p", "app-filename", f.f)));
-    const env = q("#app-environment"); env.replaceChildren();
-    const folder = String(m?.cwd || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop();
-    for (const [key, text] of [["app_folder", folder], ["app_permissions", m ? permissionWord(m) : ""], ["app_branch", m?.branch || m?.gitBranch]]) {
-      env.append(el("dt", "", T(key)), el("dd", "", text || T("app_unknown")));
-    }
-  }
+  const office = createOffice({ host: q("#app-room"), T, demo: DEMO, isWide: () => state.roomWide,
+    // R143-S2a: 部屋で人を押した（本人の選択）＝報告パネルを閉じてその人の会話へ（一覧・パネルの行と同じ）
+    onSelect: (a) => { boss?.close(); select(a.session || a.id); }, onHover: (id) => lists.setHovered(id),
+    onBoss: () => Boolean(boss?.robot()), bossReady: () => Boolean(boss?.available()) });
+  bindRoomModes(q, office);
+  const activity = createActivityPanel({ ...display, member, usage, delivery, sheet, tray, select, render, isQuestion, asked,
+    scheduleAdvance: (sid) => scheduleAdvance(sid),
+    placePaint: () => place?.paint(), placeEnded: () => Boolean(place?.ended()) });
+  const { feed, hold, liveTerm, reloadBot, answeredTurn, paintActivity, paintHeader } = activity;
+  place = createPlace({ q, T, state, member, DEMO, onChange: () => paintHeader() });
+  const lists = createLists({ ...display, office, choose, admin, showToast: delivery.showToast });
 
   function render() {
-    if (!built || disposed) return;
+    if (!state.built || state.disposed) return;
     tray.render(getWorld());
-    paintLists(); paintActivity();
-    office.update(getWorld(), selected);
+    office.update(getWorld(), state.selected, state.catalog);
+    lists.paintLists(); paintActivity();
+    floor.render(); boss?.render();
   }
 
-  function select(sid) {
-    if (!all.some((a) => a.session === sid)) return false;
-    if (selected) drafts.set(selected, q("#app-input").value);
-    selected = sid; terminal = false; activityResult = null;
-    q("#app-input").value = drafts.get(sid) || "";
+  /** R144-M3-S1c: 選んでいる相手を替える 1 本（下書き＝入力欄の書きかけは会話の sessionId ごと・正本 ~/.claude/plans/r142-r144-shared.md
+   *  3 節）。今の入力欄を今の相手の下書きとして保存し（会話の鍵 pty:<id> は入力欄を持たない＝保存しない）、新しい相手の下書きを入力欄へ
+   *  読む。select（本人・次の番へ・［切り替える］）・開いた端末の一覧（open_terms.js）・相手が一覧から消えたとき（apply）がここを通る。
+   *  term＝表示で結ぶ端末の指定（bindKey）。選びの世代・描き直し・フォーカスは呼び手が決める。 */
+  function switchSelected(sid, { terminal = false, term = null } = {}) {
+    const input = q("#app-input"), prev = state.selected;
+    if (state.selected && !termIdOfKey(state.selected)) drafts.set(state.selected, input.value);
+    state.selected = sid || null; state.terminal = terminal; state.activityResult = null;
+    input.value = state.selected && !termIdOfKey(state.selected) ? drafts.get(state.selected) || "" : "";
     resizeInput();
+    bindKey(term);
+    // R144-M3-S2b-1: 一覧から消えた会話の写しはその会話を選んでいる間だけ・相手が替わったら前の会話の場所の札をすぐ消して取り直す
+    if (state.left && state.left.session !== state.selected) state.left = null;
+    if (state.selected !== prev) place.reset();
+  }
+
+  // R144-M3-S1c（本人の裁定 2026-11-27「宛先は本人が替える」）: 表示の結び（N7・R2-6）。選んだ会話をアプリの端末が持っていたら、その
+  // 端末の id と選んだ会話を控える（state.keyBound）＝作業ビューはこの端末を出し続ける（activity.js の liveTerm＝端末の id で引く）。
+  // 端末の会話が /clear・/resume で替わっても、選び・入力欄の値・下書き・フォーカス・回答キーの宛先は替えない（自動の switchSelected を
+  // しない）＝見出しの下に 1 行「この端末は新しい会話に移りました［切り替える］」（activity.js の movedTerm）。押したら本人の選びとして
+  // 新しい会話へ（switchToMoved）。結んだ端末が生きている間は結びを保つ（会話が替わっても・同じ会話を見せる端末がほかにあっても
+  // sid の先頭一致で別の端末へ結び直さない）。prefer＝結ぶ端末の指定（［切り替える］・開いた端末の一覧の選び直し）。
+  function bindKey(prefer = null) {
+    const sid = state.selected;
+    const chosen = prefer ? termUi.get(prefer) : null;
+    if (chosen?.alive && sid && chosen.session === sid) { state.keyBound = { term: chosen.id, sid }; return; }
+    const kept = state.keyBound && state.keyBound.sid === sid ? termUi.get(state.keyBound.term) : null;
+    if (kept?.alive) return;                               // 結んだ端末が生きている＝結びを保つ（表示はこの端末に付いて行く）
+    const live = sid && !termIdOfKey(sid) ? termUi.forSession(sid) : null;
+    if (live) state.keyBound = { term: live.id, sid };
+    else if (!kept) state.keyBound = null;
+  }
+  /** ［切り替える］: 結んだ端末が移った新しい会話へ、本人の選びとして（select と同じ道＝選びの世代・下書きの保存・フォーカス）。
+   *  新しい会話が一覧にまだ無ければ、その端末の鍵 pty:<id>（開いた端末の一覧から選ぶのと同じ道＝一覧に現れたら open_terms.js が選び直す） */
+  function switchToMoved() {
+    const moved = activity.movedTerm();
+    if (!moved) return false;
+    if (state.all.some((a) => a.session === moved.session)) return select(moved.session, { term: moved.id });
+    openTerms.show(moved);
+    return true;
+  }
+
+  function select(sid, { term = null } = {}) {
+    if (!state.all.some((a) => a.session === sid)) return false;
+    // R142-S1-A1a: 選び直した（本人か「次の番へ」）＝予約していた「次へ」は奪わない・「次の番 N 件［見る］」は畳む
+    state.selectSeq += 1; state.nextHint = null;
+    switchSelected(sid, { term });
     // 相手を替えると前の端末へキー入力が残らないようにフォーカスを外す。
     if (q("#app-terminal").contains(document.activeElement)) document.activeElement.blur();
     closeDrawers(); render(); feed.refresh(member());
     q("#app-activity-scroll").scrollTop = q("#app-activity-scroll").scrollHeight;
+    activity.revealQuestion();
+    return true;
+  }
+
+  /** 一覧・検索から選ぶ（R135: 部屋を大きく開いていたら戻す）。R142-S1-A1a のフォーカスの決まり: 待ちのカードが無ければ入力欄へ、
+   *  あればカードが先（入力欄へは移さない・検索の欄からは抜ける＝J／K がそのまま効く）。J／K と「次の番へ」はここを通らない＝フォーカスを動かさない。 */
+  function choose(sid) {
+    boss?.close();                       // R143-S2a: 人を選んだ＝報告パネルを閉じてその人の会話へ
+    if (!select(sid)) return false;
+    setRoomWide(false);
+    const m = member(), input = q("#app-input");
+    if (m && !m.attention && !m.ask && !input.disabled) input.focus({ preventScroll: true });
+    else if (q("#app-answer [aria-keyshortcuts]")) q("#app-activity-scroll").focus({ preventScroll: true });
+    else if (editing(document.activeElement)) document.activeElement.blur();
     return true;
   }
 
   function apply(data) {
-    if (!data || disposed) return;
-    officeData = data; built = buildWorld(data);
-    built.muted = mutedSessions(data);   // R128 #4: 消音の Bot（画面の通知を出さない＝tray）
-    if (built.lang !== lang()) { setLang(built.lang); strings(); }
+    if (!data || state.disposed) return;
+    const before = member();   // R144-M3-S2b-1（R2-7）: 一覧が替わる前の選んでいた会話（消えたら最後の姿として残すか決める）
+    officeData = data; state.built = buildWorld(data);
+    state.built.muted = mutedSessions(data);   // R128 #4: 消音の Bot（画面の通知を出さない＝tray）
+    if (state.built.lang !== lang()) { setLang(state.built.lang); strings(); }
     const raw = [...(data.employees || []), ...(data.roster || []).flatMap((p) => [p, ...(p.sessions || [])])];
-    board = departmentBoard(data, built, T);
+    const roomKeys = new Map(state.built.agents.map((a) => [a.id, a.projectKey]));
+    const board = departmentBoard(data, state.built, T);
     for (const group of board) for (const m of group.sessions) {
       const source = raw.filter((r) => r.session === m.session);
       m.lastSaid = source.find((r) => r.lastSaid)?.lastSaid || "";
       m.cwd = source.find((r) => r.cwd)?.cwd || group.key;
       m.branch = source.find((r) => r.branch || r.gitBranch)?.branch || source.find((r) => r.gitBranch)?.gitBranch || "";
       m.projectName = group.name;
+      m.projectKey = roomKeys.get(m.id);
     }
-    all = board.flatMap((group) => group.sessions);
-    const bySession = new Map(all.map((m) => [m.session, m]));
-    built.agents = built.agents.map((a) => ({ ...a, ...(bySession.get(a.session) || {}) }));
-    if (!all.some((a) => a.session === selected)) {
-      if (selected) drafts.set(selected, q("#app-input").value);
-      selected = all.find((a) => a.attention)?.session || all[0]?.session || null;
-      q("#app-input").value = drafts.get(selected) || "";
-      activityResult = null; terminal = false;
-    }
+    state.all = board.flatMap((group) => group.sessions);
+    activity.pruneQuestionDrafts(state.all);
+    state.catalog = listGroups(state.all);
+    state.turnNumbers = new Map(state.catalog.turn.map((m, i) => [m.session, i + 1]));
+    const bySession = new Map(state.all.map((m) => [m.session, m]));
+    lists.pruneRows(bySession);
+    state.built.agents = state.built.agents.map((a) => ({ ...a, ...(bySession.get(a.session) || {}) }));
+    if (!state.all.some((a) => a.session === state.selected) && !openTerms.holds(state.selected) && !place.holds(state.selected)) {
+      // R144-M3-S1c: 選んでいた会話が一覧から消えた（自動で選びが替わるのはこの道だけ＝S1c の前から）＝結んだ端末が生きていれば鍵
+      // pty:<id>（入力欄を持たない・会話のキーが効かない鍵＝端末の新しい会話が一覧に現れたら open_terms.js が選び直す）。
+      // 一覧の先頭へ移るのは結んだ端末が無いときだけ（見直し 1 回目 medium）。R144-M3-S2b-1（R2-7）: 場所の札を取れる会話は最後の姿で
+      // 選びを保つ（place.keep＝閉じたと言い送信欄を隠すのは、サーバーが free と答えた後だけ）
+      const kept = state.keyBound && state.keyBound.sid === state.selected ? termUi.get(state.keyBound.term) : null;
+      if (kept?.alive) switchSelected(termKey(kept.id), { terminal: true });
+      else switchSelected(place.keep(before) || state.all.find((a) => a.attention)?.session || state.all[0]?.session || null);
+    } else if (state.left && state.all.some((a) => a.session === state.left.session)) state.left = null;   // 一覧に戻った
     delivery.update(getWorld()); session?.markData(); gauges?.start();
     render(); if (member()) feed.refresh(member());
     session?.applyHashOnce();
   }
 
-  termUi = initTerm({ host: q("#app-terminal"), frozen, disabled: DEMO, fontSize: 14,
-    focusedId: () => liveTerm()?.id || null,
-    onChange: () => { if (built) paintHeader(); }, onInputError: () => delivery.showToast(T("cp_term_input_err")) });
-  q("#app-terminal-toggle").addEventListener("click", () => {
-    if (!liveTerm()) return;
-    terminal = !terminal; paintHeader();
-    if (terminal) termUi.show(liveTerm().id, { host: q("#app-terminal"), focus: true });
-    else { if (q("#app-terminal").contains(document.activeElement)) document.activeElement.blur(); paintActivity(); }
+  const termUi = activity.bindTerminal({ onTerms: () => bindKey() });   // R144-M3-S1c: 端末の一覧が変わったら表示の結びを取り直す（選びは替えない）
+  const resizeInput = bindComposer({ q, T, DEMO, state, member, drafts, delivery, render, reloadBot,
+    scheduleAdvance: (sid) => scheduleAdvance(sid), paintHeader,
+    onSent: (sid, text) => boss?.onSent(sid, text) });   // R143-S2b: 入力欄から送れた＝ボスの下書きなら数だけ
+  lists.bindSearch();
+  const { paintDrawers, closeDrawers, setRoomWide, restoreRoomWide } = bindDrawers({
+    shell, q, T, DEMO, state, office, syncCardVisibility: activity.syncCardVisibility,
   });
-  q("#app-jump").addEventListener("click", () => { const m = member(); if (m) sheet.jumpTerminal(m.session, m.name); });
-
-  const resizeInput = () => { const input = q("#app-input"); input.style.height = "auto"; input.style.height = `${Math.min(144, Math.max(28, input.scrollHeight))}px`; };
-  q("#app-input").addEventListener("input", () => {
-    resizeInput();
-    if (!selected) return;
-    const text = q("#app-input").value;
-    drafts.set(selected, text);
-    if (!text.trim()) draftAsk.delete(selected);
-    else if (!draftAsk.has(selected)) draftAsk.set(selected, member()?.ask?.askId || "");
-  });
-  q("#app-input").addEventListener("compositionstart", () => { composing = true; });
-  q("#app-input").addEventListener("compositionend", () => { composing = false; });
-  q("#app-input").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && !composing && event.keyCode !== 229) {
-      event.preventDefault(); q("#app-compose").requestSubmit();
-    }
-  });
-  q("#app-compose").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const m = member(), input = q("#app-input"), text = input.value.trim();
-    if (!m || !text || sending || DEMO || composing) return;
-    const sid = m.session, bound = draftAsk.has(sid) ? draftAsk.get(sid) : m.ask?.askId || "";
-    if (m.ask && (m.ask.askId || "") !== bound) {
-      // 書き始めた後で要求が替わった＝送らずに知らせる。いまの要求を見せた後なので、次の送信はいまの要求へ縛り直す
-      // （send も同じ照合を持つ＝二重の門）。
-      draftAsk.set(sid, m.ask.askId || ""); delivery.showToast(T("ask_changed"), false); render(); return;
-    }
-    sending = true; input.disabled = true; q("#app-send").disabled = true;
-    const delivered = await delivery.send(sid, m.name, text, "", bound);
-    sending = false;
-    if (delivered) {
-      drafts.delete(sid); draftAsk.delete(sid);
-      if (selected === sid && input.value.trim() === text) { input.value = ""; resizeInput(); }
-      // R128: Bot の記録は人の言葉で 1 行増えるが、Bot の行（状態・未読の印）は変わらないことがある＝送れたらすぐ取り直す
-      if (isBot(m) && selected === sid) reloadBot(sid);
-    }
-    paintHeader();
-    if (selected === sid) input.focus({ preventScroll: true });
-  });
-  q("#app-search").addEventListener("input", paintLists);
-
-  const paintDrawers = () => {
-    const narrow = innerWidth < 1000, mobile = innerWidth < 720;
-    const right = narrow ? shell.classList.contains("details-open") : !shell.classList.contains("details-closed");
-    const left = !mobile || shell.classList.contains("sidebar-open");
-    q("#app-details-toggle").setAttribute("aria-expanded", String(right));
-    q("#app-menu").setAttribute("aria-expanded", String(left));
-    q("#app-details").inert = !right; q("#app-sidebar").inert = !left;
-    q("#app-backdrop").hidden = !(narrow && right || mobile && left);
-    office.resize();
-  };
-  function closeDrawers() { shell.classList.remove("details-open", "sidebar-open"); paintDrawers(); }
-  q("#app-details-toggle").addEventListener("click", () => {
-    shell.classList.toggle(innerWidth < 1000 ? "details-open" : "details-closed"); shell.classList.remove("sidebar-open"); paintDrawers();
-  });
-  q("#app-menu").addEventListener("click", () => { shell.classList.toggle("sidebar-open"); shell.classList.remove("details-open"); paintDrawers(); });
-  for (const id of ["app-details-close", "app-sidebar-close", "app-backdrop"]) q(`#${id}`).addEventListener("click", closeDrawers);
-  const onKey = (event) => {
-    if (event.key === "Escape") { closeDrawers(); closeNew(); }
-    // 非表示のトレイへ数字キーを渡さない。中央に見えている相手への回答はカードのボタンで行う。
-    if (!event.target.closest?.("input, textarea, select, [contenteditable=true]")
-        && (event.key === "j" || event.key === "J" || event.key === "k" || event.key === "K" || /^[1-9]$/.test(event.key)))
-      event.stopImmediatePropagation();
-  };
+  // R143-S2a: ボスの報告（キー b と Esc は R142 の onKey より先に受ける＝下の keydown より前に作る）。あなたの番は listGroups().turn のまま。
+  // 開いたら答えた後の自動移動の予約を取り消す（stopAdvance は下の createTurnNavigation の cancelAdvance に入れ替える）
+  let stopAdvance = () => {};
+  boss = createBoss({ shell, q, T, DEMO, state, lang, params, choose, setRoomWide, closeDrawers, onOpen: () => stopAdvance(),
+    turnRows: () => state.catalog.turn.map((m) => ({ session: m.session, name: m.name, line: line(m) })),
+    // R143-S2b: 下書きの［入れる］＝名簿の中の会話だけ・その会話を選んで中央の入力欄に置くだけ（送らない・送るのは人の Enter）
+    showToast: delivery.showToast,
+    inputFor: (sid) => (sid === state.selected ? q("#app-input").value : drafts.get(sid) || "") });
+  const { onKey, scheduleAdvance, cancelAdvance } = createTurnNavigation({ shell, q, DEMO, state, liveTerm, hold,
+    answeredTurn, answerFromCenter: activity.answerFromCenter, questionKey: activity.questionKey, permitKey: activity.permitKey,
+    paintActivity, select, paintDrawers, closeDrawers, setRoomWide, closeNew });
+  stopAdvance = cancelAdvance;
+  const openTerms = createOpenTerms({ q, T, DEMO, state, termUi, modals, switchSelected, render, select, setRoomWide, closeDrawers,
+    closeBoss: () => boss?.close(), showToast: delivery.showToast });   // R144-M3-S2a: 新しく始める（選び口）と開いた端末の一覧
+  q("#app-term-moved-go").addEventListener("click", () => { switchToMoved(); });   // R144-M3-S1c: 宛先は本人が替える
+  const floor = bindFloor({ ...display, office, choose, params });
   window.addEventListener("keydown", onKey, true);
   window.addEventListener("resize", paintDrawers);
   const newMenu = q("#app-new-menu");
-  const closeNew = () => { newMenu.hidden = true; q("#app-new").setAttribute("aria-expanded", "false"); };
+  function closeNew() { newMenu.hidden = true; q("#app-new").setAttribute("aria-expanded", "false"); }
   q("#app-new").addEventListener("click", () => {
     newMenu.hidden = !newMenu.hidden; q("#app-new").setAttribute("aria-expanded", String(!newMenu.hidden));
     if (!newMenu.hidden) newMenu.querySelector("button:not([hidden])")?.focus();
   });
   shell.addEventListener("click", (event) => { if (!event.target.closest(".app-new-wrap") || event.target.closest('[role="menuitem"]')) closeNew(); });
   q("#app-usage-open").addEventListener("click", () => q("#btn-res").click());
-  gauges = initGauges({ ...common, lang, demo: DEMO, onPins: (pins) => {
-    // 既存ゲージが取得した7日枠を優先する。該当する枠が無ければ数値を作らない。
-    const pin = pins.find((p) => p.window === T("g_win_week")) || pins.find((p) => Number.isFinite(p.pct));
-    const pct = pin && Number.isFinite(pin.pct) ? Math.min(100, Math.max(0, pin.pct)) : null;
-    q("#app-usage-value").textContent = pct === null ? T("app_usage_unknown") : `${Math.round(pct)}%`;
-    q("#app-usage-bar").hidden = pct === null;
-    q("#app-usage-bar").setAttribute("aria-valuenow", String(pct || 0));
-    q("#app-usage-bar i").style.width = `${pct || 0}%`;
+  gauges = initGauges({ ...common, lang, demo: DEMO, onStatusBoard: (board) => {
+    usage.update(board);
+    usage.paintBadge(member()?.vendor);
   } });
-  q("#app-usage-value").textContent = T("app_usage_unknown"); q("#app-usage-bar").hidden = true;
   session = initSession({ root, shell, T, DEMO, apply, tray, getWorld, lang, onOffline: () => {} });
+  const todayCard = bindTodayCard({ root, shell, q, T, DEMO, state, office, delivery });
   let tick = -1;
   const stopLoop = loop((t) => {
-    if (Math.floor(t) === tick || !built) return;
+    if (Math.floor(t) === tick || !state.built) return;
     tick = Math.floor(t); paintHeader();
+    todayCard.tick();
+    place.tick();   // R144-M3-S2b-1: 選んだ会話の場所の札を 5 秒おきに取る（見えている間だけ・固定時刻とデモは取らない）
     for (const n of q("#app-activity").querySelectorAll("[data-since]")) n.textContent = formatDuration(epochNow() - Number(n.dataset.since));
-    if (member() && !terminal) feed.refresh(member());
+    if (member() && !state.terminal) feed.refresh(member());
   });
   paintDrawers(); paintActivity();
+  restoreRoomWide();
   const uninstall = installProbe({ style: STYLE, dumpWorld: () => summarizeWorld(officeData), inject: apply, t: now,
-    isReady: () => Boolean(built && office.scene.ready()), stats: () => office.scene.stats(), pollMs: () => session.intervalMs(),
-    debug: { world: () => built, selected: () => selected, select, appRoomMode: () => office.mode(),
-      agentPoint: (id) => office.scene.projectAgent(id),
-      step: (seconds) => { setTime(seconds); if (built) office.update(getWorld(), selected); paintHeader(); } } });
-  // R129 今日の 1 枚: 部屋のドット絵と今日の数を 1 枚の PNG に（名前は入らない）。見せてから保存する。デモは記録が無いので出さない
-  const todayButton = q("#app-today");
-  todayButton.hidden = DEMO;
-  todayButton.addEventListener("click", openTodayCard);
-  async function openTodayCard() {
-    if (todayButton.disabled) return;
-    todayButton.disabled = true;
-    todayButton.textContent = T("today_making");
-    try {
-      const summary = todaySummary(await getDigest(null, null, 0), { bots: all.filter((a) => isBot(a)).length });
-      const canvas = drawTodayCard(document.createElement("canvas"), { summary, room: office.snapshot(), T, lang: lang(), tokensFrom: root });
-      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-      if (!blob) throw new Error("PNG");
-      showTodayCard(blob, todayFileName(summary.day));
-    } catch (err) {
-      delivery.showToast(T("today_failed", err?.message || "?"), false);
-    } finally {
-      todayButton.disabled = false;
-      todayButton.textContent = T("today_btn");
-    }
-  }
-  function showTodayCard(blob, name) {
-    closeTodayCard();
-    const url = URL.createObjectURL(blob);
-    const wrap = el("div", "app-today-card");
-    wrap.id = "app-today-card";
-    wrap.setAttribute("role", "dialog");
-    wrap.setAttribute("aria-modal", "true");
-    wrap.setAttribute("aria-label", T("today_btn"));
-    const panel = el("div", "app-today-panel");
-    const img = el("img", "app-today-img");
-    img.src = url;
-    img.alt = T("today_title");
-    const acts = el("div", "app-today-acts");
-    const save = el("a", "app-today-save", T("today_save"));
-    save.href = url;
-    save.download = name;
-    const close = el("button", "app-today-close", T("today_close"));
-    close.type = "button";
-    close.addEventListener("click", closeTodayCard);
-    wrap.addEventListener("click", (event) => { if (event.target === wrap) closeTodayCard(); });
-    acts.append(save, close);
-    panel.append(img, el("p", "app-today-note", T("today_note")), acts);
-    wrap.append(panel);
-    wrap._url = url;
-    shell.append(wrap);
-    window.addEventListener("keydown", onTodayKey, true);
-    save.focus();
-  }
-  function onTodayKey(event) {
-    if (event.key !== "Escape" || !q("#app-today-card")) return;
-    event.stopPropagation();
-    closeTodayCard();
-  }
-  function closeTodayCard() {
-    const open = q("#app-today-card");
-    if (!open) return;
-    URL.revokeObjectURL(open._url);
-    open.remove();
-    window.removeEventListener("keydown", onTodayKey, true);
-    todayButton.focus();
-  }
+    isReady: () => Boolean(state.built && office.scene.ready()), stats: () => office.scene.stats(), pollMs: () => session.intervalMs(),
+    debug: { world: () => state.built, selected: () => state.selected, select, appRoomMode: () => office.mode(),
+      keyBound: () => (state.keyBound ? { ...state.keyBound } : null),   // R144-M3-S1c: 表示の結び（作業ビューが出す端末）
+      // R144-M3-S2b-1: 場所の札の答えと、一覧から消えた会話の最後の姿（R2-7）・取り直しを次の毎秒へ（試験の待ちを縮める）
+      place: () => place.debug(), left: () => state.left?.session || null, placeRefresh: () => place.reset(),
+      placeTick: () => place.tick(),   // 毎秒のループに依らず 1 回だけ回す（固定時刻の頁が自分で取らないことを試験が見る）
+      roomWide: () => state.roomWide, setRoomWide: (on, options) => setRoomWide(on, options),
+      agentPoint: (id) => office.scene.projectAgent(id), boss: () => boss.debug(), bossPoint: () => office.scene.projectBoss(),
+      bossReload: () => boss.reload(), bossDraftsReload: () => boss.reloadDrafts(),
+      step: (seconds) => { setTime(seconds); if (state.built) office.update(getWorld(), state.selected); paintHeader(); } } });
 
   if (DEMO) await session.loadDemo();
   return () => {
-    closeTodayCard();
-    disposed = true; feed.dispose(); hold.dispose(); for (const view of views.values()) view.dispose();
-    session.dispose(); gauges.dispose(); hire.dispose(); delivery.dispose(); tray.dispose();
-    termUi.dispose(); office.dispose(); stopLoop(); uninstall();
+    floor.dispose();
+    todayCard.close();
+    cancelAdvance();
+    state.disposed = true; activity.dispose();
+    session.dispose(); gauges.dispose(); hire.dispose(); delivery.dispose(); tray.dispose(); boss.dispose();
+    openTerms.dispose(); termUi.dispose(); office.dispose(); stopLoop(); uninstall();
     window.removeEventListener("keydown", onKey, true); window.removeEventListener("resize", paintDrawers);
   };
 }

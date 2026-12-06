@@ -1,0 +1,775 @@
+{
+  "name": "R143-S2a ボスの画面（左の 1 行・報告パネル・入口・AI なしの提案の回収）の守り（2026-11-25）",
+  "mutations": [
+    {
+      "id": "BOSS2A1",
+      "title": "ボスの画面が指示を投函する（/api/instruct の POST が 0 件でなくなる）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "    api(\"/api/boss/event\", { method: \"POST\", body: { ev: \"open\", via } }).catch(() => null);   // 数だけ（失敗しても開く）\n",
+          "new": "    api(\"/api/boss/event\", { method: \"POST\", body: { ev: \"open\", via } }).catch(() => null);\n    api(\"/api/instruct\", { method: \"POST\", body: { session: \"boss-smoke\", text: \"続けて\" } }).catch(() => null);\n"
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "指示や AI の口を叩いた",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A2",
+      "title": "開く口（openBoss）から AI の口（runBoss）を呼ぶ（行・ロボ・#boss・通知・キー b で AI が走る）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "    if (live || sample === \"open\") loadReport();\n",
+          "new": "    if (live || sample === \"open\") loadReport();\n    runBoss();\n"
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "runBoss",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A3",
+      "title": "報告パネルを開いても旗 bossOpen を立てない（R142 の数字・J／K が後ろで効く）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "    document.documentElement.dataset.bossOpen = \"1\";\n",
+          "new": ""
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "パネル／旗／inert",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A4",
+      "title": "拾えない返事にも行を出す（末尾の 1 行を代わりに見せる）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    return {\"items\": items[:PROPOSAL_MAX], \"block\": bool(block),\n",
+          "new": "    if not items:\n        items = [{\"text\": _clip(text.strip().splitlines()[-1]), \"rec\": False}]\n    return {\"items\": items[:PROPOSAL_MAX], \"block\": bool(block),\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_plain_replies_show_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A5",
+      "title": "会話ファイルを末尾 256KB でなく全部読む",
+      "edits": [
+        {
+          "file": "server/office_timeline.py",
+          "old": "        start = max(0, info.st_size - tail_bytes)\n        stream.seek(start)\n        data = stream.read(tail_bytes)\n",
+          "new": "        start = 0\n        stream.seek(start)\n        data = stream.read()\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReplyTailTest.test_reads_only_the_last_256kb"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A6",
+      "title": "提案の行を HTML として描く（textContent でなく innerHTML）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "      const line = el(\"p\", \"app-boss-prop\", p.text);\n",
+          "new": "      const line = el(\"p\", \"app-boss-prop\");\n      line.innerHTML = p.text;\n"
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "提案の行|HTML",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A7",
+      "title": "キー b を入力欄・検索・端末の中でも受ける",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "    if (editing(event.target) || editing(document.activeElement) || coveredBy(q)) return;\n",
+          "new": "    if (coveredBy(q)) return;\n"
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "b が入らない|b が効いた",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A8",
+      "title": "固定時刻の頁にもボスの行を出す（golden とスモークの決まった手順が API の答えで揺れる）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "  const live = !frozen && !DEMO;\n",
+          "new": "  const live = !DEMO;\n"
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "固定時刻でボスの行が出た",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A9",
+      "title": "あなたの番の会話（名簿で待っている）にも返事の提案を付ける",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "            if isinstance(sid, str) and sid and sid not in turn:\n",
+          "new": "            if isinstance(sid, str) and sid:\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_shared_heads_your_turn_and_excluded_projects_get_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A10",
+      "title": "返事の後に人の行・道具の結果が来ても、前の返事を拾う",
+      "edits": [
+        {
+          "file": "server/office_timeline.py",
+          "old": "        return (\"skip\", None) if row.get(\"isMeta\") is True else (\"stop\", None)\n",
+          "new": "        return \"skip\", None\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReplyTailTest.test_a_later_tool_user_line_or_api_error_means_no_reply"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A11",
+      "title": "ボスの外の鍵に「終わった」を使う（返事待ちと完了・閉じた会話を画面の語で混ぜる）",
+      "edits": [
+        {
+          "file": "ui/hud/strings.js",
+          "old": "floor_done: \"完了\"",
+          "new": "floor_done: \"終わった\""
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "ボスの外の鍵",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A12",
+      "title": "持ち物 reply_tail から投函へ辿れる",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "    return office_timeline.reply_tail(_HOME, sid)\n",
+          "new": "    post_instruction(sid, \"続けて\", src=\"local\")\n    return office_timeline.reply_tail(_HOME, sid)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_gate.HostGateTest.test_host_reach_has_no_delivery_approval_hire_terminal_or_answer"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A13",
+      "title": "拾った提案をファイルへ書く（手元の画面だけの約束を破る）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    return with_proposals(value, found)\n",
+          "new": "    _rmw(host, \"stats.jsonl\", lambda old: (old or \"\") + json.dumps(found, ensure_ascii=False) + \"\\n\")\n    return with_proposals(value, found)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_proposals_only_for_finished_rows_and_never_written"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A14",
+      "title": "拾った行を 60 秒持たない（要求のたびに返事の末尾を読み直す）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "PROPOSAL_TTL = 60.0 ",
+          "new": "PROPOSAL_TTL = 0.0 "
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_sixty_seconds_in_memory_then_read_again"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A15",
+      "title": "左の行の「止まった」にサーバーの別の数（待っている）を出す",
+      "edits": [
+        {
+          "file": "ui/core/boss.js",
+          "old": "  const stopped = count(brief.counts.stopped);\n",
+          "new": "  const stopped = count(brief.counts.waiting);\n"
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A16",
+      "title": "部屋のボスのロボを押しても報告パネルへ届かない",
+      "edits": [
+        {
+          "file": "ui/app/office.js",
+          "old": "    if (onBoss && overBoss(event) && onBoss()) return;       // R143-S2a: ボスのロボ＝報告パネル（AI は走らせない）\n",
+          "new": ""
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "ロボを押して開かない|Timeout",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A17",
+      "title": "通知から開くリンク（#boss=notify）を読まない",
+      "edits": [
+        {
+          "file": "ui/core/boss.js",
+          "old": "  if (hash === \"#boss=notify\") return \"notify\";\n",
+          "new": ""
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A18",
+      "title": "報告パネルを開いている間に部屋で人を押しても閉じない（選んだ人の会話がパネルの下に隠れる）",
+      "edits": [
+        {
+          "file": "ui/app/index.js",
+          "old": "    onSelect: (a) => { boss?.close(); select(a.session || a.id); },",
+          "new": "    onSelect: (a) => { select(a.session || a.id); },"
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "パネルが閉じない|Timeout",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A19",
+      "title": "見出しの括弧の注の上限を 40 字に戻す（「**提案**（…：…＝…）」＋番号の箇条書きを取り逃す）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "[（(][^）)]{0,80}[）)]",
+          "new": "[（(][^）)]{0,40}[）)]"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_marked_replies_are_all_picked"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A20",
+      "title": "語の直後が助詞（は・が・を）の行の枝を外す（「提案は 3 つです。」＋空行＋箇条書きを取り逃す）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "_PARTICLES = (\"は\", \"が\", \"を\")",
+          "new": "_PARTICLES = ()"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_marked_replies_are_all_picked"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A21",
+      "title": "推しの語が注の中だけの短い見出し（「次の提案（推しが先頭）」）を見出しにしない（推しの行として出て箇条書きを取り逃す）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "and _rec_only_in_note(title):",
+          "new": "and False:"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_marked_replies_are_all_picked"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A22",
+      "title": "済んだことの報告（「提案 N（題）: …を入れました。」とその子）を提案の行として拾う",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "_DONE_ENDS = (\"ました\", \"でした\")",
+          "new": "_DONE_ENDS = ()"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_plain_replies_show_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A23",
+      "title": "ボスに読ませないフォルダを、会話ごとのアバターの印（avatarMode=session の projectId）で比べる",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "            if skip and (not folders or any(folder in skip for folder in folders)):",
+          "new": "            if item.get(\"projectId\") in skip:"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_excluded_folder_is_matched_by_the_folder_not_the_session_avatar", "tests.test_boss_report.ServerReportTest.test_excluded_folder_on_a_real_server_reads_neither_conversation"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A24",
+      "title": "設定が読めない回も返事を読む（除外の有無が分からないのに読む）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if not isinstance(raw, dict):\n        return with_proposals(value, {})\n",
+          "new": ""
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_unreadable_config_reads_no_reply"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A25",
+      "title": "壊れた設定のファイルを既定（除外なし）として扱う",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        raise ValueError(\"office_config.json broken\") from exc",
+          "new": "        return {}"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ServerReportTest.test_broken_config_on_a_real_server_reads_no_reply"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A26",
+      "title": "開き直したときに前の回の報告（提案）を捨てない（答えが届く前に古い提案が出る）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "paintKey = \"\"; report = null;",
+          "new": "paintKey = \"\";"
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "答えが届く前に前の回の提案が出た",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A27",
+      "title": "報告の取り直しに失敗しても前の提案を出し続ける",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "    else report = null;",
+          "new": ""
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "Timeout|前の提案が残った",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A28",
+      "title": "同じ行の [text, tool_use] を返事と見る（最後の出力が道具の呼び出しでも前の説明を拾う）",
+      "edits": [
+        {
+          "file": "server/office_timeline.py",
+          "old": "        if isinstance(kind, str) and kind.endswith(\"tool_use\"):\n            return \"stop\", None\n",
+          "new": ""
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReplyTailTest.test_a_later_tool_user_line_or_api_error_means_no_reply"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A29",
+      "title": "コードの囲みの内外を 1,500 字に切った後の文だけで決める（窓の外で開いたコードの中の「提案:」を拾う）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    rows = _reply_rows(lines, first)",
+          "new": "    rows = [None] * first + _reply_rows(lines[first:])"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_code_fences_are_decided_on_the_whole_reply"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A30",
+      "title": "囲みを閉じる行の字と数を見ない（```` の囲みを ``` で閉じる）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= fence[1] and not m.group(2).strip():",
+          "new": "if m:"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_code_fences_are_decided_on_the_whole_reply"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A31",
+      "title": "短いだけの行を見出しにする（「提案どおり進めました」＋箇条書きを提案として拾う）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "                head = False\n",
+          "new": "                head = len(_plain(rest)) <= PROPOSAL_HEAD and not _plain(rest).endswith(_SENTENCE_END)\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_plain_replies_show_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A32",
+      "title": "表示の文から __ と ** を場所を問わず消す（「__init__.py」が「init.py」になる）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "unicodedata.normalize(\"NFC\", _unemphasize(text))",
+          "new": "unicodedata.normalize(\"NFC\", re.sub(r\"\\*\\*|__\", \"\", text))"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_identifiers_and_code_keep_their_underscores_and_stars"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A33",
+      "title": "60 秒を過ぎた提案を、引かれない限りメモリに残す",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        _prune_props(host[\"now\"]())\n",
+          "new": "        pass\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_expired_proposals_leave_memory_even_without_a_lookup"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A34",
+      "title": "左の端末の一覧・選び口から端末を前に出すときに報告パネルを閉じない（端末がパネルの下で inert のまま）",
+      "edits": [
+        {
+          "file": "ui/app/open_terms.js",
+          "old": "    closeBoss?.();\n",
+          "new": ""
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A35",
+      "title": "名簿が読めない（counts.stopped が null）ときに止まった人を 0 人と言う",
+      "edits": [
+        {
+          "file": "ui/core/boss.js",
+          "old": "  const stoppedCount = count(c.stopped);",
+          "new": "  const stoppedCount = count(c.stopped) ?? stopped.length;"
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A36",
+      "title": "A7 の合否を丸めた率で決める（34.95% を 35% として進む）",
+      "edits": [
+        {
+          "file": "tools/boss_stats.py",
+          "old": "human[\"block\"] / human[\"replies\"] >= PROPOSAL_BLOCK_MIN",
+          "new": "human[\"blockRate\"] >= PROPOSAL_BLOCK_MIN"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalCountsTest.test_the_verdict_uses_the_counts_not_the_rounded_rate"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A37",
+      "title": "報告パネルを開いても、答えた後の自動移動の予約を取り消さない（読んでいる裏で人が替わる）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "    onOpen?.();",
+          "new": ""
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A38",
+      "title": "開いたまま［大きく］の後にロボを押しても、中央の列（報告パネル）を前へ戻さない",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "      if (state.roomWide) setRoomWide(false, { save: false });\n      closeDrawers();\n",
+          "new": "      closeDrawers();\n"
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "Timeout|前に戻らない",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A39",
+      "title": "A7 を --now の時点で数えるのに、基準の時刻より後に書かれた会話も数える",
+      "edits": [
+        {
+          "file": "tools/boss_stats.py",
+          "old": "not start <= info.st_mtime <= now:",
+          "new": "not start <= info.st_mtime:"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalCountsTest.test_conversations_after_the_given_now_are_not_counted"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A40",
+      "title": "見た時刻を後ろへ戻す（別のタブが書いた新しい時刻を古いまとめの時刻で上書きする）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "      if (Number.isFinite(saved) && saved >= v) return;",
+          "new": ""
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "巻き戻した",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A41",
+      "title": "別のタブで報告を開いても（storage の知らせ）未読の点を読み直さない",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "  if (live) window.addEventListener(\"storage\", onStorage);",
+          "new": ""
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "未読の点が消えない",
+      "timeout": 900
+    },
+    {
+      "id": "BOSS2A42",
+      "title": "フォルダの印を最初の人の行の cwd だけで決める（途中で除外のフォルダへ移った会話を読む）",
+      "edits": [
+        {
+          "file": "server/office_timeline.py",
+          "old": "    folders = {folder_id(cwd) for cwd in tail}",
+          "new": "    folders = set()"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReplyTailTest.test_folders_are_the_first_and_the_last_cwd", "tests.test_boss_report.ServerReportTest.test_a_conversation_that_moved_into_an_excluded_folder_is_not_read"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A43",
+      "title": "フォルダの印の 1 つ目だけを除外と比べる（どれか 1 つでも当たれば読まない、を外す）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "any(folder in skip for folder in folders)",
+          "new": "folders[0] in skip"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_excluded_folder_is_matched_by_the_folder_not_the_session_avatar"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A44",
+      "title": "設定のファイルが読めない（権限）ときも「無い」として除外なしで読む",
+      "edits": [
+        {
+          "file": "server/office_server.py",
+          "old": "        text = config_file().read_text(encoding=\"utf-8\")\n    except FileNotFoundError:",
+          "new": "        text = config_file().read_text(encoding=\"utf-8\")\n    except OSError:"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ServerReportTest.test_unreadable_config_file_on_a_real_server_reads_no_reply"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A45",
+      "title": "A7 の数えでボスに読ませないフォルダの返事も読む",
+      "edits": [
+        {
+          "file": "tools/boss_stats.py",
+          "old": "                if skip and (not folders or folders & skip):",
+          "new": "                if False:"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalCountsTest.test_excluded_folders_are_not_read_and_unreadable_config_is_unknown"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A46",
+      "title": "A7 で設定が読めなくても数える（判定できない、の終了 3 にしない）",
+      "edits": [
+        {
+          "file": "tools/boss_stats.py",
+          "old": "    if skip is None:",
+          "new": "    if skip is None and False:"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalCountsTest.test_excluded_folders_are_not_read_and_unreadable_config_is_unknown"]}],
+      "expect": "AssertionError",
+      "timeout": 180
+    },
+    {
+      "id": "BOSS2A47",
+      "title": "設定 report.proposals:false でも返事を読んで提案を返す",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    if not config_view(raw)[\"report\"][\"proposals\"]:",
+          "new": "    if False:"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_proposals_switched_off_read_nothing"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A48",
+      "title": "提案のメモリを会話だけで引く（60 秒の中で次のターンが終わっても前の提案を返す）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    key = (sid, turn)",
+          "new": "    key = (sid, None)"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ReportTest.test_next_turn_reads_again_within_sixty_seconds"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A49",
+      "title": "引用（>）の中のコードの囲みを囲みと見ない（引用の中のコード例の「提案:」を拾う）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "        depth, body = _quote_split(line)",
+          "new": "        depth, body = 0, line"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_fences_inside_quotes_are_fences"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A50",
+      "title": "表示の 1 行の頭の「-」「・」「:」を消す（--dry-run が dry-run になる）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "    text = _plain(text).strip()\n",
+          "new": "    text = _plain(text).strip(\" ・-—:：\")\n"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_leading_signs_of_the_text_are_kept"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A51",
+      "title": "自動移動が動かす瞬間にボスの旗を見ない（送信中に開いた回に裏で人が替わる）",
+      "edits": [
+        {
+          "file": "ui/app/turns.js",
+          "old": "    if (document.documentElement.dataset.bossOpen === \"1\") return;\n",
+          "new": ""
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A52",
+      "title": "描き直しの鍵に行ごとの押した先を入れない（名簿が届いた・消えたで押せる行が変わらない）",
+      "edits": [
+        {
+          "file": "ui/app/boss.js",
+          "old": "Boolean(report), links]);",
+          "new": "Boolean(report)]);"
+        }
+      ],
+      "run": [{"node": ["ui/core/boss.test.js"]}],
+      "expect": "ERR_ASSERTION|AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A53",
+      "title": "入れ子として飛ばした行を走査済みにしない（入れ子の「次の一手:」から新しいまとまりを作る）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": "            base = row[\"indent\"]\n        elif row[\"indent\"] > base:\n            continue",
+          "new": "            base = row[\"indent\"]\n        elif row[\"indent\"] > base:\n            scanned.discard(i)\n            continue"
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_nested_headings_do_not_start_a_new_block"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A54",
+      "title": "下線の太字の見出し（__Suggestions__）を識別子として残す（見出しと読まない）",
+      "edits": [
+        {
+          "file": "server/office_boss.py",
+          "old": " and not _HEAD_WORD.fullmatch(m.group(1))",
+          "new": ""
+        }
+      ],
+      "run": [{"unittest": ["tests.test_boss_report.ProposalTest.test_underscore_bold_headings_read_like_star_bold"]}],
+      "expect": "AssertionError",
+      "timeout": 120
+    },
+    {
+      "id": "BOSS2A55",
+      "title": "報告パネルの上で開いた「新しい会話」のメニューを Esc で閉じない（メニューもパネルも閉じない）",
+      "edits": [
+        {
+          "file": "ui/app/turns.js",
+          "old": "      if (event.key === \"Escape\" && !q(\"#app-new-menu\").hidden) closeNew();\n",
+          "new": ""
+        }
+      ],
+      "run": [{"argv": ["{venv_py}", "tests/app_smoke.py", "--only-boss"], "home": "real"}],
+      "expect": "メニューを Esc で閉じない",
+      "timeout": 900
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+{"type":"turn_context","payload":{"model":"model-1","effort":"low"}}
+{"type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"model-2","reasoning_effort":"high"}}}
+{"type":"turn_context","payload":{"model":null,"effort":"xhigh"}}

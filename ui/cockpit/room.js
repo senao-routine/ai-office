@@ -1,6 +1,6 @@
-// R99: 俯瞰オフィスを整数倍で描く（論理 184×160 → ×2 の 368×320 〜 ×4 の 736×640・既定は ×3 の 552×480）。
+// R99: 俯瞰オフィス（論理 512×288・1440 幅の既定は ×1）。
 // 倍率は呼び手（index.js）が形から ui/core/pxroom.js の roomScale で選んで init の scale・setScale で渡す。
-// ここは受け取った整数倍で塗るだけ（整数でない・範囲外の倍率は受けない＝割合の縮小・非整数のズームをしない掟）。
+// 0.5 刻みの倍率を使い、ドットの境界をバッファの画素に揃える。
 //
 // 役割は 5 つだけ: 生きているか／どこに居るか／呼んでいるか／誰か（個体色）／何が変わったか。
 // **名前も数字も canvas には描かない**（それは DOM の仕事）。tests/cockpit_smoke.py が
@@ -8,7 +8,7 @@
 //
 // 決定論: 位置は ui/core/pxroom.js（roomLayout）、歩き方は ui/core/pxwalk.js（stepWalkers）、
 // コマと頭上の印は ui/core/pxtop.js（topPose・roomMark・topMarkAt）。どれも純関数。
-// ここは「受け取った配置・コマ・印を整数倍で塗る」だけ＝同じ world と同じ t と同じ帳簿なら必ず同じ絵。
+// ここは「受け取った配置・コマ・印を指定倍率で塗る」だけ＝同じ world と同じ t と同じ帳簿なら必ず同じ絵。
 // 時刻は呼び手（index.js が ui/platform/clock.js から取る）が渡す＝ここで時計を読まない。
 //
 // 1 フレームの流れ（draw）:
@@ -36,11 +36,14 @@
 // 約 150 回呼ぶので、(ベンダー, セル, 個体色, 左右) ごとに 1 回だけオフスクリーンへ焼き、以後は drawImage 1 回。
 // 印と足跡のタイルも同じく焼き置き（1 枚 drawImage 1 回）。
 // R102-10: 相対パスで import する（スマホは /u/<BUILD>/cockpit/room.js＝版つきの道で読む。ui/pwa/bootpx.js の冒頭）。
+import { createWaitLabels } from "../hud/wait_labels.js";
 import { DESKS, ERRAND_SPOTS, EVIDENCE_TRAY, FRONT_BANDS, FURNITURE, PICK_RADIUS_PX, ROOM as GRID, ROOM_SCALE_FLOOR,
   ROOM_SCALE_WATCH_MAX, SLOTS, pickNearest, roomLayout, tintHash } from "../core/pxroom.js";
-import { FOOT_CENTER, WALK_SPEED, WALK_STRIDE, posAt, roomFps, stepWalkers } from "../core/pxwalk.js";
+import { FOOT_CENTER, WALK_STRIDE, pointAtDistance, roomFps, stepWalkers, walkDistance } from "../core/pxwalk.js";
 import { GREET_SEC, PHASE_STEPS, TOP_DESK_SIZE, TOP_DESK_TILES, TOP_MARKS, roomMark, screenFrame, thinkDots, topMarkAt,
-  topPose, topPropAt, topVendor, typePace } from "../core/pxtop.js";
+  headTopRow, topBlink, topPose, topPropAt, topVendor, typePace } from "../core/pxtop.js";
+import { robotKind, robotPaint } from "../core/robot.js";
+import { evidenceCheer, MONTH_TILES, projectBadge, projectBadges } from "../core/room_details.js";
 import { lifeTargets } from "../core/life.js";
 import { EVIDENCE_ERRAND, errandTargets, toolClassOf } from "../core/errand.js";
 import { PX_CELLS, PX_CELL_H, PX_CELL_W } from "./cells.js";
@@ -48,19 +51,23 @@ import { PX_TILES } from "./tiles.js";
 import { PALETTE, RAMP, ROOM_LIGHT, SESSION_COLORS, TILE_PALETTE, dimTint } from "./palette.js";
 
 const W = GRID.w, H = GRID.h;
-/** 既定の倍率（3 カラムの ×3・golden cockpit.png）。形ごとの倍率は呼び手が roomScale で選んで渡す */
+/** 既定の倍率（1440 幅の 3 カラムで ×1）。形ごとの倍率は呼び手が roomScale で選んで渡す */
 const DEFAULT_SCALE = GRID.scale;
-/** 受けてよい倍率＝ROOM_SCALE_FLOOR〜WATCH_MAX の整数だけ（roomScale の値域と同じ・×5〜×6 は眺めるモードだけ＝R110-S6）。それ以外では描かない */
-const validScale = (k) => Number.isInteger(k) && k >= ROOM_SCALE_FLOOR && k <= ROOM_SCALE_WATCH_MAX;   // ×1 は PWA の狭い窓だけ（R102-1）
+/** 受けてよい倍率＝ROOM_SCALE_FLOOR〜WATCH_MAX の 0.5 刻み（roomScale の値域と同じ・×2.5〜×3 は眺めるモードだけ＝R110-S6）。それ以外では描かない */
+const validScale = (k) => Number.isFinite(k) && Number.isInteger(k * 2) && k >= ROOM_SCALE_FLOOR && k <= ROOM_SCALE_WATCH_MAX;
+/** R148: 受けてよい端末の画素の比＝ 1〜4（裏の canvas を際限なく大きくしない）。それ以外は 1 として描く */
+const validRatio = (r) => Number.isFinite(r) && r >= 1 && r <= 4;
 
 const ROOM = {
-  base: RAMP.ink[0],
-  floor: RAMP.stone[2], shadow: RAMP.ink[0],
+  base: RAMP.limestone[0],
+  floor: RAMP.limestone[2], shadow: RAMP.limestone[0],
   glowFloor: RAMP.amber[1],
 };
+// Cast shadows take their color from the rug or the glass bay beneath the feet.
+const CAST_SHADE = { sofaSeat: RAMP.cloth[2], meetTable: RAMP.glass[3] };
 const GLASS_PALETTE = {
   ...TILE_PALETTE,
-  e: RAMP.glass[0], f: RAMP.glass[1], g: RAMP.glass[2], h: RAMP.glass[3],
+  e: RAMP.glass[1], f: RAMP.glass[3], g: RAMP.glass[4], h: RAMP.glass[5],
 };
 const MORNING_WINDOW = { ...TILE_PALETTE,
   e: RAMP.dawn[0], f: RAMP.dawn[1], g: RAMP.dawn[2], h: RAMP.dawn[3],
@@ -71,18 +78,23 @@ const EVENING_WINDOW = { ...TILE_PALETTE,
 const NIGHT_WINDOW = { ...TILE_PALETTE,
   e: RAMP.moon[0], f: RAMP.moon[1], g: RAMP.moon[2], h: RAMP.moon[3],
 };
-const WINDOW_PAINTS = { morning: MORNING_WINDOW, day: GLASS_PALETTE, evening: EVENING_WINDOW, night: NIGHT_WINDOW };
+
 const ERROR_PAINT = { ...TILE_PALETTE, r: RAMP.red[1], s: RAMP.red[2], t: RAMP.red[3] };
 const ASSISTANT_PAINT = { ...TILE_PALETTE,
-  e: RAMP.bot[0], f: RAMP.bot[1], g: RAMP.bot[2], h: RAMP.bot[3],
+  e: RAMP.bot[1], f: RAMP.bot[2], g: RAMP.bot[3], h: RAMP.bot[6],
+};
+const DAY_WINDOW = { ...TILE_PALETTE,
+  e: RAMP.sky[0], f: RAMP.sky[2], g: RAMP.sky[1], h: RAMP.sky[3],
 };
 const FLOOR_PALETTE = {
   ...TILE_PALETTE,
-  v: RAMP.stone[1], w: RAMP.stone[2], x: RAMP.stone[3],
+  v: RAMP.limestone[1], w: RAMP.limestone[2], x: RAMP.limestone[3],
 };
+const WINDOW_PAINTS = { morning: MORNING_WINDOW, day: DAY_WINDOW, evening: EVENING_WINDOW, night: NIGHT_WINDOW };
 const PAPER = { ...TILE_PALETTE, y: RAMP.shell[1] };
+const BLOSSOM = { ...TILE_PALETTE, P: RAMP.dusk[2], J: RAMP.dusk[0], y: RAMP.dawn[1] };
 /** 配置表の paint → 凡例の染め方（null は TILE_PALETTE） */
-const PAINTS = { glass: GLASS_PALETTE, paper: PAPER, floor: FLOOR_PALETTE };
+const PAINTS = { sky: DAY_WINDOW, glass: GLASS_PALETTE, paper: PAPER, floor: FLOOR_PALETTE, blossom: BLOSSOM };
 const colorsOf = (f) => PAINTS[f.paint] || TILE_PALETTE;
 /**
  * 呼んでいる印（❗・markCall）だけは確認待ちの色（RAMP.signal）で染める＝台帳・タブ・一覧の ❗（--cp-alert＝signal[2]）と
@@ -90,8 +102,10 @@ const colorsOf = (f) => PAINTS[f.paint] || TILE_PALETTE;
  * ほかの印（⚠ 琥珀・✓ 緑・💬 💭 鋼）はタイルの凡例のまま。
  */
 const CALL_PAINT = { ...TILE_PALETTE, t: RAMP.signal[3], s: RAMP.signal[2] };
-const MARK_COLORS = { call: CALL_PAINT };
+
 const BACK = FURNITURE.filter((f) => f.layer === "back");
+const WINDOWS = BACK.filter((f) => f.tile === "window");
+const WINDOW_X = WINDOWS.map((f) => f.x);
 // 光（給湯台の暖色・卓上灯・点いた画面の照り返し）も表の行が持つ（glow＝行の (x, y) からの相対）。
 // 段が RAMP.amber に無いと fillStyle の代入が黙って無視され、直前の色で塗られる＝読み込み時に落とす。
 for (const f of FURNITURE) {
@@ -119,10 +133,10 @@ const tileSize = (name) => {
  * 職業の机の小物（R110-S2・TOP_DESK_TILES）の左上。天板（机の行 0..4）の右寄り・ロボ（机の x+5..x+16）の右隣・モニタの脚
  *（x+23..x+24）の左。下端は天板の手前から 1 行奥（机の行 3）＝天板の上に載って見える。
  */
-const DESK_PROP_DX = 17;
-const DESK_PROP_BASE = 3;
+const DESK_PROP_DX = 34;
+const DESK_PROP_BASE = 6;
 function deskPropAt(f, h) {
-  return [f.x + DESK_PROP_DX, f.y + DESK_PROP_BASE - h + 1];
+  return [f.x + DESK_PROP_DX, f.y + DESK_PROP_BASE - h + 2];
 }
 
 const BANDS = FRONT_BANDS.map((b) => {
@@ -142,10 +156,10 @@ const BANDS = FRONT_BANDS.map((b) => {
     if (f.tile === "desk") {
       for (const name of ["deskScreen", "deskDocuments", "deskBoard"]) {
         const sz = tileSize(name);
-        if (sz) grow(f.x, f.y + 1 - sz[1], sz[0], sz[1]);
+        if (sz) grow(f.x, f.y + 2 - sz[1], sz[0], sz[1]);
       }
       const sz = tileSize("errorNote");
-      if (sz) grow(f.x + 11, f.y, sz[0], sz[1]);
+      if (sz) grow(f.x + 22, f.y, sz[0], sz[1]);
       // R110-S2: 職業の机の小物（天板の右・ロボとモニタの脚の間）
       for (const [w, h] of Object.values(TOP_DESK_SIZE)) {
         const [x, y] = deskPropAt(f, h);
@@ -177,10 +191,10 @@ const hashTint = (key) => SESSION_COLORS[tintHash(key) % SESSION_COLORS.length];
  * 選択（中央の端末が映しているセッション）の印＝頭上の角かっこの矩形 [x, y, w, h]（人の左上からの論理 px）。
  * design/cockpit.html の選択の印と同じ形。印のタイル（topMarkAt＝セルの横の中央）とは横に重ならない。
  */
-export const SELECT_MARK = Object.freeze([[-2, -3, 3, 1], [-2, -3, 1, 3], [PX_CELL_W - 1, -3, 3, 1], [PX_CELL_W + 1, -3, 1, 3]]
+export const SELECT_MARK = Object.freeze([[-4, -6, 6, 2], [-4, -6, 2, 6], [PX_CELL_W - 2, -6, 6, 2], [PX_CELL_W + 2, -6, 2, 6]]
   .map((r) => Object.freeze(r)));
 /** ホバー（台帳の行に乗っている人）の印＝足元の線 [x, y, w, h]。選択（頭上の角かっこ）と描き分ける。手前の什器より後に描く。 */
-export const HOVER_LINE = Object.freeze([1, PX_CELL_H, PX_CELL_W - 2, 1]);
+export const HOVER_LINE = Object.freeze([2, PX_CELL_H, PX_CELL_W - 4, 2]);
 
 // ── 足跡 ───────────────────────────────────────────────────────────
 /**
@@ -193,7 +207,7 @@ export const PRINTS_PER_WALKER = 3;
 export const PRINTS_MAX = 30;
 
 /**
- * 歩いている人の直近の足跡（footstep タイル 2×2）の左上（論理 px・整数）。**純関数**。
+ * 歩いている人の直近の足跡（footstep タイル 4×4）の左上（論理 px・整数）。**純関数**。
  * 足跡は経路の上の固定の距離（PRINT_STEP の倍数）に置く＝人が進んでも床の上で滑らない。足元から 1 歩（PRINT_STEP）以上
  * 後ろの直近 n 個（新しい順）。左右の足を交互に: 縦に歩く（N・S）ときは横に、横に歩く（E・W）ときは縦に振る。
  * @param {Array<[number, number]>} path 帳簿の記録の経路（左上の折れ線・pxwalk.planPath の戻り値）
@@ -205,14 +219,14 @@ export const PRINTS_MAX = 30;
 export function footprints(path, t0, t, n = PRINTS_PER_WALKER) {
   if (!Array.isArray(path) || path.length < 2 || !Number.isFinite(t0) || !Number.isFinite(t) || !(t >= t0)) return [];
   // 進んだ距離の丸めは pxwalk.posAt と同じ（描画の刻みの浮動小数の誤差で 1 歩手前に落ちない）
-  const dist = Math.round((t - t0) * WALK_SPEED * 1e6) / 1e6;
+  const dist = walkDistance(path, t0, t);
   const out = [];
   for (let k = Math.floor(dist / PRINT_STEP) - 1; k >= 0 && out.length < n; k -= 1) {
-    const p = posAt(path, 0, k * PRINT_STEP, 1);             // 経路の上の距離 k×PRINT_STEP の点
+    const p = pointAtDistance(path, k * PRINT_STEP);             // 経路の上の距離 k×PRINT_STEP の点
     if (!p || p.done) continue;
     const cx = p.x + FOOT_CENTER[0], cy = p.y + FOOT_CENTER[1];
     const side = k % 2;
-    out.push(p.dir === "N" || p.dir === "S" ? [side ? cx + 1 : cx - 3, cy - 1] : [cx - 1, side ? cy - 2 : cy - 1]);
+    out.push(p.dir === "N" || p.dir === "S" ? [side ? cx + 2 : cx - 6, cy - 2] : [cx - 2, side ? cy - 4 : cy - 2]);
   }
   return out;
 }
@@ -266,74 +280,153 @@ export function trayPapers(prev, drawn, book, t) {
  * 同じ文字グリッドを材質のランプで染める。形ごとの新色は作らない。無い・壊れたタイルは false（何も塗らない）。
  * flip で左右を鏡に（職業の小道具を左へ歩く人＝W の鏡のロボに合わせる）。鏡の軸はタイルの幅（いちばん長い行）。
  */
-function tile(ctx, S, rows, x, y, colors = TILE_PALETTE, flip = false) {
+// Round both edges on the backing store. Adjacent dots share one edge even at half steps.
+function fillDot(ctx, x, y, scale, w = 1, h = 1) {
+  const left = Math.round(x * scale), top = Math.round(y * scale);
+  ctx.fillRect(left, top, Math.round((x + w) * scale) - left, Math.round((y + h) * scale) - top);
+}
+
+function tile(ctx, S, rows, x, y, colors = TILE_PALETTE, flip = false, shadow = colors.u, fabric = null) {
   if (!Array.isArray(rows)) return false;
   const w = flip ? Math.max(0, ...rows.map((r) => String(r).length)) : 0;
   for (let ry = 0; ry < rows.length; ry += 1) {
     const row = String(rows[ry]);
     for (let rx = 0; rx < row.length; rx += 1) {
-      const c = colors[row[rx]];
+      const ch = row[rx];
+      const c = fabric && ch === "k" ? fabric : ch === "u" ? shadow : colors[ch];
       if (!c) continue;
       ctx.fillStyle = c;
-      ctx.fillRect((x + (flip ? w - 1 - rx : rx)) * S, (y + ry) * S, S, S);
+      fillDot(ctx, x + (flip ? w - 1 - rx : rx), y + ry, S);
     }
   }
   return true;
 }
 
-/** 1 体（12×16）を塗る。`a` は個体色、`c` はその暗いほう、他は PALETTE。flip で左右を鏡に。 */
-function blit(ctx, S, rows, x, y, tint, flip = false) {
+/** 1 体（24×32）を塗る。`a` は個体色、`c` はその暗いほう、他は PALETTE。flip で左右を鏡に。 */
+function blit(ctx, S, rows, x, y, tint, flip, shell) {
   const dim = dimTint(tint);
   for (let ry = 0; ry < rows.length; ry += 1) {
     const row = rows[ry];
     for (let rx = 0; rx < row.length; rx += 1) {
       const ch = row[rx];
       if (ch === ".") continue;
-      const c = ch === "a" ? tint : ch === "c" ? dim : PALETTE[ch];
+      const c = ch === "a" ? (shell ? RAMP.shell[3] : tint) : ch === "c" ? dim
+        : shell && (ch === "s" || ch === "b") ? shell : PALETTE[ch];
       if (!c) continue;
       ctx.fillStyle = c;
-      ctx.fillRect((x + (flip ? row.length - 1 - rx : rx)) * S, (y + ry) * S, S, S);
+      fillDot(ctx, x + (flip ? row.length - 1 - rx : rx), y + ry, S);
+    }
+  }
+}
+
+// Each window projects two panes. The unlit gap between them is the mullion.
+const PROJECTION = {
+  morning: { top: 80, depth: 42, shift: 48 },
+  day: { top: 68, depth: 28, shift: 16 },
+  evening: { top: 96, depth: 46, shift: 76 },
+  night: { top: 76, depth: 22, shift: 26 },
+};
+
+function paintInterior(ctx, R, stage, windows, width, height) {
+  const light = ROOM_LIGHT[stage];
+  // Waiting bays: pale stone border. Reception: warm inset with brass corners.
+  R(316, 150, 186, 80, RAMP.limestone[1]);
+  R(318, 152, 182, 76, RAMP.wallLight[1]);
+  R(320, 190, 178, 2, RAMP.limestone[1]);
+  R(8, 228, 132, 54, RAMP.shell[2]);
+  R(10, 230, 128, 50, RAMP.shell[3]);
+  for (const x of [12, 122]) {
+    R(x, 232, 14, 2, RAMP.shell[2]);
+    R(x, 276, 14, 2, RAMP.shell[2]);
+  }
+
+  const { top, depth, shift } = PROJECTION[stage];
+  ctx.globalAlpha = light.alpha;
+  for (const x of windows) {
+    for (let dy = 0; dy < depth; dy += 2) {
+      const dx = Math.round(shift * dy / depth);
+      R(x + 2 + dx, top + dy, 22, 2, light.beam);
+      R(x + 28 + dx, top + dy, 22, 2, light.beam);
+    }
+  }
+  ctx.globalAlpha = 1;
+  R(0, 30, 6, height - 30, ROOM.base);
+  R(width - 6, 30, 6, height - 30, ROOM.base);
+  R(6, height - 6, width - 12, 6, ROOM.base);
+  R(0, 0, width, 30, RAMP.wallLight[2]);
+  R(0, 0, width, 2, RAMP.wallLight[3]);
+  R(0, 16, width, 2, RAMP.wallLight[3]);
+  R(0, 18, width, 9, RAMP.wallLight[0]);
+  for (let x = 6; x < width - 8; x += 30) {
+    R(x, 20, 24, 5, RAMP.wallLight[1]);
+  }
+  R(0, 27, width, 2, RAMP.wallLight[3]);
+  R(0, 29, width, 3, ROOM.base);
+  for (const x of windows) {
+    R(x - 2, 0, 56, 24, light.wallLit);
+    R(x + 2, 24, 50, 3, light.wall);
+  }
+}
+
+function paintSky(R, x, y, index, stage) {
+  const sky = WINDOW_PAINTS[stage];
+  if (stage === "night") {
+    // The crescent appears once across the windows.
+    if (index === 2) {
+      R(x + 32, y + 4, 4, 2, RAMP.shell[2]);
+      R(x + 30, y + 6, 4, 4, RAMP.shell[3]);
+      R(x + 32, y + 10, 6, 2, RAMP.shell[2]);
+      R(x + 36, y + 9, 3, 2, RAMP.shell[2]);
+    }
+    R(x + 18 - 3 * index, y + 6 + 2 * index, 2, 2, RAMP.shell[2]);
+    R(x + 46 - 2 * index, y + 4 + 2 * index, 1, 1, RAMP.sky[3]);
+  } else if (stage === "evening") {
+    // A horizontal afterglow sits below the mauve sky, clear of the frames.
+    for (const dx of [2, 28]) {
+      R(x + dx, y + 8, 22, 2, RAMP.dusk[1]);
+      R(x + dx, y + 10, 22, 3, RAMP.dusk[3]);
+    }
+    if (index === 2) {
+      R(x + 32, y + 6, 7, 2, RAMP.dawn[3]);
+      R(x + 30, y + 8, 11, 4, RAMP.dawn[3]);
+    }
+  } else {
+    const left = x + [4, 31, 12, 32, 8][index];
+    const top = y + [5, 8, 3, 5, 6][index];
+    R(left + 3, top, 5, 2, sky.h);
+    R(left, top + 2, 12, 2, sky.h);
+    if (stage === "morning" && index === 0) {
+      R(x + 36, y + 9, 6, 2, RAMP.dawn[3]);
+      R(x + 34, y + 11, 10, 3, RAMP.dawn[3]);
     }
   }
 }
 
 /** 人の後ろに来るもの。壁・床・光・奥の什器（扉・会議室の開口つきガラスも表から）・空席の椅子。光の段が変わると焼き直す。 */
-function paintBack(ctx, S, missing, stage) {
-  const light = ROOM_LIGHT[stage];
-  const R = (x, y, w, h, c) => { ctx.fillStyle = c; ctx.fillRect(x * S, y * S, w * S, h * S); };
+function paintBack(ctx, S, missing, stage, month) {
+  const R = (x, y, w, h, c) => { ctx.fillStyle = c; fillDot(ctx, x, y, S, w, h); };
   const T = (name, x, y, colors) => { if (!tile(ctx, S, PX_TILES[name], x, y, colors)) missing(name); };
 
   R(0, 0, W, H, ROOM.floor);
   // 継ぎ目を半枚ずらす。床の模様より、人と家具の輪郭を先に読める密度にする。
-  for (let y = 16, row = 0; y < H; y += 12, row += 1) {
-    for (let x = row % 2 ? -12 : 0; x < W; x += 24) T("floor", x, y, FLOOR_PALETTE);
+  for (let y = 32, row = 0; y < H; y += 24, row += 1) {
+    for (let x = row % 2 ? -24 : 0; x < W; x += 48) T("floor", x, y, FLOOR_PALETTE);
   }
-  R(0, 15, 3, H - 15, RAMP.stone[0]);
-  R(181, 15, 3, H - 15, RAMP.stone[0]);
-  R(3, 157, 178, 3, RAMP.stone[0]);
-
-  // 窓から左上→右下へ伸びる冷たい光。ぼかしを使わず整数の段で切る。
-  ctx.globalAlpha = light.alpha;
-  for (const x of [8, 38, 68]) {
-    for (let k = 0; k < 8; k += 1) {
-      R(x + k * 3, 15 + k * 6, 22, 6, light.beam);
-      R(x + k * 3 + 10, 15 + k * 6, 1, 6, light.beamShade);
-    }
-  }
-  ctx.globalAlpha = 1;
-
-  // 右の通路は縁の 1px だけ。塗り潰した帯で部屋を分断しない。
-  R(135, 43, 1, 84, RAMP.stone[1]);
-  R(8, 128, 164, 1, RAMP.stone[1]);
-  R(0, 0, W, 15, light.wall);
-  R(0, 0, W, 1, light.wallLit);
-  R(0, 14, W, 2, ROOM.base);
+  paintInterior(ctx, R, stage, WINDOW_X, W, H);
 
   // 家具（窓・時計・掲示板・扉・ソファ・ガラス・植物・ラック・ボード・給湯・空席の椅子）は配置表の順に。
   // 光（給湯台の床の暖色）は行のタイルの直前＝台そのものの上には乗らない。
   for (const f of BACK) {
+    if (f.tile === "chair") R(f.x + 4, f.y + 17, 17, 3, RAMP.limestone[1]);
     if (f.glow) paintGlow(ctx, S, f);
     T(f.tile, f.x, f.y, f.tile === "window" ? WINDOW_PAINTS[stage] : colorsOf(f));
+    if (f.id === "plantAisle" && month) {
+      // Beside the planter, above the plant walk destination and clear of the benches.
+      R(f.x - 18, f.y + 23, 16, 2, RAMP.limestone[1]);
+      const paint = month === 2 || month === 3 ? BLOSSOM : month === 6 || month === 7 ? GLASS_PALETTE : undefined;
+      T(MONTH_TILES[month - 1], f.x - 22, f.y, paint);
+    }
+    if (f.tile === "window") paintSky(R, f.x, f.y, WINDOWS.indexOf(f), stage);
   }
 }
 
@@ -349,7 +442,7 @@ function paintLight(ctx, S, fill, occupied) {
     ctx.globalAlpha = 0.10 + (2 - Math.floor(i / GRID.desk.cols)) * 0.025;
     ctx.fillStyle = ROOM.glowFloor;
     for (let k = 0; k < 3; k += 1) {
-      fill((d.x + 15 + k * 2) * S, (d.y + 12 + k * 2) * S, (17 - k * 4) * S, 2 * S);
+      fill((d.x + 30 + k * 4) * S, (d.y + 24 + k * 4) * S, (34 - k * 8) * S, 4 * S);
     }
   }
   ctx.globalAlpha = 1;
@@ -360,7 +453,9 @@ const deskPropOf = (a) => (a && Object.hasOwn(TOP_DESK_TILES, String(a.prop)) ? 
 
 /** 手前の什器の段 1 つを焼き先へ塗る（(ox, oy) は焼き先の左上の論理 px）。上半身 11px を残し、腰から下だけを隠す。 */
 function paintBand(ctx, S, band, occupied, decor, ox, oy, missing) {
-  const T = (name, x, y, colors) => { if (!tile(ctx, S, PX_TILES[name], x - ox, y - oy, colors)) missing(name); };
+  const T = (name, x, y, colors, fabric) => {
+    if (!tile(ctx, S, PX_TILES[name], x - ox, y - oy, colors, false, undefined, fabric)) missing(name);
+  };
   for (const f of band.rows) {
     // 分類できた仕事は既存の小物と差し替える。分類の無い机・空席は元のまま。
     if (decor.get(f.seat)?.deskWork && f.on === `desk${f.seat}` && !f.lit) continue;
@@ -369,21 +464,26 @@ function paintBand(ctx, S, band, occupied, decor, ox, oy, missing) {
     //（消えた画面は光らない）。タイルの直前＝机の後・モニタの前（先に置くと天板に隠れる）。
     if (f.glow && (!f.lit || lit)) paintGlow(ctx, S, f, ox, oy);
     const name = lit ? f.lit : f.tile;
-    if (!tile(ctx, S, PX_TILES[name], f.x - ox, f.y - oy, colorsOf(f))) missing(name);
+    if (!tile(ctx, S, PX_TILES[name], f.x - ox, f.y - oy, colorsOf(f), false, CAST_SHADE[name])) missing(name);
   }
   for (const f of band.rows) {
     if (f.tile !== "desk") continue;
     const item = decor.get(f.seat);
-    if (item?.deskWork === "implementation") T("deskScreen", f.x, f.y - 5);
-    else if (item?.deskWork === "research") T("deskDocuments", f.x, f.y - 4);
-    else if (item?.deskWork === "planning") T("deskBoard", f.x, f.y - 6);
+    if (item?.deskWork === "implementation") T("deskScreen", f.x, f.y - 10);
+    else if (item?.deskWork === "research") T("deskDocuments", f.x, f.y - 8);
+    else if (item?.deskWork === "planning") T("deskBoard", f.x, f.y - 12);
     // R110-S2: 職業の机の小物（動画＝タイムライン・書く人と文字起こし＝紙の束・デザイン＝パレット）。止め絵にも出す（職業は事実）
     const prop = deskPropOf(item);
     if (prop) {
       const [x, y] = deskPropAt(f, TOP_DESK_SIZE[prop][1]);
       T(prop, x, y);
     }
-    if (item?.errorNote) T("errorNote", f.x + 11, f.y, ERROR_PAINT);
+    if (item) {
+      T("projectFlag", f.x + 50, f.y, undefined, item.tint);
+      T(item.badge, f.x + 51, f.y + 1);
+    }
+    if (item?.coffee && !item.existingMug) T("mug", f.x + item.mugX, f.y + item.mugY);
+    if (item?.errorNote) T("errorNote", f.x + 22, f.y, ERROR_PAINT);
   }
 }
 
@@ -424,6 +524,14 @@ function offscreen(w, h) {
   return [c, x];
 }
 
+// Use the room sprite itself for the anonymous postcard portrait.
+export function robotPortrait(kind, tint) {
+  const rows = PX_CELLS[topVendor(kind)].idle0.slice(0, kind === "bot" ? 18 : 17);
+  const [canvas, ctx] = offscreen(PX_CELL_W, rows.length);
+  blit(ctx, 1, rows, 0, 0, tint, false, null);
+  return canvas;
+}
+
 const emptyMarks = () => Object.fromEntries(TOP_MARKS.map((m) => [m, 0]));
 
 /**
@@ -436,28 +544,53 @@ const emptyMarks = () => Object.fromEntries(TOP_MARKS.map((m) => [m, 0]));
  *             他の人の席が動かない）。固定時刻のページは false＝同じ world なら必ず同じ配置（golden）
  *   colorOf   (projectKey) => 色。index.js が tintIndex で衝突を解いた 1 本を渡す（タブ・一覧と同じ色）。
  *             退場中の人には引かない（台帳から落ちたキーはハッシュの剰余に戻る）＝その人の直近の色で描く
- *   scale     倍率（ROOM_SCALE_FLOOR〜MAX の整数・index.js が roomScale で形から選ぶ・×1 は PWA だけ）。無い・整数でない・範囲外は
- *             既定の ROOM.scale（×3）。後から替えるのは setScale（焼き置きだけ作り直し、帳簿は持ち越す）
+ *   scale     倍率（ROOM_SCALE_FLOOR〜WATCH_MAX の 0.5 刻み・index.js が roomScale で形から選ぶ）。無い・整数でない・範囲外は
+ *             既定の ROOM.scale（×1）。後から替えるのは setScale（焼き置きだけ作り直し、帳簿は持ち越す）
  * 非表示のタブ（document.hidden）の間は draw が何もしない（下の draw の冒頭）。
  */
-export function init({ host, frozen = () => false, keepPrev = true, colorOf = hashTint, scale, life = true } = {}) {
-  let S = validScale(scale) ? scale : DEFAULT_SCALE;
+export function init({ host, frozen = () => false, keepPrev = true, colorOf = hashTint, badgeOf = null, colorMode = "vendor", scale, life = true, waitLabels = false, pixelRatio = 1 } = {}) {
+  // R148: K＝画面の上の倍率（CSS px / 論理ドット・呼び手が roomScale で選ぶ）・ratio＝端末の画素の比（呼び手が渡す・既定 1）・
+  // S＝裏の倍率（裏の画素 / 論理ドット＝K×ratio）。描く所は S だけを見る。比 2 の画面の ×1.5 は S＝3＝ 1 ドットがちょうど 3 画素
+  // （裏を CSS の大きさのままにすると、ブラウザが 2 倍に引き伸ばして 4・2 画素の不ぞろいになる）。比 1 では S＝K＝今までと同じ絵。
+  let K = validScale(scale) ? scale : DEFAULT_SCALE;
+  let ratio = validRatio(pixelRatio) ? pixelRatio : 1;
+  let S = K * ratio;
   const canvas = document.createElement("canvas");
   canvas.className = "cproom";
-  canvas.width = W * S;
-  canvas.height = H * S;
+  /** 裏の大きさと、比が 1 でない時だけ CSS の大きさ（比 1 は今までどおり裏＝CSS・明るい画面とスマホは呼び手が CSS の大きさを決める） */
+  let styled = false;   // 比 1 の間は style に 1 度も触らない（今までと同じ道）。比を 1 に戻した時だけ消す
+  const sizeCanvas = () => {
+    canvas.width = Math.round(W * S);
+    canvas.height = Math.round(H * S);
+    if (ratio === 1 && !styled) return;
+    canvas.style.width = ratio === 1 ? "" : `${W * K}px`;
+    canvas.style.height = ratio === 1 ? "" : `${H * K}px`;
+    styled = ratio !== 1;
+  };
+  sizeCanvas();
   canvas.setAttribute("aria-hidden", "true");   // 情報は DOM（台帳・一覧）が持つ
   host.append(canvas);
+  const labels = waitLabels ? createWaitLabels(host, canvas, W) : null;
+  let language = "ja";
   const ctx = canvas.getContext("2d");
   ctx.imageSmoothingEnabled = false;
+  // 画面の上の 1 論理 px の CSS px。コックピットは canvas を実寸（W×S）で置く＝S と同じ。R135: Mac の明るい画面とスマホは
+  // 窓を埋める非整数倍（ui/core/pxroom.js の roomFit）で canvas を CSS で拡大する＝描いた矩形の幅から読む（幅が無い間は S）。
+  const cssScale = (r) => (r && r.width > 0 ? r.width / W : K);
 
   // メインの canvas へ塗る口はこの 2 つだけ＝stats().drawCalls は推定でなく実際に呼んだ数
   //（tests/cockpit_smoke.py が CanvasRenderingContext2D を外から包んで同じ数になるかを見る）。
   // layers は同じ口で控える「何をどの順で塗ったか」（debug・tests/cockpit_room.test.mjs の重なり順の門）。
   let calls = 0;
   let layers = [];
-  const fill = (x, y, w, h) => { calls += 1; ctx.fillRect(x, y, w, h); };
-  const put = (img, x, y, what) => { calls += 1; ctx.drawImage(img, x, y); if (what) layers.push(what); };
+  // R148: どちらも裏の画素の境へ丸めてから塗る（裏の倍率が 1.5 の時、奇数の論理座標は 0.5 画素に乗る＝そのまま塗ると
+  // 縁がにじむ・貼ると絵がぼける）。裏の倍率が整数なら丸めは何もしない＝絵は変わらない。
+  const fill = (x, y, w, h) => {
+    calls += 1;
+    const left = Math.round(x), top = Math.round(y);
+    ctx.fillRect(left, top, Math.round(x + w) - left, Math.round(y + h) - top);
+  };
+  const put = (img, x, y, what) => { calls += 1; ctx.drawImage(img, Math.round(x), Math.round(y)); if (what) layers.push(what); };
 
   // 描けなかったタイル（生成物に無い名前）。黙って代用せず数える（累計）。
   let missingTiles = 0;
@@ -467,10 +600,11 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
   let bg = null;
   let bgBakes = 0;
   let lightStage = "day";
+  let month = 0;
   const bakeBack = () => {
     let x;
     [bg, x] = offscreen(canvas.width, canvas.height);
-    paintBack(x, S, missTile, lightStage);
+    paintBack(x, S, missTile, lightStage, month);
     bgBakes += 1;
   };
   // 手前の什器は在席・小物・赤い紙か倍率が変わったときだけ焼き直す（数えるのは焼き直しの回数）。
@@ -483,8 +617,7 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
   let spriteBakes = 0;
   /** 今の倍率 S で焼き置きの器を用意する（背景を焼き・段の器を作り・スプライトを捨てる）。init と setScale だけが呼ぶ */
   const bakeScale = () => {
-    canvas.width = W * S;
-    canvas.height = H * S;
+    sizeCanvas();
     ctx.imageSmoothingEnabled = false;   // canvas の寸法を替えると 2D の状態が既定（true）に戻る
     bg = null;                           // 背景は最初の draw で焼く（init の時点では光の段が分からない＝昼で焼いて朝・夕・夜に焼き直していた）
     bandCanvases = BANDS.map((b) => (b.box ? offscreen(b.box[2] * S, b.box[3] * S) : null));
@@ -496,7 +629,7 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
   const bakeFront = (occupied, decor) => {
     const key = [...occupied].sort((a, b) => a - b).join(",") + ";"
       + [...decor].sort(([a], [b]) => a - b)
-        .map(([seat, d]) => `${seat}:${d.deskWork || ""}:${d.errorNote ? 1 : 0}:${deskPropOf(d) || ""}`).join(",");
+        .map(([seat, d]) => `${seat}:${d.deskWork || ""}:${d.errorNote ? 1 : 0}:${deskPropOf(d) || ""}:${d.tint}:${d.badge}:${d.coffee ? 1 : 0}`).join(",");
     if (key === fgKey) return;
     fgKey = key;
     fgBakes += 1;
@@ -508,16 +641,41 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
     });
   };
 
-  // ロボは (ベンダー, セル, 個体色, 左右) ごとに 1 回だけ焼く。種類は 3 × 24 × 色 9 ×（左右は歩行 E の 4 コマだけ）で頭打ち
-  //（ベンダーは topVendor が 3 つに畳み、セルは topPose が TOP_CELLS から、色は SESSION_COLORS から＝外から来る文字列で増えない）。
+  // ロボの焼き置きはベンダー・コマ・個体色・左右・まばたきで分ける。
   // 不透明なドットを整数座標へ等倍で貼るので、fillRect で直接塗った絵とビット一致する。
-  const spriteOf = (vendor, cell, rows, tint, flip) => {
-    const key = `${vendor}|${cell}|${tint}|${flip ? 1 : 0}`;
+  const spriteOf = (vendor, cell, rows, paint, flip, blink, badge) => {
+    const { tint, shell, lights } = paint;
+    const key = `${vendor}|${cell}|${tint}|${shell}|${lights}|${flip ? 1 : 0}|${blink ? 1 : 0}|${badge || ""}`;
     let c = sprites.get(key);
     if (!c) {
       let x;
       [c, x] = offscreen(PX_CELL_W * S, PX_CELL_H * S);
-      blit(x, S, rows, 0, 0, tint, flip);
+      blit(x, S, rows, 0, 0, tint, flip, shell);
+      if (lights) {
+        const y = headTopRow(rows, 2) + 1, width = 4 * lights - 2;
+        const profile = cell.startsWith("walkE") ? (flip ? -1 : 1) : 0;
+        const left = (PX_CELL_W - width) / 2 + profile;
+        x.fillStyle = PALETTE.o;
+        fillDot(x, left, y, S, width, 2);
+        x.fillStyle = RAMP.amber[3];
+        for (let i = 0; i < lights; i++) fillDot(x, left + 4 * i, y, S, 2, 2);
+      }
+      if (blink) {
+        // 左上の光点から各目の幅を読む。正面の目が二つ並ぶ行だけに上まぶたを重ねる。
+        const brow = rows.findIndex((row) => /wa+.*wa+/.test(row));
+        if (brow >= 0) {
+          x.fillStyle = PALETTE.o;
+          for (const eye of rows[brow].matchAll(/wa+/g)) {
+            fillDot(x, eye.index, brow, S, eye[0].length, 2);
+          }
+        }
+      }
+      if (badge) {
+        const plateY = cell.startsWith("rest") ? 22 : 20;
+        x.fillStyle = dimTint(tint);
+        fillDot(x, 8, plateY, S, 8, 5);
+        tile(x, S, PX_TILES[badge], 9, plateY);
+      }
       sprites.set(key, c);
       spriteBakes += 1;
     }
@@ -525,21 +683,21 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
   };
   // 印・足跡・小道具・紙のタイルも焼き置き（無いタイルは null＝描かずに数える）。flip＝左右の鏡（小道具の W 向き）。
   // 凡例の色は既定値でだけ受ける（design/check.py の門: TILE_PALETTE を関数へ渡さない）＝鏡は propSprite の口から
-  const bakeTile = (name, flip, colors = TILE_PALETTE) => {
-    const key = `${name}|${colors === CALL_PAINT ? "call" : colors === ASSISTANT_PAINT ? "assistant" : ""}|${flip ? 1 : 0}`;
+  const bakeTile = (name, flip, colors = TILE_PALETTE, copies = 1, fabric = null) => {
+    const key = `${name}|${colors === CALL_PAINT ? "call" : colors === ASSISTANT_PAINT ? "assistant" : fabric || ""}|${flip ? 1 : 0}|${copies}`;
     if (tileSprites.has(key)) return tileSprites.get(key);
     const sz = tileSize(name);
     let c = null;
     if (sz) {
       let x;
-      [c, x] = offscreen(sz[0] * S, sz[1] * S);
-      tile(x, S, PX_TILES[name], 0, 0, colors, flip);
+      [c, x] = offscreen((sz[0] * copies + 2 * (copies - 1)) * S, sz[1] * S);
+      for (let i = 0; i < copies; i += 1) tile(x, S, PX_TILES[name], i * (sz[0] + 2), 0, colors, flip, undefined, fabric);
       spriteBakes += 1;
     }
     tileSprites.set(key, c);
     return c;
   };
-  const tileSprite = (name, colors = TILE_PALETTE) => bakeTile(name, false, colors);
+  const tileSprite = (name, colors = TILE_PALETTE, copies = 1, fabric = null) => bakeTile(name, false, colors, copies, fabric);
   /** 職業の小道具（凡例の色のまま・W は鏡） */
   const propSprite = (name, flip) => bakeTile(name, flip === true);
   // 机の画面の模様（R99-P4-L3・R110-S5）: 種類 → 送りの 2 コマ（screenFrame の 1・2）の [タイル名, 焼き置き]。
@@ -564,6 +722,8 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
   let hover = null;              // {key} プロジェクト全員 / {session} 1 体
   let selected = null;           // 中央の端末が映しているセッション（角かっこ）
   // 挨拶（タップ・クリックの手応え）: 人の key → 始めた t（null＝次の live の描画の t で刻む）。入力起点＝固定時刻・停止中は受けない
+  let cheers = new Map();
+  let badges = new Map();
   let greets = new Map();
   let greeting = 0;              // 直近のフレームで挨拶を描いた人数
   let away = 0;                  // 直近のフレームで散歩先へ向かった・立っている人数（ui/core/life.js）
@@ -616,18 +776,19 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
     // 影は右下へ。立っている物は必ず影を落とす（無いと床に貼り付いて見える）。
     ctx.fillStyle = ROOM.shadow;
     ctx.globalAlpha = 0.55;
-    fill((d.x + 3) * S, (d.y + PX_CELL_H) * S, 8 * S, S);
+    fill((d.x + 6) * S, (d.y + PX_CELL_H) * S, 16 * S, 4 * S);
     ctx.globalAlpha = 1;
     // 挨拶の跳ねと歩き出す前の立ち上がり（pose.lift）は描く y だけ＝当たり・名札・足元・drawn の x,y は動かさない（影も床に残す）
     const lift = Number.isInteger(p.pose.lift) ? p.pose.lift : 0;
-    put(spriteOf(p.vendor, p.pose.cell, p.rows, p.tint, p.pose.mirror), d.x * S, (d.y - lift) * S, `person:${d.key}`);
+    put(spriteOf(p.vendor, p.pose.cell, p.rows, p.paint, p.pose.mirror, p.blink, p.chest), (d.x + (p.pose.sway || 0)) * S, (d.y - lift) * S, `person:${d.key}`);
     // 職業の小道具（R110-S2・頭か胸に重ねる別タイル）: ロボのすぐ後・同じ lift・W は鏡。止め絵にも出す（「誰か」は事実）。
     // 退場中の人は propAt が null（助手と同じく貼らない）
     if (p.propAt) {
       const img = propSprite(p.propAt.tile, p.propAt.flip);
       if (!img) missTile();
       else {
-        put(img, p.propAt.x * S, p.propAt.y * S, `prop:${d.key}`);
+        const collar = p.chest && p.propAt.tile === "propBowtie" ? 4 : 0;
+        put(img, p.propAt.x * S, (p.propAt.y - collar) * S, `prop:${d.key}`);
         propsDrawn += 1;
       }
     }
@@ -635,8 +796,8 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
       const img = tileSprite("assistant", ASSISTANT_PAINT);
       if (!img) missTile();
       else {
-        // 12×16 の本人の両脇。会議室や歩行中も本人に付いていく静止した小さなセル。
-        const offsets = [[PX_CELL_W, 2], [PX_CELL_W, 9], [-5, 9]];   // 5×7 の助手: 右に上下 2 体・左に 1 体（本人の胴に重ねない）
+        // 24×32 の本人の両脇。会議室や歩行中も本人に付いていく静止した小さなセル。
+        const offsets = [[PX_CELL_W, 4], [PX_CELL_W, 18], [-10, 18]];   // 5×7 の助手: 右に上下 2 体・左に 1 体（本人の胴に重ねない）
         for (let i = 0; i < d.assistants; i += 1) {
           const [dx, dy] = offsets[i];
           put(img, (d.x + dx) * S, (d.y + dy) * S, `assistant:${d.key}:${i}`);
@@ -645,20 +806,20 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
       }
     }
     drawn.push(Object.freeze({ key: d.key, id: d.id, session: d.session, projectKey: d.projectKey, x: d.x, y: d.y,
-      zone: d.zone, want: d.want, seat: d.seat, state: d.state, attention: d.attention, vendor: p.vendor,
-      prop: d.prop ?? "generic", errand: typeof d.errand === "string" ? d.errand : null,
-      cell: p.pose.cell, flip: p.pose.mirror, kind: p.pose.kind, mark: p.mark, tint: p.tint, lift,
+      zone: d.zone, want: d.want, wait: d.wait, markTop: p.at?.y, slot: d.slot, seat: d.seat, state: d.state, attention: d.attention, vendor: p.vendor,
+      robotKind: p.robotKind, prop: d.prop ?? "generic", errand: typeof d.errand === "string" ? d.errand : null,
+      cell: p.pose.cell, flip: p.pose.mirror, blink: p.blink, sway: p.pose.sway || 0, kind: p.pose.kind, mark: p.mark, tint: p.tint, lift,
       // 立ち上がりの間（歩き出す直前）も歩く人に数える（stats().walking と同じ＝今から動く人をクリックの的にしない）
       walking: Boolean(d.walk) || d.lift > 0, rising: d.lift > 0, entering: d.entering === true, leaving: d.leaving === true }));
     if (!d.leaving) last.set(d.session || d.id, d);
   }
 
   /**
-   * 1 フレーム描く。戻り値は部屋に置いた人数（フッターの「席 n/9・受付 m」の材料）。
+   * 1 フレーム描く。戻り値は部屋に置いた人数（フッターの「机 n/12・待機 m・受付 k」の材料）。
    * **同じ t で呼び直してよい**（新しいデータ・ホバー・選択の描き直し）＝前の t の帳簿から計算し直すので結果は冪等。
    * @param {object} opts { replay: 再生（ダイジェスト）の world か, lightStage: platform が決めた朝・昼・夕・夜 }
    */
-  function draw(world, board, t = 0, { replay = false, lightStage: requestedStage = "day" } = {}) {
+  function draw(world, board, t = 0, { replay = false, lightStage: requestedStage = "day", month: requestedMonth = 0, coffee = false } = {}) {
     // 非表示のタブでは描かない（帳簿・記録・個体色・累計のどれも進めない＝隠れている間は t が進まない扱い）。
     // 戻った最初の描画は、帳簿の古さの門（pxwalk WALK_STALE_SEC・pxtop MARK_STALE_SEC）が「初めて見た」と同じに扱う
     //＝隠れていた間の入場・報告を、戻った瞬間に扉からの歩行や ✓ で遅れて演じない。持ち主はここだけ（index.js は見ない）。
@@ -669,10 +830,14 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
     calls = 0;
     layers = [];
     const nextStage = Object.hasOwn(ROOM_LIGHT, requestedStage) ? requestedStage : "day";
-    if (!bg || nextStage !== lightStage) { lightStage = nextStage; bakeBack(); }
+    const nextMonth = !replay && Number.isInteger(requestedMonth) && MONTH_TILES[requestedMonth - 1] ? requestedMonth : 0;
+    if (!bg || nextStage !== lightStage || month !== nextMonth) {
+      lightStage = nextStage; month = nextMonth; bakeBack();
+    }
     const still = frozen() || replay;
     const tm = still ? 0 : t;                          // 動きの時計（t が進まない間は固定）
     const { actors, occupied, overflow, counts, assign } = book.layout(world, board, replay);
+    language = world?.lang || "ja";
     placed = Object.freeze({ ...counts, overflow });
     const occ = new Set(occupied);
     // 在席の机を先に取り、机を離れた人は空いている予約机だけに小物と紙を残す。
@@ -683,13 +848,13 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
     }
     deskItems = [...decor.values()].filter((a) => a.deskWork).length;
     errorNotes = [...decor.values()].filter((a) => a.errorNote).length;
-    bakeFront(occ, decor);
+
     assistants = 0;
     propsDrawn = 0;
 
     // 歩行と印。再生は帳簿に触らない（live=false）。live は前の t の終わりの帳簿から（同じ t なら同じ出発点から）。
     const fresh = !replay && (!base || base.t !== tm);
-    if (fresh) base = { t: tm, walkers: walkBook, memo: markMemo, tints: tintBook, unreachable, errands: errandBook };
+    if (fresh) base = { t: tm, walkers: walkBook, memo: markMemo, tints: tintBook, unreachable, errands: errandBook, cheers };
     // 暮らし（散歩・ui/core/life.js）: 返事を 1 分以上待っている机の人の目的地だけを散歩先へ差し替える（live のときだけ・
     // 席の割り当て・人数・在席は変えない＝机は点いたまま）。歩く・戻るは stepWalkers の「目的地が変われば引き直す」に任せる
     // 止め・再生・非表示から戻った最初のフレーム（前回の live から 4 秒より空いた・巻き戻った）は散歩させない＝全員を机に置き、
@@ -705,7 +870,19 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
     const lives = lifeTargets(errands.actors, tm, { live: lifeLive && !resumed, prev: lifeBook, max: AWAY_MAX - errands.away });
     if (lifeLive) { lifeBook = lives.assign; lifeT = tm; } else if (!replay) { lifeT = null; }
     away = lives.away;
-    const w = stepWalkers(replay ? walkBook : base.walkers, lives.actors, tm, { live: !replay, frozen: still });
+    // Reserve errands as usual, but hold a standing robot at its seat until
+    // the one-shot pose ends. Moving robots consume the evidence silently.
+    const nextCheers = new Map();
+    const targets = replay ? lives.actors : lives.actors.map((dest, i) => {
+      const a = actors[i], walker = base.walkers?.[a.key];
+      const stationary = walker ? !walker.path && !walker.leaving && walker.target[0] === a.x && walker.target[1] === a.y
+        : !base.walkers || !Object.keys(base.walkers).length;
+      const cheer = evidenceCheer(a, base.cheers.get(a.key), tm, stationary, !still);
+      nextCheers.set(a.key, cheer);
+      return cheer.since === null ? dest : a;
+    });
+    if (!replay) cheers = nextCheers;
+    const w = stepWalkers(replay ? walkBook : base.walkers, targets, tm, { live: !replay, frozen: still });
     if (!replay) {
       walkBook = w.walkers;
       // 累計＝前の t までの累計＋この t の数（最初の描画だけ足すと、同じ t に届いた新しいデータの「届かない」を数え損ねる。
@@ -738,6 +915,9 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
       }
       greets = next;
     }
+    const indexes = badgeOf ? null : projectBadges(actors.map((a) => a.projectKey), keepPrev && !replay ? badges : null);
+    if (indexes && !replay) badges = indexes;
+    const badgeFor = badgeOf || ((key) => projectBadge(key, indexes));
     people = w.drawn.map((d, i) => {
       const m = roomMark(d, tm, memo, { live: markLive });
       memo = m.memo;
@@ -748,8 +928,12 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
       // 道具の種類（R110-S5）: 工具を使っている最中（kind tool）だけ＝画面の模様と打鍵の速さの材料（止め絵は type0 のまま）
       const cls = d.kind === "tool" ? toolClassOf(d) : null;
       // 立ち上がり（d.lift）と到着の一拍（d.settled）は歩行の帳簿から＝live だけ（frozen・再生の stepWalkers は 0 と null）
-      const pose = topPose(d, tm, { walk: d.walk, lift: d.lift, settled: d.settled, done: m.mark === "done", phase, greet: g,
-        pace: typePace(d, cls) });
+      const seat = ["desk", "lounge", "meeting"].includes(d.zone) ? SLOTS[d.zone][d.slot] : null;
+      const seated = seat?.x === d.x && seat?.y === d.y;
+      const cheer = markLive && !d.walk && !d.lift && !d.leaving ? nextCheers.get(d.key)?.since : null;
+      const celebrating = Number.isFinite(cheer);
+      const pose = celebrating ? { cell: "done0", dir: "S", mirror: false, kind: "done" } : topPose(d, tm, { walk: d.walk, lift: d.lift, settled: d.settled, done: m.mark === "done", phase, greet: g,
+        live: markLive, seated, pace: typePace(d, cls) });
       if (pose.kind === "greet") greeting += 1;
       const vendor = topVendor(d.vendor);
       const rows = PX_CELLS[vendor]?.[pose.cell];
@@ -757,16 +941,50 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
       if (!ok) missingCells += 1;                        // 別のコマで代用しない（描かずに数える）
       if (ok && m.mark) marks[m.mark] += 1;              // 数えるのは貼った人だけ（貼れなかった人の印は描かない）
       if (ok && pose.kind === "read") reads += 1;
-      return { i, d, pose, vendor, phase, cls, since: m.since, rows: ok ? rows : null, mark: m.mark,
-        at: topMarkAt(d, m.mark, { since: m.since, t: tm }), markTile: null,
+      const blink = markLive && pose.dir === "S" && pose.kind !== "rest" && topBlink(tm, phase, fps);
+      const visual = pose.sway ? { ...d, x: d.x + pose.sway } : d;
+      const tint = tintOf(d), kind = robotKind(d.roomVendor);
+      const chest = !d.leaving && pose.dir === "S" && ["queue", "wait", "standby", "lounge", "external"].includes(d.zone)
+        ? badgeFor(d.projectKey) : null;
+      const spark = celebrating ? Math.min(2, Math.floor((tm - cheer) / 0.4)) : null;
+      return { i, d, pose, vendor, phase, tint, chest, spark, robotKind: kind, paint: robotPaint(kind, d.model, colorMode, tint), cls, blink, since: m.since, rows: ok ? rows : null, mark: m.mark,
+        at: topMarkAt({ ...visual, y: d.y - Math.max(0, pose.lift || 0) }, m.mark, { live: markLive, since: m.since, t: tm }), markTile: null,
         // 退場中の人には貼らない（助手と同じ＝台帳から落ちた人・入れ替わりの山の drawCalls を部屋の 26 人分に抑える）
-        propAt: ok && !d.leaving ? topPropAt(d, d.prop, rows, { mirror: pose.mirror, lift: pose.lift, dir: pose.dir }) : null,
-        tint: tintOf(d), footY: d.y + FOOT_CENTER[1] };
+        propAt: ok && !d.leaving ? topPropAt(visual, d.prop, rows, { mirror: pose.mirror, lift: pose.lift, dir: pose.dir }) : null,
+        footY: d.y + FOOT_CENTER[1] };
     });
     if (!replay) { markMemo = memo; tintBook = tints; }
 
+    // 朝のマグは「在席の席」に置く（机の段に焼く）＝在席の集合と同じ時にだけ変わる。座った・立った（入場の歩き・用事の往復）で
+    // 段を焼き直さない（歩いている窓では手前の段を焼き直さない＝cockpit_smoke の門。座った姿で決めていた間は、朝だけ人が
+    // 席に着くたびに焼き直していた）。湯気は座っている間だけ（毎フレームの 1 枚＝焼かない）。
+    const seated = new Set(people.filter(({ d }) => d.seat >= 0 && !d.walk && !d.lift && !d.leaving
+      && d.x === SLOTS.desk[d.seat].x && d.y === SLOTS.desk[d.seat].y).map(({ d }) => d.seat));
+    for (const [seat, item] of decor) {
+      // Two desks already carry a mug. Reuse it unless the work prop replaced it.
+      const existing = !item.deskWork && BY_ID.get(`deskMug${seat}`);
+      decor.set(seat, { ...item, tint: colorOf(item.projectKey), badge: badgeFor(item.projectKey),
+        coffee: coffee && !replay && nextStage === "morning" && occ.has(seat), steam: seated.has(seat),
+        existingMug: Boolean(existing), mugX: existing ? 2 : 25, mugY: existing ? -6 : 1 });
+    }
+    bakeFront(occ, decor);
+
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     put(bg, 0, 0, "bg");
+    if (lifeLive) {
+      const pane = BY_ID.get("window0");
+      if (lightStage === "night") {
+        if (Math.floor(tm / 3) % 2 === 0) {
+          ctx.fillStyle = RAMP.moon[2];
+          fill((pane.x + 18) * S, (pane.y + 6) * S, 2 * S, 2 * S);
+        }
+      } else {
+        const x = pane.x + 30 + 2 * (Math.floor(tm / 3) % 6);
+        ctx.fillStyle = WINDOW_PAINTS[lightStage].h;
+        fill((x + 2) * S, (pane.y + 4) * S, 4 * S, 2 * S);
+        fill(x * S, (pane.y + 6) * S, 8 * S, 2 * S);
+      }
+    }
     paintLight(ctx, S, fill, occupied);
 
     // 足跡（床の上＝人と手前の什器より先。机の足元を抜ける所は段が隠す）
@@ -804,6 +1022,13 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
       while (k < order.length && order[k].footY < band.depth) paintPerson(order[k++]);
       if (bandCanvases[i]) put(bandCanvases[i][0], band.box[0] * S, band.box[1] * S, `band:${band.key}`);
       if (band.key === COUNTER_BAND) paintPapers();
+      if (markLive && coffee) for (const f of band.rows) {
+        const item = decor.get(f.seat);
+        if (f.tile !== "desk" || !item?.coffee || !item.steam) continue;
+        const img = Math.floor(tm + f.seat / 3) % 2 ? tileSprite("steam1") : tileSprite("steam0");
+        if (!img) { missTile(); continue; }
+        put(img, (f.x + item.mugX) * S, (f.y + item.mugY - 5) * S, `steam:${f.seat}`);
+      }
     });
     while (k < order.length) paintPerson(order[k++]);
 
@@ -823,7 +1048,7 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
         if (!k) continue;
         const img = screenSprite(p.pose.kind, p.cls, k);
         if (!img) { missTile(); continue; }
-        put(img, (desk.x + 19) * S, (desk.y - 8) * S, `screen:${d.key}:${screenName(p.pose.kind, p.cls, k)}`);
+        put(img, (desk.x + 38) * S, (desk.y - 16) * S, `screen:${d.key}:${screenName(p.pose.kind, p.cls, k)}`);
         screens += 1;
       }
     }
@@ -832,8 +1057,17 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
     // 考え中の雲（R110-S5）は live だけ点が増える（0 → 2 → 3 個を繰り返す・止め絵は markThink のまま）
     // 点の付いた雲は 💭 の写し＝元の 💭 が描けなければ点の雲も貼らない（別の絵で代用しない・描かずに数える）
     for (const p of order) {
+      if (p.spark !== null) {
+        const img = p.spark === 0 ? tileSprite("spark0", undefined, 1, p.tint)
+          : p.spark === 1 ? tileSprite("spark1", undefined, 1, p.tint) : tileSprite("spark2", undefined, 1, p.tint);
+        if (!img) { missTile(); continue; }
+        put(img, (p.d.x + 15) * S, (p.d.y - 8) * S, `spark:${p.d.key}`);
+        continue;
+      }
       if (!p.at) continue;
-      const base = tileSprite(p.at.tile, MARK_COLORS[p.mark] || TILE_PALETTE);
+      // 5分以上はタイル本来の注意色（amber）。通常の確認待ちは台帳と同じsignal。
+      const colors = p.mark === "call" && !p.at.urgent ? CALL_PAINT : undefined;
+      const base = tileSprite(p.at.tile, colors, p.at.copies);
       if (!base) { missTile(); continue; }
       const dots = markLive && p.mark === "think" ? thinkDots(tm, p.since, p.phase) : 0;
       const img = dots === 1 ? tileSprite("markThink1") : dots === 2 ? tileSprite("markThink2") : base;
@@ -867,14 +1101,23 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
   return {
     draw,
     /**
-     * 倍率を替える（index.js が形の変化で roomScale を選び直したとき）。受けるのは ROOM_SCALE_FLOOR〜MAX の整数だけ。
+     * 倍率を替える（index.js が形の変化で roomScale を選び直したとき）。受けるのは ROOM_SCALE_FLOOR〜WATCH_MAX の 0.5 刻みだけ。
      * 焼き置き（背景・手前の段・ロボと印と足跡）は新しい倍率で作り直し、帳簿（席の割り当て・歩行・印の記録・個体色）は
      * そのまま持ち越す＝倍率を替えても歩いている人が瞬間移動しない・入場をやり直さない。描き直しは呼び手が同じ t で頼む
      *（draw は同じ t なら冪等＝×3 へ戻せば元と同じ絵）。替えたら true、同じ倍率・受けない値は false（何もしない）。
      */
     setScale: (k) => {
-      if (!validScale(k) || k === S) return false;
-      S = k;
+      if (!validScale(k) || k === K) return false;
+      K = k;
+      S = K * ratio;
+      bakeScale();
+      return true;
+    },
+    /** R148: 端末の画素の比を替える（窓を別の画面へ移した・拡大率を替えた）。焼き置きを作り直す。替えたら true・同じ値と受けない値は false */
+    setPixelRatio: (r) => {
+      if (!validRatio(r) || r === ratio) return false;
+      ratio = r;
+      S = K * ratio;
       bakeScale();
       return true;
     },
@@ -883,6 +1126,7 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
       hover = v && (v.session || v.key) ? v : null;
     },
     /** 中央の端末が映しているセッション（無ければ null）。頭上の角かっこで示す。 */
+    setColorMode: (value) => { colorMode = value; },
     setSelected: (session) => { selected = typeof session === "string" && session ? session : null; },
     /**
      * 挨拶（手を振る 0.9 秒）を頼む。引数は session か id（直近のフレームに居る人）。止まっている間（固定時刻・停止・
@@ -896,7 +1140,7 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
       greets.set(d.key, null);
       return true;
     },
-    /** 次の描画の刻み（fps）＝直近のフレームで歩いている人が居れば 12、居なければ 6（pxwalk.roomFps）。 */
+    /** 次の描画の刻み（fps）＝直近のフレームで歩いている人が居れば 24、居なければ 6（pxwalk.roomFps）。 */
     fps: () => fps,
     /** テストの照準・性能ゲート用。drawCalls は直近 1 フレームでメインの canvas に呼んだ fillRect＋drawImage の数。
      *  bgBakes / fgBakes / spriteBakes は焼き置きを作り直した累計（焼き置きが効いているかの証拠・印と足跡のタイルも spriteBakes）。
@@ -907,7 +1151,7 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
      *  props は貼った職業の小道具の数（R110）。
      *  unreachable（届かずに瞬間移動）・missingCells（描けなかったコマ）・missingTiles（無いタイル）は累計＝どれも 0 が正。
      *  unreachable は t ごとに 1 回（同じ t の描き直しは前の t までの累計＋この t の数＝冪等）。missingCells・missingTiles は描くたびに足す。 */
-    stats: () => ({ drawCalls: calls, materials: 0, scale: S, logicalW: W, logicalH: H,
+    stats: () => ({ drawCalls: calls, materials: 0, scale: K, pixelRatio: ratio, logicalW: W, logicalH: H,
       actors: drawn.length, frames, t: lastT, hovered, selected: selectedDrawn, greeting, away, screens, life: life === true,
       errands: errandsAway, papers: papersDrawn, props: propsDrawn,
       bgBakes, fgBakes, spriteBakes, placed, lightStage, assistants, deskItems, errorNotes,
@@ -920,7 +1164,7 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
      * missing は描けなかった（そのベンダーのシートにコマが無い）人。
      */
     marks: () => people.map((p) => ({ key: p.d.key, session: p.d.session, id: p.d.id, zone: p.d.zone,
-      vendor: p.vendor, cell: p.pose.cell, kind: p.pose.kind, dir: p.pose.dir, mirror: p.pose.mirror,
+      vendor: p.vendor, cell: p.pose.cell, kind: p.pose.kind, dir: p.pose.dir, mirror: p.pose.mirror, blink: p.blink, sway: p.pose.sway || 0,
       lift: Number.isInteger(p.pose.lift) ? p.pose.lift : 0, settled: p.d.settled ?? null,
       mark: p.mark, markAt: p.at, markTile: p.at ? p.markTile ?? p.at.tile : null,
       prop: p.d.prop ?? "generic", propAt: p.propAt, toolClass: p.cls,
@@ -938,19 +1182,21 @@ export function init({ host, frozen = () => false, keepPrev = true, colorOf = ha
     point: (id) => {
       const a = last.get(id) || [...last.values()].find((x) => x.id === id);
       if (!a) return null;
-      const r = canvas.getBoundingClientRect();
-      return { left: r.left + (a.x + PX_CELL_W / 2) * S, top: r.top + (a.y + 4) * S };
+      const r = canvas.getBoundingClientRect(), k = cssScale(r);
+      return { left: r.left + (a.x + PX_CELL_W / 2) * k, top: r.top + (a.y + 8) * k };
     },
     /**
      * canvas の座標 → 一番近い人（クリック・タップで端末とトレイをその人に合わせるため）。当たりは描いた矩形の縁から
-     * PICK_RADIUS_PX（CSS px）まで＝倍率で割って論理 px で pickNearest へ渡す（×2 の矩形 24×32 は指の 44 に届かない＝
+     * PICK_RADIUS_PX（CSS px）まで＝倍率で割って論理 px で pickNearest へ渡す（×1 の矩形 24×32 は指の 44 に届かない＝
      * 矩形だけの当たりに戻さない）。同じ距離なら手前（足元の y が大きい人）→ key の順・退場中の人は当てない。
      */
     pick: (clientX, clientY) => {
-      const r = canvas.getBoundingClientRect();
-      const a = pickNearest(drawn, (clientX - r.left) / S, (clientY - r.top) / S, PICK_RADIUS_PX / S);
+      const r = canvas.getBoundingClientRect(), k = cssScale(r);
+      const a = pickNearest(drawn, (clientX - r.left) / k, (clientY - r.top) / k, PICK_RADIUS_PX / k);
       return a ? last.get(a.session || a.id) || a : null;
     },
-    dispose: () => canvas.remove(),
+    syncWaitLabels: (occupied) => labels?.update(drawn, language, occupied),
+    waitLabelBoxes: () => labels?.boxes() || [],
+    dispose: () => { labels?.clear(); canvas.remove(); },
   };
 }

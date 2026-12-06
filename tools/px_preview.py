@@ -70,7 +70,12 @@ def main():
     ap.add_argument("--ascii", action="store_true")
     ap.add_argument("--cell")
     ap.add_argument("--scale", type=int, default=SCALE)
+    ap.add_argument("--room", metavar="WORLD", help="本番の部屋を描く。empty または world の JSON パス")
+    ap.add_argument("--out", type=Path, help="PNG の出力先")
     args = ap.parse_args()
+    if args.room:
+        from px_sheet import room_png
+        return room_png(args.room, args.out or ROOT / "dist/px_room.png")
 
     grids = cells()
     if not grids:
@@ -116,9 +121,10 @@ def main():
                 draw.rectangle([ox + x * args.scale, oy + LABEL_H + y * args.scale,
                                 ox + (x + 1) * args.scale - 1, oy + LABEL_H + (y + 1) * args.scale - 1],
                                fill=color)
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    img.save(OUT)
-    print(f"✓ コンタクトシート: {OUT.relative_to(ROOT)}（{len(names)} セル・×{args.scale}）")
+    out = args.out or OUT
+    out.parent.mkdir(parents=True, exist_ok=True)
+    img.save(out)
+    print(f"✓ コンタクトシート: {out.name}（{len(names)} セル・×{args.scale}）")
     print("  本人がこれを 1 回見て OK が出るまで帯は配線しない（差し戻しは 2 回まで）")
     return 0
 

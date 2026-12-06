@@ -10,25 +10,26 @@ index.js の setLayout/paintLayout・ui/core/cplayout.js）で入れた。ここ
 本物の pty を起こさない）。r110 の open_page は固定時刻のページを自分の context で開く＝1 の「golden の形（?t=）も既定の升目」にだけ使う
 （配置の保存は context ごとの localStorage＝保存・固定時刻・デモの組は同じ context の新しいページで見る）。見切れ・境目・受付は
 r110 の audit_clip／audit_seams／audit_reception、部屋の canvas の整数倍は tests/cockpit_smoke.py の ROOM_SCALE_NOW を import する。
+R148: ragged（ドットのそろい）は裏の倍率が整数の形（1920×1080 の ×2）でだけ測れる＝ 1440×900 の ×1.5（画素の比 1）は None が返る（そこは CSS 幅＝属性の守りと、cockpit_smoke の 30①b〔画素の比 2 で ragged 0〕が見る）。
 配置の掃引は probe（window.__office.debug.cpMove／cpSwap＝メニュー・ドラッグ・キーと同じ ops）で作り、本物の pointer は各 1 回。
-形は 1440×900（golden の形・×3）と 1920×1080（×4）・dark。×4 の部屋が丈に入るのは 1920×1080 か 1440×1080（A2 の注意）。
+形は 1440×900（golden の形・×1.5）と 1920×1080（×2）・dark。×2 の部屋が丈に入るのは 1920×1080 か 1440×1080（A2 の注意）。
 
 検査:
-  1 既定＝不変: .main の計算値の列幅 570/574/280（1440×900）・754/830/320（1920×1080）・.main の inline は --cp-left-w・
+  1 既定＝不変: .main の計算値の列幅 530/614/280（1440×900）・786/798/320（1920×1080）・.main の inline は --cp-left-w・
     --cp-room-h・--cp-sheet-h だけ・cpLayoutDefault() true・境目の取っ手（.cpsplit）3 本がどれも溝の内（窓の矩形に重ならない）で
     地が透明（α=0）・r110 の audit_seams。固定時刻のページ（r110 の open_page）でも同じ列幅と inline。
   2 入れ替え（本物の pointer）: #sec-office の帯を #cp-center の中央へドラッグ → cols=[[terminal,reception],[office],[roster]]・
-    部屋の列 184k+18・canvas の width 属性 184k・CSS 幅＝属性・ragged 0・cpLayout().areas と各窓の計算値の grid-row/column-start が一致・
+    部屋の列 512k+18・canvas の width 属性 512k・CSS 幅＝属性・ragged 0・cpLayout().areas と各窓の計算値の grid-row/column-start が一致・
     指示欄（#sheet）が端末の列の x の内で端末の下端の直下（溝 8）・トーストの中心が端末の列の内（showToast の口が無い＝#toast を一時的に
     出して測る）・audit_clip／audit_seams／audit_reception・ドラッグ中（pointerup の前）も roomMotion().shownT が進む。
   3 配置の掃引: 代表 6 配置 × 2 形を cpMove／cpSwap で作り（既定から最短の手順を cplayout の純関数で探して probe で当てる）、
-    3 トラック・窓 4 つが .main の内で重ならない・部屋の列（部屋だけの列）が 184k+18・canvas 整数倍・同じ列の 2 窓の間 8px・
+    3 トラック・窓 4 つが .main の内で重ならない・部屋の列（部屋だけの列）が 512k+18・canvas 整数倍・同じ列の 2 窓の間 8px・
     受付／名簿の窓 ≥120px・端末の窓 ≥200px・audit_clip。
   4 境目: 1440×900 で .cpsplit[data-between=0] を本物の pointer で右へ 30 ステップ → 第 3 列 ±0・部屋の列は {386, 570}・k の変化 ≤1 回・
-    端末 ≥40 桁と字の掟（下の FONT）。cpSplitTo(0, 400) で ×2（386）→ 取っ手の dblclick で既定。1440×1080 で cpSplitTo(0, 760) → ×4（754）＝
+    端末 ≥40 桁と字の掟（下の FONT）。cpSplitTo(0, 400) で ×1（530）→ 取っ手の dblclick で既定。1440×1080 で cpSplitTo(0, 1042) → ×2（754）＝
     端末は 80 桁に足りない幅（narrow）。1402×1080（3 カラムの最も狭い形）で同じ操作＝端末の残りが 40 桁の退避値 352px ちょうど
-    （×4 は求めない・40 桁と字の掟だけ）。1920×1080 で ×2 → cpSplitTo(0, 760) → ×4（754）。
-    [data-between=1] を本物の pointer で左へ → 名簿の列が 240〜520 で変わり第 1 列 ±0 → dblclick で既定。cpRowSplitTo で部屋が 160k へスナップ。
+    （×2 は求めない・40 桁と字の掟だけ）。1920×1080 で ×1 → cpSplitTo(0, 1042) → ×2（754）。
+    [data-between=1] を本物の pointer で左へ → 名簿の列が 240〜520 で変わり第 1 列 ±0 → dblclick で既定。cpRowSplitTo で部屋が 288k へスナップ。
     字の掟（FONT）: 端末の字は設定の base。例外は R110 の「80 桁が入らないとき max(11, base−2)」だけで、それも境目で端末の最低を
     560 未満へ下げた配置（narrow＝widths.termMin < 560）では使わない（本人の裁定「40 桁まで許す・文字は小さくしない＝桁が減るだけ」）。
     narrow の字は ui/cockpit/term.js の持ち分（A2 は index.js から initTerm に narrow を渡すだけ・80 桁の base−2 を飛ばすのは B2）＝
@@ -64,13 +65,13 @@ from cockpit_smoke import ROOM_H, ROOM_SCALE_NOW, ROOM_W  # noqa: E402
 
 WORLD = ROOT / "tests" / "fixtures" / "world" / "cockpit.json"
 LAYOUT_KEY = "aioffice.cockpit.layout"
-ROOM_CHROME = 18                        # 部屋の列 = 184k + 18（ui/core/cplayout.js の ROOM_CHROME_W）
+ROOM_CHROME = 18                        # 部屋の列 = 512k + 18（ui/core/cplayout.js の ROOM_CHROME_W）
 GUTTER = 8                              # 窓の間の溝
 TOL = 0.5                               # 矩形の比較の許し（CSS px）
-WIDE, FULL, TALL, EDGE = (1440, 900), (1920, 1080), (1440, 1080), (1402, 1080)
+WIDE, FULL, TALL, EDGE = (1440, 900), (1920, 1080), (1780, 1080), (1402, 1080)
 DEFAULT_THIRD = 280                     # 4: 1440 幅と 1402 幅の第 3 列（名簿・clamp(280px, 18vw, 320px)）
-# 1: 既定の .main の列幅（計算値）。golden の形（×3）と本人の画面（×4）
-DEFAULT_TRACKS = {WIDE: (570, 574, 280), FULL: (754, 830, 320)}
+# 1: 既定の .main の列幅（計算値）。golden の形（×1.5）と本人の画面（×2）
+DEFAULT_TRACKS = {WIDE: (530, 614, 280), FULL: (786, 798, 320)}
 INLINE_OK = {"--cp-left-w", "--cp-room-h", "--cp-sheet-h"}
 # 3: 代表 6 配置（部屋が 1 窓の列／2 窓の列の上・下／端末と同じ列／端末が 2 窓の列の上・下）
 SWEEP = [
@@ -87,7 +88,7 @@ TERM_MIN_COLS = 40
 TERM_REFIT = 82                         # R110: 下げた後は 82 桁入るまで戻さない（term.js）
 FONT_FLOOR = 11
 DRAG_STEPS = 30                         # 4: 境目のドラッグの刻み
-DRAG_DX = 7                             # 4: 1 刻みの px（30 刻みで 210px＝×4 を提案する所まで引く）
+DRAG_DX = 7                             # 4: 1 刻みの px（30 刻みで 210px＝×2 を提案する所まで引く）
 BROKEN = [
     ("garbage", "garbage"),
     ('{"v":0}', '{"v":0}'),
@@ -376,14 +377,14 @@ def check_swap(page, check):
     if not m["applied"] or m["def"]:
         why.append(f"applied {m['applied']}・cpLayoutDefault {m['def']}")
     if not near(m["tracks"][1], ROOM_W * k + ROOM_CHROME) or not near(room["w"], ROOM_W * k + ROOM_CHROME):
-        why.append(f"部屋の列 {m['tracks'][1]}px・窓 {room['w']}px（184×{k}+18 = {ROOM_W * k + ROOM_CHROME}）")
+        why.append(f"部屋の列 {m['tracks'][1]}px・窓 {room['w']}px（512×{k}+18 = {ROOM_W * k + ROOM_CHROME}）")
     if c["attrW"] != ROOM_W * c["scale"] or c["cssW"] != c["attrW"] or c["ragged"] or c["scale"] != k:
-        why.append(f"canvas {c['attrW']}（CSS {c['cssW']}）・×{c['scale']}・ragged {c['ragged']}（184×{k}・CSS＝属性・0）")
+        why.append(f"canvas {c['attrW']}（CSS {c['cssW']}）・×{c['scale']}・ragged {c['ragged']}（512×{k}・CSS＝属性・0）")
     bad_area = {w: (m["areas"][w], m["start"][w]) for w in ("office", "reception", "terminal", "roster", "sheet")
                 if m["areas"][w] != m["start"][w]}
     if bad_area:
         why.append(f"cpLayout().areas と計算値の grid の位置が食い違う {bad_area}")
-    check(not why, f"2 1440×900: 帯を端末へ落とすと {m['cols']}・部屋の列 {round(m['tracks'][1])}px＝184×{k}+18・canvas {c['attrW']}px"
+    check(not why, f"2 1440×900: 帯を端末へ落とすと {m['cols']}・部屋の列 {round(m['tracks'][1])}px＝512×{k}+18・canvas {c['attrW']}px"
           f"（CSS＝属性・ragged 0）・areas と各窓の grid の位置が一致", " / ".join(why))
 
     # 指示欄は端末の列の内で端末の直下・トーストの中心は端末の列の内
@@ -449,9 +450,9 @@ def check_sweep(page, shape, check):
             why.append("部屋の窓が見えない")
         elif kind_of(target, oc) == "room":
             if not near(m["tracks"][oc], want_w) or not near(wins["office"]["w"], want_w):
-                why.append(f"部屋の列 {m['tracks'][oc]}px・窓 {wins['office']['w']}px（184×{k}+18 = {want_w}）")
+                why.append(f"部屋の列 {m['tracks'][oc]}px・窓 {wins['office']['w']}px（512×{k}+18 = {want_w}）")
         elif wins["office"]["w"] < want_w - TOL:
-            why.append(f"端末と同じ列の部屋の窓 {wins['office']['w']}px が 184×{k}+18 = {want_w} より狭い")
+            why.append(f"端末と同じ列の部屋の窓 {wins['office']['w']}px が 512×{k}+18 = {want_w} より狭い")
         if c["attrW"] != ROOM_W * c["scale"] or c["cssW"] != c["attrW"] or c["ragged"] or c["scale"] != k:
             why.append(f"canvas {c['attrW']}（CSS {c['cssW']}）・×{c['scale']}・ragged {c['ragged']}")
         for col in target:
@@ -510,14 +511,16 @@ def check_splits(page, check, gate):
         why.append(f"k が {flips} 回変わった（{ks}）")
     if len(third) != 1 or not near(next(iter(third)), start["tracks"][2]):
         why.append(f"第 3 列が動いた {sorted(third)}（{start['tracks'][2]} のまま）")
-    if not rooms <= {ROOM_W * 2 + ROOM_CHROME, ROOM_W * 3 + ROOM_CHROME}:
-        why.append(f"部屋の列 {sorted(rooms)}（386 か 570＝丈が ×4 を許さない 1440×900 でスナップ）")
+    if not rooms <= {ROOM_W * 1 + ROOM_CHROME, ROOM_W * 1.5 + ROOM_CHROME}:
+        why.append(f"部屋の列 {sorted(rooms)}（530 か 786＝丈が ×2 を許さない 1440×900 でスナップ）")
     if not ok_f:
         why.append(full_f)
     check(not why, f"4 1440×900: 境目 0 を右へ {DRAG_STEPS} 刻み（{DRAG_DX * DRAG_STEPS}px）→ 第 3 列 ±0・部屋の列 {sorted(rooms)}・"
           f"k の変化 {flips} 回・端末 {why_f}", " / ".join(why))
 
-    # cpSplitTo で ×2 → 取っ手の dblclick で既定
+    # cpSplitTo で ×1 → 取っ手の dblclick で既定
+    page.set_viewport_size({"width": FULL[0], "height": FULL[1]})
+    wait_layout(page, 300)
     page.evaluate("() => window.__office.debug.cpSplitTo(0, 400)")
     wait_layout(page, 300)
     small = page.evaluate(LAYOUT_NOW)
@@ -528,19 +531,22 @@ def check_splits(page, check, gate):
     wait_layout(page, 300)
     back = page.evaluate(LAYOUT_NOW)
     why = []
-    if small["k"] != 2 or not near(small["tracks"][0], ROOM_W * 2 + ROOM_CHROME) or small["def"]:
-        why.append(f"cpSplitTo(0, 400) で ×{small['k']}・列 {small['tracks']}（×2・386）")
-    if not near(small["tracks"][2], start["tracks"][2]):
+    if small["k"] != 1 or not near(small["tracks"][0], ROOM_W * 1 + ROOM_CHROME) or small["def"]:
+        why.append(f"cpSplitTo(0, 400) で ×{small['k']}・列 {small['tracks']}（×1・530）")
+    if not near(small["tracks"][2], DEFAULT_TRACKS[FULL][2]):
         why.append(f"第 3 列 {small['tracks'][2]}（{start['tracks'][2]} のまま）")
     if not ok_f2:
-        why.append("×2 で: " + full_f2)
-    if not back["def"] or any(not near(a, b, 1) for a, b in zip(back["tracks"], DEFAULT_TRACKS[WIDE])):
-        why.append(f"dblclick の後 cpLayoutDefault {back['def']}・列 {back['tracks']}（既定 {DEFAULT_TRACKS[WIDE]}）")
-    check(not why, f"4 1440×900: cpSplitTo(0, 400) で ×2（386）・端末 {why_f2} → 取っ手の dblclick で既定 {DEFAULT_TRACKS[WIDE]}",
+        why.append("×1 で: " + full_f2)
+    if not back["def"] or any(not near(a, b, 1) for a, b in zip(back["tracks"], DEFAULT_TRACKS[FULL])):
+        why.append(f"dblclick の後 cpLayoutDefault {back['def']}・列 {back['tracks']}（既定 {DEFAULT_TRACKS[FULL]}）")
+    check(not why, f"4 1920×1080: cpSplitTo(0, 400) で ×1（530）・端末 {why_f2} → 取っ手の dblclick で既定 {DEFAULT_TRACKS[FULL]}",
           " / ".join(why))
 
+    page.set_viewport_size({"width": WIDE[0], "height": WIDE[1]})
+    wait_layout(page, 300)
+
     # 見た目の変わらない小さなドラッグ（20px）で部屋の上限（roomCap）を保存しない（A4 が見つけた穴＝1440×900 で roomCap 3 が残り、
-    # 後で 1920 に広げても ×4 に伸びなかった）。今の幅と丈が選ぶ倍率以上の上限は外す（layout.js の splitTo・measure.roomKFit）
+    # 後で 1920 に広げても倍率が上がらなかった）。今の幅と丈が選ぶ倍率以上の上限は外す（layout.js の splitTo・measure.roomKFit）
     x2, y2 = handle_center(page, col0)
     page.mouse.move(x2, y2)
     page.mouse.down()
@@ -555,60 +561,60 @@ def check_splits(page, check, gate):
     why = []
     if tiny["widths"].get("roomCap") is not None or tiny["stored"] not in (None, ""):
         why.append(f"20px のドラッグで保存された widths={tiny['widths']}・stored={tiny['stored']!r}")
-    if grown["k"] != 4 or not near(grown["tracks"][0], ROOM_W * 4 + ROOM_CHROME):
-        why.append(f"1920×1080 に広げても ×{grown['k']}・列 {grown['tracks']}（×4・754）")
-    check(not why, "4 1440×900: 見た目の変わらない 20px のドラッグでは roomCap を保存しない → 1920×1080 で ×4 に伸びる", " / ".join(why))
+    if grown["k"] != 1.5 or not near(grown["tracks"][0], ROOM_W * 1.5 + ROOM_CHROME):
+        why.append(f"1920×1080 に広げても ×{grown['k']}・列 {grown['tracks']}（×1.5・786）")
+    check(not why, "4 1440×900: 見た目の変わらない 20px のドラッグでは roomCap を保存しない → 1920×1080 で ×1.5 に伸びる", " / ".join(why))
     page.evaluate("() => window.__office.debug.cpResetLayout()")
     page.set_viewport_size({"width": WIDE[0], "height": WIDE[1]})
     wait_layout(page, 300)
 
-    # 丈が ×4 を許す形で部屋を ×4 へ広げる＝端末の列は 80 桁に足りない（境目は 40 桁まで許す＝narrow・字は下げない）。
-    # 1440×1080: 残り 390px（×4 に届く）。1402×1080（3 カラムの最も狭い形・既定は ×2）: 残りが 40 桁の退避値 352px ちょうど＝
-    # 40 桁の下限の端（届かないなら ×4 を断ってよい＝×4 は求めず、40 桁と字の掟だけ見る）
+    # 丈が ×2 を許す形で部屋を ×2 へ広げる＝端末の列は 80 桁に足りない（境目は 40 桁まで許す＝narrow・字は下げない）。
+    # 1780×1080 は端末に 402px 残る。1402×1080 は 3 カラムの下端に近いため、
+    # 40 桁の下限の端（届かないなら ×2 を断ってよい＝×2 は求めず、40 桁と字の掟だけ見る）
     for shape, need4 in ((TALL, True), (EDGE, False)):
         tag = f"{shape[0]}×{shape[1]}"
         page.set_viewport_size({"width": shape[0], "height": shape[1]})
         page.evaluate("() => window.__office.debug.cpResetLayout()")
         wait_layout(page, 300)
         k0 = page.evaluate("() => window.__office.debug.cpLayout().k")
-        page.evaluate("() => window.__office.debug.cpSplitTo(0, 760)")
+        page.evaluate("() => window.__office.debug.cpSplitTo(0, 1042)")
         wait_layout(page, 300)
         tall = page.evaluate(LAYOUT_NOW)
         dims3 = term_settled(page)
         narrow3 = is_narrow(tall["widths"])
         ok_f3, why_f3, full_f3 = judge_font(dims3, base, narrow3, gate)
         why = []
-        if need4 and (tall["k"] != 4 or not near(tall["tracks"][0], ROOM_W * 4 + ROOM_CHROME)):
-            why.append(f"×{tall['k']}・列 {tall['tracks']}（×4・754）")
+        if need4 and (tall["k"] != 2 or not near(tall["tracks"][0], ROOM_W * 2 + ROOM_CHROME)):
+            why.append(f"×{tall['k']}・列 {tall['tracks']}（×2・1042）")
         if need4 and not narrow3:
             why.append(f"空振り: 端末の最低が 560 のまま（widths {tall['widths']}）")
-        if not near(tall["tracks"][2], DEFAULT_THIRD):
+        if not near(tall["tracks"][2], max(DEFAULT_THIRD, min(320, shape[0] * 0.18)), 1):
             why.append(f"第 3 列 {tall['tracks'][2]}（{DEFAULT_THIRD} のまま）")
         if not ok_f3:
             why.append(full_f3)
-        check(not why, f"4 {tag}: ×{k0} → cpSplitTo(0, 760) で ×{tall['k']}（{round(tall['tracks'][0])}）・端末の列 "
+        check(not why, f"4 {tag}: ×{k0} → cpSplitTo(0, 1042) で ×{tall['k']}（{round(tall['tracks'][0])}）・端末の列 "
               f"{round(tall['tracks'][1])}px{'（narrow）' if narrow3 else ''}・{why_f3}", " / ".join(why))
     page.evaluate("() => window.__office.debug.cpResetLayout()")
 
-    # 1920×1080: ×2 → cpSplitTo(0, 760) で ×4（754）・端末 ≥ 40 桁
+    # 1920×1080: ×1 → cpSplitTo(0, 1042) で ×2（754）・端末 ≥ 40 桁
     page.set_viewport_size({"width": FULL[0], "height": FULL[1]})
     wait_layout(page, 300)
     page.evaluate("() => window.__office.debug.cpSplitTo(0, 400)")
     wait_layout(page, 200)
     k2 = page.evaluate("() => window.__office.debug.cpLayout().k")
-    page.evaluate("() => window.__office.debug.cpSplitTo(0, 760)")
+    page.evaluate("() => window.__office.debug.cpSplitTo(0, 1042)")
     wait_layout(page, 300)
     full = page.evaluate(LAYOUT_NOW)
     dims4 = term_settled(page)
     ok_f4, why_f4, full_f4 = judge_font(dims4, base, is_narrow(full["widths"]), gate)
     why = []
-    if k2 != 2:
-        why.append(f"空振り: cpSplitTo(0, 400) で ×{k2}（×2 のはず）")
-    if full["k"] != 4 or not near(full["tracks"][0], ROOM_W * 4 + ROOM_CHROME):
-        why.append(f"×{full['k']}・列 {full['tracks']}（×4・754）")
+    if k2 != 1:
+        why.append(f"空振り: cpSplitTo(0, 400) で ×{k2}（×1 のはず）")
+    if full["k"] != 2 or not near(full["tracks"][0], ROOM_W * 2 + ROOM_CHROME):
+        why.append(f"×{full['k']}・列 {full['tracks']}（×2・1042）")
     if not ok_f4:
         why.append(full_f4)
-    check(not why, f"4 1920×1080: ×2 → cpSplitTo(0, 760) で ×4（754）・端末 {why_f4}", " / ".join(why))
+    check(not why, f"4 1920×1080: ×1 → cpSplitTo(0, 1042) で ×2（754）・端末 {why_f4}", " / ".join(why))
 
     # 境目 1 を本物の pointer で左へ → 名簿の列が 240〜520 で変わり、第 1 列は ±0 → dblclick で既定
     page.evaluate("() => window.__office.debug.cpResetLayout()")
@@ -643,23 +649,23 @@ def check_splits(page, check, gate):
     check(not why, f"4 1920×1080: 境目 1 を左へ 150px → 名簿の列 {before['tracks'][2]:.0f} → {roster_w:.0f}px・第 1 列 ±0・"
           f"端末 {why_f5} → dblclick で既定", " / ".join(why))
 
-    # 段の境目（2 窓の列＝部屋の上・受付の下）: cpRowSplitTo で部屋が 160k へスナップ（部屋の段の丈＝canvas の丈＝160k。
-    # 窓の外形は見出しの丈が列の幅で変わる＝×3 の 570px で見出しが 2 段に折れる＝窓の丈の差は 160 の倍数にならない）
+    # 段の境目（2 窓の列＝部屋の上・受付の下）: cpRowSplitTo で部屋が 288k へスナップ（部屋の段の丈＝canvas の丈＝288k。
+    # 窓の外形は見出しの丈が列の幅で変わる＝×1.5 の 570px で見出しが 2 段に折れる＝窓の丈の差は 160 の倍数にならない）
     office_h = before["win"]["office"]["h"]
-    page.evaluate("(h) => window.__office.debug.cpRowSplitTo(h)", office_h - ROOM_H - 30)
+    page.evaluate("(h) => window.__office.debug.cpRowSplitTo(h)", office_h - ROOM_H / 2 - 30)
     wait_layout(page, 300)
     row = page.evaluate(LAYOUT_NOW)
     stage_h = page.evaluate("() => document.querySelector('#stage').getBoundingClientRect().height")
     c = page.evaluate(ROOM_SCALE_NOW, [ROOM_W, ROOM_H])
     why = []
-    if row["k"] != before["k"] - 1 or row["widths"].get("roomCap") != row["k"]:
+    if row["k"] != before["k"] - 0.5 or row["widths"].get("roomCap") != 2 * row["k"]:
         why.append(f"×{before['k']} → ×{row['k']}・widths {row['widths']}（1 段下の倍率へスナップして roomCap）")
     if c["attrH"] != ROOM_H * row["k"] or c["cssH"] != c["attrH"] or c["ragged"]:
-        why.append(f"canvas の丈 {c['attrH']}（CSS {c['cssH']}・160×{row['k']}）・ragged {c['ragged']}")
+        why.append(f"canvas の丈 {c['attrH']}（CSS {c['cssH']}・288×{row['k']}）・ragged {c['ragged']}")
     if not near(stage_h, ROOM_H * row["k"]):
-        why.append(f"部屋の段（#stage）の丈 {stage_h}（160×{row['k']}）")
-    check(not why, f"4 1920×1080: 段の境目 cpRowSplitTo({office_h - ROOM_H - 30:.0f}) で部屋が ×{before['k']} → ×{row['k']}"
-          f"（canvas と部屋の段の丈 {c['attrH']}＝160k）", " / ".join(why))
+        why.append(f"部屋の段（#stage）の丈 {stage_h}（288×{row['k']}）")
+    check(not why, f"4 1920×1080: 段の境目 cpRowSplitTo({office_h - ROOM_H / 2 - 30:.0f}) で部屋が ×{before['k']} → ×{row['k']}"
+          f"（canvas と部屋の段の丈 {c['attrH']}＝288k）", " / ".join(why))
     page.evaluate("() => window.__office.debug.cpResetLayout()")
     page.set_viewport_size({"width": WIDE[0], "height": WIDE[1]})
     wait_layout(page, 300)

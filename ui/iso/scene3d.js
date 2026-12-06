@@ -2,17 +2,17 @@
 // 契約は mount/update/dispose の3つだけ。
 import { chibiBounce } from "/ui/core/overlay.js";
 import {
-  chatBlend, chatPose, chatSpeaker, chibiPose, mixPose, pathTravel, poseFor,
-  relaxPose, seedOf, smoothstep, thinkingPose, walkPhaseFor, walkPose,
+  chatBlend, chatPose, chatSpeaker, chibiPhase, chibiPose, mixPose, pathTravel, poseFor,
+  relaxPose, routeDuration, routeMotion, seedOf, smoothstep, thinkingPose, walkPhaseFor, walkPose,
   approvalPose, celebratePose, enterPose, leavePose, questionPose, readPose, runPose,
-  ENTER_SECONDS, LEAVE_SECONDS, CELEBRATE_SECONDS,
-  celebrationFlash, RIG as ANIM_RIG,
+  APPROVAL_SECONDS, ENTER_SECONDS, LEAVE_SECONDS, CELEBRATE_SECONDS, waitWavePhase,
+  celebrationFlash, WALK_SPEED,
 } from "/ui/core/anim.js";
 
-// R97-G: ボスの見回りだけ少し遅い。位相の計算で使うので名前を付けて 1 箇所に置く
-const BOSS_SPEED = 1.15;
-import { actFor } from "/ui/core/act.js";
-import { exprFor } from "/ui/core/expr.js";
+import { excursionFor, idleLifeFor } from "/ui/core/life.js";
+import { actFor, deskAction } from "/ui/core/act.js";
+import { attnKind, waitSeconds } from "/ui/core/kind.js";
+import { exprFor, blinkFace } from "/ui/core/expr.js";
 import { growthChanges } from "/ui/core/growth.js";
 import { createDirector } from "/ui/core/broadcast.js";
 import { routePath } from "/ui/core/nav.js";
@@ -34,7 +34,8 @@ import { SHELL_COLORS } from "/ui/core/archetype.js";
 import { assignMeetingRooms, assignRestSpots, assignSeats, assignOverflow, stableIndex } from "/ui/core/world.js";
 
 import { ActivityScreens, boardTexture } from "./screens.js";
-import { createRigKit } from "./rigbot.js";
+import { gaitMotion, glanceSources, nearbyLook, placeActor, ROOM_AZIMUTH, ROOM_ELEVATION, trackValue, walkYaw } from "./actor_motion.js";
+import { clipFor, createRigKit, STAND_LEAN_SECONDS, transitionWeight } from "./rigbot.js";
 import { leafAtlasTexture } from "./plants.js";
 import { PostProcess } from "./post.js";
 import { roomEnvironment } from "./env.js";
@@ -45,6 +46,13 @@ const CHIBI_MAX = 8;                 // 会議チビロボの総数上限（席�
 // R74: 会議に使うのは主要3室（第1/第2/第4）。2席しかない第3会議室は**予備**＝
 // 主要3室が満席のときだけ開く（ユーザー仕様「合計3つの会議室が使われる」）。
 const RESERVE_ROOMS = ["meet3"];
+// R135: 埋め込みの窓の寄せ方（frame: "fill"）。人と机の範囲の外側に残す余白（窓の 3% ずつ）・人の箱（半径と高さ＝頭の上まで）・
+// 机の島の高さ（モニタの上端まで）・範囲が変わったときの寄せ直しの長さ（秒・live の時計だけ）。
+const FILL_MARGIN = 0.94;
+const FILL_PERSON_R = 0.45;
+const FILL_PERSON_H = 2.4;
+const FILL_DESK_H = 1.35;
+const FILL_TWEEN_S = 0.8;
 const CHIBI_WHITE = new THREE.Color(0xffffff);   // チビのアクセント淡色化（lerp先）
 // Linear RGB stays <= .85, below bloom's 1.0 threshold; no additive/emissive light.
 const CELEBRATION_REFLECTION = new THREE.Color(.85, .80, .70);
@@ -292,10 +300,15 @@ export class IsoScene {
       const v = Number.parseFloat(q.get(k));
       return Number.isFinite(v) ? v : d;
     };
-    const AZIMUTH = num("az", 45) * Math.PI / 180;
-    const ELEVATION = num("el", 40) * Math.PI / 180;   // 上から見下ろす（?el= で調整可）
+    const AZIMUTH = num("az", ROOM_AZIMUTH) * Math.PI / 180;
+    const ELEVATION = num("el", ROOM_ELEVATION) * Math.PI / 180;   // 上から見下ろす（?el= で調整可）
     // 下端の余分（?pad= で調整可）。0.17 は「右下ラウンジが見切れない」構図比較で本人が選んだ値（2026-07-30）＝HUD カードがステージに浮いていた頃の値で、PWA（下部ドックが重なる・viewShiftPx はこの上に乗る）では今も使う。R95: デスクトップは下段カードをステージ外の行へ戻したので 0.10（縦の潰れ 1/1.17→1/1.10・本人が pad .04/.10 の A/B で .10 を選択 2026-09-14）。
     this.botPad = this.streaming ? 0 : num("pad", requestedQuality === "mobile" ? 0.17 : 0.10);
+    // R135（本人 2026-11-15「オフィスの様子は余白がすごい。ウィンドウいっぱいに」）: 埋め込みの窓（Mac の明るい画面の右の列と
+    // 小窓・スマホのオフィス）だけ options.frame === "fill"＝人と机の範囲を窓の縦横比で収める（_fillFrame）。下の余白は要らない
+    //（重なる面が無い）。既定（?ui=iso の全画面・配信）は部屋全体＋MARGIN＋botPad のまま＝iso の golden は不変。
+    this.fillFrame = options.frame === "fill";
+    if (this.fillFrame) this.botPad = 0;
     const DIST = 52;
     this.target = new THREE.Vector3(-0.2, 0.7, -0.6);
     this.camera = new THREE.OrthographicCamera(-10, 10, 6, -6, 0.1, 260);
@@ -430,6 +443,20 @@ export class IsoScene {
     this.model = buildLayout(spec);
     this.stops = officeStops(spec, this.model);
     this.navGraph = this.model.walkGraph;
+    const obstacles = this.model.obstacleRects;
+    this.walkOpts = { speed: WALK_SPEED, obstacles };
+    this.runOpts = { speed: 1.5, obstacles };
+    this.bossOpts = { speed: .9, obstacles };
+    const visits = new Map();
+    this.travelSeconds = (from, to) => {
+      const key = `${from}>${to}`;
+      if (!visits.has(key)) {
+        const path = routePath(from, to, this.navGraph);
+        const [x, z] = path.at(-1);
+        visits.set(key, Math.hypot(x - to[0], z - to[1]) < 1e-7 ? routeDuration(path, this.walkOpts) : Infinity);
+      }
+      return visits.get(key);
+    };
     this._meetingRooms = this.model.anchors.meeting.byRoom;
     this._chibiSeats = this.model.anchors.chibi;
     this.anchors = { ...this.model.anchors, meeting: Object.values(this._meetingRooms).flat() };
@@ -472,6 +499,15 @@ export class IsoScene {
   }
 
   projectSignAnchors() { return projectSignAnchors(this.model); }
+
+  /** 名札用の島の占有。予約済みの机でも、散歩先にいる間や着席動作の途中は空席。 */
+  deskOccupancy(id) {
+    const actor = this.actors.get(id);
+    const pose = actor?.placement;
+    return { seat: this._lastWorld?.seats.get(id), moving: actor?.walking,
+      atSeat: pose?.clip === "sit" && actor.visitState == null && actor.leavingAt == null
+        && this._lastT >= pose.at + pose.dur };
+  }
 
   /** Dispose only geometry and the layout-owned light map. Shared materials/actors survive. */
   _disposeStatic() {
@@ -581,6 +617,19 @@ export class IsoScene {
     const aspect = w / h;
 
     this.camera.updateMatrixWorld();
+    if (this.fillFrame) {
+      // R135: 窓の形が変わったら、人と机の範囲をその縦横比で収め直す（移り変わりの途中でも新しい形へすぐ合わせる）
+      this._frame = this._fillFrame(aspect, this._preparedWorld);
+      this._fillTarget = this._frame;
+      this._frameTween = null;
+      this.view = (this._frame.top - this._frame.bottom) / 2;
+      Object.assign(this.camera, { left: this._frame.left, right: this._frame.right, top: this._frame.top, bottom: this._frame.bottom });
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(w, h, false);
+      this.post.resize();
+      this._fitShadowCamera();
+      return;
+    }
     const inv = new THREE.Matrix4().copy(this.camera.matrixWorld).invert();
     const b = this.contentBox;
     // min/max を別々に取り、フレームを内容の中心に寄せる。
@@ -643,59 +692,101 @@ export class IsoScene {
   }
 
   /**
-   * ときどきコーヒーバーへ歩いて一服する（260秒周期に26秒・seedで位相分散・決定論）。
-   * 起動30秒はやらない＝固定tのスクショ/goldenでは全員が持ち場に居る。
+   * R135: 人と机の範囲（世界の箱 [x0, z0, x1, z1, y0, y1] の並び）。机の島（天板の足元・モニタの上端まで）と、居る人の居場所
+   *（席・会議室・休憩・受付・外部＝update の割り当てと同じ純関数）とボスの席。コーヒーや散歩の立ち寄り・入退場の途中は数えない
+   *（一時の通り道＝寄せ方を揺らさない）。world が無い間は机とボスだけ。
    */
-  excursionFor(agent, t) {
-    // ガードは15秒（R68: 開幕の一番見られる時間帯に誰も動かない空白を短縮。golden=t3.2は不変）
-    if (!this.stops.coffee || agent.zone !== "desk" || agent.state !== "working" || t < 15) return null;
-    const ph = (((t + seedOf(agent.id) * 40) % 260) + 260) % 260;
-    if (ph >= 26) return null;
-    const slot = stableIndex(agent.id, 3);
-    return { x: this.stops.coffee.x - 0.8 + slot * 0.75, z: this.stops.coffee.z,
-      yaw: Math.PI, y: 0, role: "stand" };
+  _usedBoxes(world) {
+    const boxes = [];
+    for (const r of this.model.obstacleRects) {
+      if (String(r.id).startsWith("pod:")) boxes.push([r.x1, r.z1, r.x2, r.z2, 0, FILL_DESK_H]);
+    }
+    const person = (p, y = p.y || 0) => boxes.push([p.x - FILL_PERSON_R, p.z - FILL_PERSON_R,
+      p.x + FILL_PERSON_R, p.z + FILL_PERSON_R, y, y + FILL_PERSON_H]);
+    if (this.stops?.boss) person(this.stops.boss, this.stops.boss.baseY || 0);
+    if (world?.agents?.length) {
+      const restAssign = assignRestSpots(world.agents, this.model.restSpots);
+      const perZone = {};
+      for (const agent of world.agents) {
+        const idx = (perZone[agent.zone] = (perZone[agent.zone] ?? -1) + 1);
+        const restIdx = restAssign.get(agent.id);
+        person(restIdx !== undefined ? this.model.restSpots[restIdx] : this.anchorFor(agent, world, idx));
+      }
+    }
+    return boxes;
   }
 
   /**
-   * R58: 待機エージェントの生活感。待機（❗なし）のロボは、たまに席を立って
-   * オフィスの立ち寄り先（コーヒー・植物・窓際・ラウンジ口）まで歩き、佇んで戻る。
-   * 240秒周期を7スロットに割り、自分のスロットの34秒窓だけ離席＝
-   * 同時に居なくなるのは高々1スロット分（オフィスが無人化しない）。
-   * 起動40秒はやらない＝固定tのgolden/スクショでは全員が持ち場に居る。
+   * R135: 埋め込みの窓の構図。人と机の範囲（_usedBoxes）を窓の縦横比で収め（FILL_MARGIN）、窓の残りは部屋の続き（空いた床の角・
+   * 窓際の帯・外周）で埋める＝空いた床の角は切ってよい・人と机は切らない。部屋全体の既定の構図（contain×0.86）より引かない。
+   * 範囲が部屋の端に寄っているときは、範囲を窓に入れたまま部屋の中心の側へ寄せて、部屋の外（地の色）を窓に入れない。
    */
-  idleLifeFor(agent, t) {
-    if (agent.zone !== "desk" || agent.state !== "waiting"
-      || agent.attention || t < 15) return null;
-    const ph = ((t % 238) + 238) % 238;
-    const slot = stableIndex(agent.id, 7);
-    if (ph < slot * 34 || ph >= slot * 34 + 34) return null;
-    const spot = this.model.idleSpots[stableIndex(agent.id, this.model.idleSpots.length)];
-    return { x: spot.x, z: spot.z, yaw: spot.yaw, y: 0, role: "stand" };
+  _fillFrame(aspect, world) {
+    const inv = new THREE.Matrix4().copy(this.camera.matrixWorld).invert();
+    const v = new THREE.Vector3();
+    const rectOf = (boxes) => {
+      const r = { x0: Infinity, x1: -Infinity, y0: Infinity, y1: -Infinity };
+      for (const [x0, z0, x1, z1, y0, y1] of boxes) {
+        for (const x of [x0, x1]) for (const y of [y0, y1]) for (const z of [z0, z1]) {
+          v.set(x, y, z).applyMatrix4(inv);
+          r.x0 = Math.min(r.x0, v.x); r.x1 = Math.max(r.x1, v.x); r.y0 = Math.min(r.y0, v.y); r.y1 = Math.max(r.y1, v.y);
+        }
+      }
+      return r;
+    };
+    const b = this.contentBox;
+    const room = rectOf([[b.min.x, b.min.z, b.max.x, b.max.z, b.min.y, b.max.y]]);
+    const used = rectOf(this._usedBoxes(world));
+    const half = (r) => [(r.x1 - r.x0) / 2, (r.y1 - r.y0) / 2];
+    const [rx, ry] = half(room), [ux, uy] = half(used);
+    const whole = Math.max(ry, rx / aspect) * 0.86;          // 既定の構図（resize の contain×MARGIN）
+    const view = Math.min(whole, Math.max(uy, ux / aspect) / FILL_MARGIN);
+    const hw = view * aspect, hh = view;
+    // 中心の置き場: 範囲を枠に入れる幅 [u1 − 半幅, u0 ＋ 半幅] と、部屋の外を枠に入れない幅 [k0 ＋ 半幅, k1 − 半幅] の重なり
+    const center = (u0, u1, k0, k1, hf) => {
+      let lo = u1 - hf, hi = u0 + hf;
+      const lo2 = Math.max(lo, k0 + hf), hi2 = Math.min(hi, k1 - hf);
+      if (lo2 <= hi2) { lo = lo2; hi = hi2; }
+      return lo <= hi ? Math.min(hi, Math.max(lo, (u0 + u1) / 2)) : (u0 + u1) / 2;
+    };
+    const cx = center(used.x0, used.x1, room.x0, room.x1, hw);
+    const cy = center(used.y0, used.y1, room.y0, room.y1, hh);
+    return { left: cx - hw, right: cx + hw, top: cy + hh, bottom: cy - hh };
   }
 
   /**
-   * R68: 表示値の遷移トラック。target が変わったら「いまの表示値」を起点に
-   * dur 秒の smoothstep で追従する（座↔立の沈み・段差・向きのスナップ解消）。
-   * 初回は at=-Infinity＝遷移完了状態で始まる → frozen(?t=固定) の golden 不変。
+   * R135: 居る人の居場所が変わったら（新しい world）構図を寄せ直す。固定時刻・初回・止め絵（時計が 0）はすぐ、live は
+   * FILL_TWEEN_S 秒の smoothstep でなめらかに（時計が戻ったらすぐ着く）。同じ構図なら何もしない（毎回の受信で揺らさない）。
    */
+  _refill(world, t) {
+    const keys = ["left", "right", "top", "bottom"];
+    if (world !== this._fillWorld) {
+      this._fillWorld = world;
+      this.camera.updateMatrixWorld();
+      const aspect = Math.max(1, this.container.clientWidth) / Math.max(1, this.container.clientHeight);
+      const next = this._fillFrame(aspect, world);
+      const prev = this._fillTarget;
+      if (!prev || keys.some((k) => Math.abs(prev[k] - next[k]) > 1e-6)) {
+        this._fillTarget = next;
+        this.view = (next.top - next.bottom) / 2;
+        if (frozen || !this.seeded || !this._frame || !(t > 0)) {
+          this._frame = { ...next };
+          this._frameTween = null;
+        } else {
+          this._frameTween = { from: { ...this._frame }, to: next, t0: t };
+        }
+      }
+    }
+    const tw = this._frameTween;
+    if (!tw) return;
+    const u = t < tw.t0 ? 1 : Math.min(1, (t - tw.t0) / FILL_TWEEN_S);
+    const s = u * u * (3 - 2 * u);
+    this._frame = Object.fromEntries(keys.map((k) => [k, tw.from[k] + (tw.to[k] - tw.from[k]) * s]));
+    if (u >= 1) this._frameTween = null;
+  }
+
   _track(actor, key, target, t, dur = 0.45, angular = false) {
-    if (frozen) return target;
-    let tr = actor[key];
-    if (!tr) {
-      tr = actor[key] = { from: target, to: target, at: -Infinity };
-    }
-    if (tr.to !== target) {
-      const k = smoothstep(0, dur, t - tr.at);
-      let delta = tr.to - tr.from;
-      if (angular) delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-      tr.from = tr.from + delta * k;             // 現在の表示値から繋ぐ（跳ばない）
-      tr.to = target;
-      tr.at = t;
-    }
-    const k = smoothstep(0, dur, t - tr.at);
-    let delta = tr.to - tr.from;
-    if (angular) delta = Math.atan2(Math.sin(delta), Math.cos(delta));
-    return tr.from + delta * k;
+    return trackValue(actor, key, target, t, dur, angular, frozen);
   }
 
   /** R68: マーカーのポップイン倍率（初回=-∞ → 常に1＝frozen golden 不変）。 */
@@ -756,6 +847,13 @@ export class IsoScene {
     return this.assetsPending === 0;
   }
 
+  motionState() {
+    return {
+      moving: Boolean(this._walking || this.bossTrip || this._frameTween || this._focusAnim || this._cinematicMoving),
+      sinceMotion: (this._lastT ?? 0) - Math.max(this._poseAt ?? -Infinity, this.bossChangedAt ?? -Infinity),
+    };
+  }
+
   /** world を反映する。位置が変わったアクターは歩いて移動する。 */
   update(world, t) {
     if (this.disposed) return;
@@ -769,6 +867,7 @@ export class IsoScene {
       this._w = cw; this._h = ch;
       this.resize();
     }
+    if (this.fillFrame) this._refill(world, t);
 
     // ── R68: 環境に t を流す（全て t の純関数＝同じ t なら同じ絵・決定論のまま） ──
     this.displays.update(world);
@@ -868,6 +967,29 @@ export class IsoScene {
       if (frozen || t - event.at >= CELEBRATE_SECONDS || !world.agents.some(a => a.id === id)) this.levelUps.delete(id);
     }
 
+    // 状態表示は全員に残す。大きな所作の枠は挙手→応答・祝い・挨拶→近くへの視線の順。
+    const gesturing = new Set();
+    const claim = id => {
+      if (gesturing.size < 3) gesturing.add(id);
+      return gesturing.has(id);
+    };
+    for (const agent of world.agents) {
+      if ((agent.attention || agent.state === "attention") && attnKind(agent) !== "stuck") claim(agent.id);
+    }
+    for (const agent of world.agents) {
+      if (gesturing.size >= 3) break;
+      const id = agent.id;
+      const actor = this.actors.get(id);
+      if (!frozen && ((!actor && this.seeded) || t - (actor?.enteringAt ?? -Infinity) < ENTER_SECONDS
+          || (actor?.attention && !agent.attention && agent.state !== "attention")
+          || this.levelUps.has(id) || this._greet?.has(id)
+          || t - (this.attnResolved.get(id)?.at ?? -Infinity) < APPROVAL_SECONDS)) claim(id);
+    }
+    const present = new Set(world.agents.map(a => a.id));
+    for (const [id, actor] of this.actors) {
+      if (!frozen && !present.has(id) && t - (actor.leavingAt ?? t) < LEAVE_SECONDS) claim(id);
+    }
+
     // R59: 休憩スポットの分散割当（決定論）＋エリア別の会話グループ
     const restAssign = assignRestSpots(world.agents, this.model.restSpots);
     const restGroups = {};
@@ -881,11 +1003,24 @@ export class IsoScene {
       seen.add(agent.id);
       const idx = (perZone[agent.zone] = (perZone[agent.zone] ?? -1) + 1);
       const restIdx = restAssign.get(agent.id);
-      const target = this.excursionFor(agent, t) || this.idleLifeFor(agent, t)
-        || (restIdx !== undefined ? this.model.restSpots[restIdx]
-          : this.anchorFor(agent, world, idx));
-
       let actor = this.actors.get(agent.id);
+      const home = restIdx !== undefined ? this.model.restSpots[restIdx] : this.anchorFor(agent, world, idx);
+      const current = actor && routeMotion(actor.path, actor.startedAt, t, actor.routeOpts);
+      let visit = null;
+      if (!frozen && actor && !actor.reroute && actor.leavingAt == null && agent.zone === "desk") {
+        const atHome = current.u === 1 && Math.hypot(current.x - home.x, current.z - home.z) < 1e-7;
+        if (atHome || actor.visitState === agent.state) {
+          const ctx = { coffee: this.stops.coffee, idleSpots: this.model.idleSpots, home: [home.x, home.z],
+            travelSeconds: this.travelSeconds, departedAt: atHome ? t : actor.visitAt };
+          visit = excursionFor(agent, t, ctx) || idleLifeFor(agent, t, ctx);
+          if (visit && atHome) actor.visitAt = t;
+        }
+      }
+      const target = visit || home;
+      const seed = actor?.seed ?? seedOf(agent.id);
+      const act = actFor(agent, t, seed);
+      const routeOpts = act.pose === "run" || agent.zone === "queue" ? this.runOpts : this.walkOpts;
+      let m = current;
       if (!actor) {
         // 初回は最初から席に居る（起動した瞬間にオフィスが埋まっている状態にする）。
         // 2回目以降に現れた社員だけが入口から歩いてくる＝「出勤してきた」が伝わる。
@@ -900,7 +1035,7 @@ export class IsoScene {
           dest: [target.x, target.z],
           y: target.y, yaw: target.yaw,
           targetY: target.y, targetYaw: target.yaw,
-          startedAt: t, seed: seedOf(agent.id),
+          startedAt: t, seed, routeOpts,
           enteringAt: this.seeded && !frozen ? t : null,
         };
         actor.nodes.root.scale.setScalar(1.62);   // 主役は大きめ（部屋拡張で負けない）
@@ -909,21 +1044,34 @@ export class IsoScene {
         welcome ||= this.seeded && !frozen;
       } else if (actor.reroute || actor.leavingAt != null || actor.dest[0] !== target.x || actor.dest[1] !== target.z) {
         // 目的地が変わった＝ゾーン移動。いまの位置から通路経由で歩き直す
-        const cur = pathTravel(actor.path, actor.startedAt, t);
+        actor.walkBase = this._rigWalked(actor, current.dist);
         actor.path = frozen ? [[target.x, target.z]]
-          : routePath([cur.x, cur.z], [target.x, target.z], this.navGraph);
+          : routePath([current.x, current.z], [target.x, target.z], this.navGraph);
+        actor.routeOpts = routeOpts;
+        m = null;
         actor.reroute = false;
         actor.dest = [target.x, target.z];
-        actor.startedAt = t;
+        actor.startedAt = t + (!frozen && actor.placement?.clip === "sit" ? STAND_LEAN_SECONDS : 0);
         actor.targetY = target.y;
         actor.targetYaw = target.yaw;
         actor.leavingAt = null;
       }
 
-      const act = actFor(agent, t, actor.seed);
+      actor.visitState = visit ? agent.state : null;
       actor.act = act;
       const attention = act.expr === "question";
       if (!frozen && actor.attention && !attention) this.attnResolved.set(agent.id, { at: t });
+      const stuck = attnKind(agent) === "stuck";
+      const asking = attention && !stuck;
+      if (asking) {
+        const seconds = waitSeconds(agent), reported = t - seconds;
+        actor.waitSince = seconds < actor.reportedWait ? reported : Math.min(actor.waitSince ?? reported, reported);
+        actor.reportedWait = seconds;
+      } else actor.waitSince = null;
+      const wave = asking ? waitWavePhase(t - actor.waitSince) : null;
+      const signal = asking && gesturing.has(agent.id);
+      const raising = signal && !actor.signaling;
+      actor.signaling = signal;
       actor.attention = attention;
 
       const provider = agent.provider || agent.vendor
@@ -933,7 +1081,8 @@ export class IsoScene {
       actor.graphite = provider === "codex" || (!provider && agent.session?.startsWith("cx-"));
       actor.lobster = !actor.graphite && (provider === "openclaw" || Boolean(agent.external));
       actor.vendor = provider === "bot" ? "bot" : actor.graphite ? "codex" : actor.lobster ? "openclaw" : "claude";
-      const m = pathTravel(actor.path, actor.startedAt, t);
+      m ??= routeMotion(actor.path, actor.startedAt, t, actor.routeOpts);
+      if (raising) actor.raised = { x: m.x, z: m.z, at: this.seeded && !frozen ? t : -Infinity };
       const walking = m.u < 1 && m.total > 0.05;
       actor.walking = walking;                     // 💬マーカーの判定で使う（R59）
       // R56: 思考中（kind==="think"）は自席で考え込むポーズ（ゾーンの優先は変えない）
@@ -988,26 +1137,37 @@ export class IsoScene {
         headPitch: gesture.headPitch, arms: gesture.arms });
       const levelUp = this.levelUps.get(agent.id);
       const approved = this.attnResolved.get(agent.id);
-      if (walking) {
-        if (actor.enteringAt != null && t - actor.enteringAt < ENTER_SECONDS) {
-          pose = enterPose(t - actor.enteringAt, actor.seed, walkPhaseFor(m.dist, actor.seed));
-          poseKind = "enter";
-        } else if (act.pose === "run") {
-          pose = runPose(t, actor.seed, walkPhaseFor(m.dist, actor.seed));
-          poseKind = "run";
-        }
+      if (walking && actor.routeOpts === this.runOpts && claim(agent.id)) {
+        pose = runPose(t, actor.seed, walkPhaseFor(m.dist, actor.seed));
+        poseKind = "run";
       }
-      if (attention) {
-        pose = upper(questionPose(t, actor.seed)); poseKind = walking ? "walk:question" : "question";
+      const basePose = pose, baseKind = poseKind;
+      const standingRole = target.role === "present" || target.role === "stand";
+      const seated = !walking && !standingRole
+        && (agent.zone === "desk" || agent.zone === "meeting" || agent.zone === "lounge");
+      let eventAt;
+      const task = !walking && agent.zone === "desk" ? deskAction(agent, act) : null;
+      if (asking) {
+        pose = upper(questionPose(t, actor.seed));
+        poseKind = walking ? `${baseKind}:question` : "question";
+        if (wave !== null) { poseKind += ":wave"; eventAt = t - wave; }
+      } else if (stuck && attention) {
+        if (!walking && !seated && claim(agent.id)) poseKind = "stuck";
       } else if (!frozen && levelUp) {
         const gesture = celebratePose(t - levelUp.at, actor.seed);
         pose = { ...upper(gesture), hipY: pose.hipY + gesture.hipY - .44 };
         poseKind = walking ? "walk:celebrate" : "celebrate";
-      } else if (!frozen && approved && t - approved.at < .9) {
+        eventAt = levelUp.at;
+      } else if (!frozen && approved && t - approved.at < APPROVAL_SECONDS) {
         const nod = approvalPose(t - approved.at, actor.seed);
         pose = { ...pose, headYaw: nod.headYaw, headPitch: nod.headPitch };
         poseKind = walking ? "walk:approval" : "approval";
-      } else if (!walking && act.pose === "read") {
+        eventAt = approved.at;
+      } else if (actor.enteringAt != null && t - actor.enteringAt < ENTER_SECONDS && gesturing.has(agent.id)) {
+        pose = upper(enterPose(t - actor.enteringAt, actor.seed, walkPhaseFor(m.dist, actor.seed)));
+        poseKind = walking ? "enter" : "greet";
+        eventAt = actor.enteringAt;
+      } else if (!walking && act.pose === "read" && task !== "screen" && task !== "edit") {
         pose = upper(readPose(t, actor.seed)); poseKind = `read:${act.prop || ""}`;
       } else if (!walking && act.prop === "mug") {
         // Keep lounge conversation/relaxation; only the hand holding the cup changes.
@@ -1015,35 +1175,43 @@ export class IsoScene {
           elbow: -1.2 + Math.sin(t * .6 + actor.seed) * .15 }] };
         poseKind += ":mug";
       }
-      actor.prop = attention || poseKind === "enter" || (!frozen && (levelUp || (approved && t - approved.at < .9)))
+      actor.prop = attention || task === "screen" || task === "edit" || eventAt !== undefined
         ? null : act.prop;
-      // R68: ポーズ種別が変わったら 0.45秒かけて前のポーズから補間（座↔立のスナップ根絶）。
+      // ポーズ種別が変わったら前の clip から組み合わせに応じた時間で補間。
       // 初回は poseChangedAt=-Infinity ＝補間完了状態 → frozen の golden 不変。
-      if (actor.poseKind !== poseKind) {
-        actor.poseFrom = actor.lastPose || null;
-        actor.poseChangedAt = actor.poseKind === undefined || frozen ? -Infinity : t;
-        actor.poseKind = poseKind;
+      // poseKind はマーカー等が読む状態。枠を待つ間は足元の姿勢を表示する。
+      actor.poseKind = poseKind;
+      if (!gesturing.has(agent.id) && (attention || eventAt !== undefined)) {
+        pose = basePose;
+        poseKind = baseKind;
       }
+      if (actor.displayKind !== poseKind) {
+        actor.poseFrom = actor.lastPose || null;
+        actor.poseChangedAt = actor.displayKind === undefined || frozen ? -Infinity : t;
+        actor.prevPoseClip = actor.poseClip;
+        actor.displayKind = poseKind;
+      }
+      actor.poseClip = clipFor(poseKind, seated);
       const blended = mixPose(actor.poseFrom, pose,
-        smoothstep(0, 0.45, t - (actor.poseChangedAt ?? -Infinity)));
+        transitionWeight(actor.prevPoseClip, actor.poseClip, t - (actor.poseChangedAt ?? -Infinity)));
       actor.lastPose = blended;
       applyPose(actor.nodes, blended);
-      // R80.7: タップ挨拶＝腕を上げて振る＋ぴょこ＋首かしげ（0.9秒・タップ起点のみ
-      // ＝goldenは不変）。ポーズ適用の直後・root配置の前に上書きする。
+      // タップの挨拶も出勤と同じ尺。質問・応答・証拠の所作が先。
       actor.agentArch = agent.arch || null;
       actor.shellColor = agent.arch?.color || null;
-      actor.expression = !attention && !frozen && (levelUp || (approved && t - approved.at < .9))
+      actor.expression = !attention && !frozen && (levelUp || (approved && t - approved.at < APPROVAL_SECONDS))
         ? "happy" : act.expr;
-      if (this._greet && this._greet.has(agent.id)) {
+      if (this._greet?.has(agent.id)) {
         let gt = this._greet.get(agent.id);
         if (gt === null) { gt = t; this._greet.set(agent.id, t); }
-        const u = (t - gt) / 0.9;
+        const u = (t - gt) / ENTER_SECONDS;
         if (u >= 1) {
           this._greet.delete(agent.id);
-        } else if (u >= 0 && actor.rig) {
-          poseKind = "greet";   // R96-D2: 生成体は cheer clip で挨拶（腕の直接書き込みは procedural 用）
+        } else if (u >= 0 && !attention && eventAt === undefined && gesturing.has(agent.id) && actor.rig) {
+          poseKind = "greet";
+          eventAt = gt;
           // 遷移時刻は rig 側（actor.rigChangedAt）が poseKind の変化で持つ＝ここでは何も書かない
-        } else if (u >= 0) {
+        } else if (u >= 0 && !attention && eventAt === undefined && gesturing.has(agent.id)) {
           const arm = actor.nodes.arms[1];
           arm.shoulder.rotation.x = -2.5;
           arm.shoulder.rotation.z = arm.side * 0.07 + Math.sin(u * Math.PI * 5) * 0.38;
@@ -1056,32 +1224,28 @@ export class IsoScene {
       // 腰が座面に載る高さ（scale 1.62 に合わせ再調整）。R96-D3: 生成体の sit clip は腰を落とさない
       // （Hip のワールド y が全フレーム rest と同値）ので、ここで沈めると椅子と床を貫く＝rig では 0。
       const SIT_DROP = this.rigKit ? 0 : 0.24;
-      const standingRole = target.role === "present" || target.role === "stand";
-      const seated = !walking && !standingRole
-        && (agent.zone === "desk" || agent.zone === "meeting" || agent.zone === "lounge");
       const baseY = walking ? 0 : (actor.targetY ?? actor.y);
       // R68: 表示y/表示yawは遷移トラック経由（段差・着席の沈み・向き直りが滑らかに繋がる）
-      const dispY = this._track(actor, "trY", baseY - (seated ? SIT_DROP : 0), t);
-      const rawYaw = walking ? m.yaw : (chatYaw ?? actor.targetYaw ?? actor.yaw);
-      const dispYaw = walking ? rawYaw
-        : this._track(actor, "trYaw", rawYaw, t, 0.45, true);
-      if (walking && actor.trYaw) { actor.trYaw.from = m.yaw; actor.trYaw.to = m.yaw; }
-      actor.nodes.root.position.set(m.x, dispY, m.z);
-      actor.nodes.root.rotation.y = dispYaw;
+      const aim = placeActor(actor, m, walking, seated, baseY - (seated ? SIT_DROP : 0),
+        chatYaw ?? actor.targetYaw ?? actor.yaw, t, frozen, signal ? this.stops.boss : null);
+      actor.expression = blinkFace(actor.expression, t, seed, agent.state === "resting");
       if (actor.rig) {
         // R96-D2: 形と色は姿勢を作る前に決める（後回しにすると初回フレームだけ頭が claude 幅・バイザーだけ広い状態で描かれる）
         actor.rigTint = this._shellTint(actor.shellColor, actor.vendor)
           || (actor.lobster ? LOBSTER_TINT : actor.graphite ? GRAPHITE_TINT : null);
         actor.rig.setTint(this.rigKit.mode === 2 && actor.vendor !== "bot" ? null : actor.rigTint);
         actor.rig.setVendorShape?.(actor.vendor);
-        // 骨は clip の純関数サンプル（同じ t → 同じ姿勢）。poseKind が変わったら 0.45s で前の clip から混ぜる。
+        // 骨は clip の純関数サンプル（同じ t → 同じ姿勢）。poseKind が変わったら前の clip から混ぜる。
         // 歩行の位相は距離駆動＝止まった後も到着時の距離（rigDist）を遷移元に渡して膝が跳ばないようにする。
         // R96-D3: 遷移時刻は rig 側で持つ。procedural の変化検出（上のブロック）は greet の上書き前に走るので、
         // actor.poseChangedAt を借りると挨拶中ずっと「いま変わった」になり補間重みが 0 から進まない（別モデルレビューの実測）。
         // R96-D3: 机の姿勢は「作業中」も「指示待ち」も同じ（procedural の poseFor も zone だけで typingPose を返す）。
         // 打鍵の所作は本当に手を動かしている人だけに出したいので、リグへ渡す種別に働きを載せる（別モデルレビュー）。
-        const rigKind = act.pose === "typing" && poseKind.startsWith("desk") && !poseKind.endsWith(":mug")
-          ? `${poseKind}:work` : poseKind;
+        let rigKind = poseKind;
+        if (poseKind.startsWith("desk") && !poseKind.endsWith(":mug")) {
+          if (task === "screen") rigKind += ":screen";
+          if (task === "work" || task === "edit") rigKind += ":work";
+        }
         if (actor.rigKind !== rigKind) {
           actor.rigPrev = actor.rigKind ?? null;
           actor.rigPrevChangedAt = actor.rigChangedAt ?? -Infinity;
@@ -1089,10 +1253,11 @@ export class IsoScene {
           actor.rigKind = rigKind;
         }
         // 歩行の位相は「累積の歩行距離」で駆動する。経路の再計算（m.dist が 0 へ戻る）や停止でも位相が跳ばない。
-        const walked = this._rigWalked(actor, walking ? m.dist : null);
-        actor.rig.apply(rigKind, t, walked, seated, actor.rigChangedAt ?? -Infinity, actor.rigPrev, actor.seed, walked,
-          actor.rigPrevChangedAt ?? -Infinity);
-        actor.nodes.root.updateMatrixWorld(true);
+        const walked = this._rigWalked(actor, m.dist);
+        actor.rigFrame = { walked, seated, motion: {
+          ...(walking ? gaitMotion(m, walked, actor.path, actor.startedAt, t, actor.routeOpts) : null),
+          ...aim, eventAt, resting: agent.state === "resting", standing: !walking && !seated, editing: task === "edit",
+        } };
       }
       if (!walking) {
         actor.y = actor.targetY ?? actor.y;
@@ -1125,24 +1290,29 @@ export class IsoScene {
       if (seen.has(id)) { actor.leavingAt = null; continue; }
       if (!this.seeded || frozen) { actor.rig?.dispose(); this.actors.delete(id); continue; }
       if (actor.leavingAt == null) {
-        const pos = actor.nodes.root.position;
+        const pos = routeMotion(actor.path, actor.startedAt, t, actor.routeOpts);
+        actor.walkBase = this._rigWalked(actor, pos.dist);
         actor.leavingAt = t;
         actor.path = routePath([pos.x, pos.z], [this.stops.entrance.x, this.stops.entrance.z], this.navGraph);
         actor.dest = [this.stops.entrance.x, this.stops.entrance.z];
         actor.startedAt = t + LEAVE_SECONDS;
+        actor.routeOpts = this.walkOpts;
+        actor.visitState = null;
         actor.poseKind = "leave";
         actor.poseFrom = actor.lastPose || null;
         actor.poseChangedAt = t;
       }
       const dt = t - actor.leavingAt;
-      const m = pathTravel(actor.path, actor.startedAt, t);
+      const m = routeMotion(actor.path, actor.startedAt, t, actor.routeOpts);
       if (dt >= LEAVE_SECONDS && m.u >= 1) {
         actor.rig?.dispose();
         this.actors.delete(id);
         continue;
       }
       const preparing = dt < LEAVE_SECONDS;
-      const next = preparing ? leavePose(dt, actor.seed) : walkPose(walkPhaseFor(m.dist, actor.seed));
+      actor.walking = !preparing;
+      const waving = preparing && gesturing.has(id);
+      const next = preparing ? leavePose(waving ? dt : 0, actor.seed) : walkPose(walkPhaseFor(m.dist, actor.seed));
       if (!preparing && actor.poseKind !== "exit") {
         actor.poseFrom = actor.lastPose;
         actor.poseChangedAt = t;
@@ -1155,27 +1325,47 @@ export class IsoScene {
       const dispY = this._track(actor, "trY", preparing ? (actor.targetY ?? 0) : 0, t);
       actor.expression = exprFor({ state: "waiting" }, t, actor.seed);
       actor.nodes.root.position.set(m.x, dispY, m.z);
-      actor.nodes.root.rotation.y = this._track(actor, "trYaw", m.yaw, t, .45, true);
+      actor.nodes.root.rotation.y = preparing ? this._track(actor, "trYaw", m.yaw, t, .45, true) : walkYaw(actor, m.yaw);
       if (actor.rig) {
         // 退勤中も同じ経路で骨を置く（放置すると scene 直下のリグが最後の位置で固まる・別モデルレビュー）
-        const exitKind = preparing ? "idle" : "exit";
+        const exitKind = preparing ? (waving ? "leave" : "idle") : "exit";
         if (actor.rigKind !== exitKind) {
           actor.rigPrev = actor.rigKind ?? null;
           actor.rigPrevChangedAt = actor.rigChangedAt ?? -Infinity;
           actor.rigChangedAt = frozen ? -Infinity : t;
           actor.rigKind = exitKind;
         }
-        const walked = this._rigWalked(actor, preparing ? null : m.dist);
+        const walked = this._rigWalked(actor, m.dist);
         actor.rig.apply(exitKind, t, walked, false, actor.rigChangedAt ?? -Infinity, actor.rigPrev, actor.seed, walked,
-          actor.rigPrevChangedAt ?? -Infinity);
+          actor.rigPrevChangedAt ?? -Infinity, preparing ? { eventAt: actor.leavingAt } : gaitMotion(m, walked, actor.path, actor.startedAt, t, actor.routeOpts));
         actor.nodes.root.updateMatrixWorld(true);
       }
     }
 
+    // 全員の経路とイベントが決まってから相手を見る。配列の後ろの社員も同じ時刻。
+    const sources = this.rigKit && gesturing.size < 3 ? glanceSources(this.actors.values(), t) : [];
+    for (const [id, actor] of this.actors) {
+      if (!actor.rigFrame || actor.leavingAt != null) continue;
+      const { walked, seated, motion } = actor.rigFrame;
+      if (!actor.attention && !motion.resting && !gesturing.has(id) && gesturing.size < 3) {
+        motion.look = nearbyLook(actor, sources, t);
+        if (motion.look) gesturing.add(id);
+      }
+      actor.rig.apply(actor.rigKind, t, walked, seated, actor.rigChangedAt, actor.rigPrev,
+        actor.seed, walked, actor.rigPrevChangedAt, motion);
+      actor.nodes.root.updateMatrixWorld(true);
+    }
+
     this.robots.begin();
     let n = 0;
+    this._walking = false;
+    this._poseAt = -Infinity;
     for (const [aid, actor] of this.actors) {
       const over = n++ >= CAPACITY;
+      if (!over) {
+        this._walking ||= actor.walking;
+        this._poseAt = Math.max(this._poseAt, actor.poseChangedAt ?? -Infinity, actor.rigChangedAt ?? -Infinity);
+      }
       if (actor.rig) {
         actor.rig.group.visible = !over;                 // リグ付きは SkinnedMesh が本体・描画人数の上限も同じ
         if (over || !this.rigKit?.headParts) continue;
@@ -1197,8 +1387,10 @@ export class IsoScene {
     if (this.seeded && !frozen && ((welcome && !this.bossTrip?.welcome)
       || (patrol && !this.bossPatrol && !this.bossTrip))) {
       const pos = this.boss.root.position;
+      const previous = this.bossTrip && routeMotion(this.bossTrip.route, this.bossTrip.at, t, this.bossOpts);
+      if (previous) this.boss.walkBase = this._rigWalked(this.boss, previous.dist);
       const lane = welcome ? this.model.bossWalk.slice(0, 2) : this.model.bossWalk;
-      const outbound = routePath([pos.x, pos.z], lane[0], this.navGraph);
+      const outbound = routePath(previous ? [previous.x, previous.z] : [pos.x, pos.z], lane[0], this.navGraph);
       outbound.push(...lane.slice(1));
       if (welcome) outbound.push(...routePath(lane.at(-1), [this.stops.entrance.x, this.stops.entrance.z], this.navGraph).slice(1));
       const route = [...outbound, ...routePath(outbound.at(-1), [this.stops.boss.x, this.stops.boss.z], this.navGraph).slice(1)];
@@ -1206,16 +1398,17 @@ export class IsoScene {
     }
     this.bossPatrol = patrol;
     const trip = !frozen && this.seeded ? this.bossTrip : null;
-    const bm = trip ? pathTravel(trip.route, trip.at, t, BOSS_SPEED) : null;
+    const bm = trip ? routeMotion(trip.route, trip.at, t, this.bossOpts) : null;
     const bossWalking = bm && bm.u < 1;
     let bossPose = poseFor("meeting", t * .55, 7.7);
     if (bossWalking) {
       bossPose = mixPose(trip.poseFrom, walkPose(walkPhaseFor(bm.dist, 7.7)), smoothstep(0, .45, t - trip.at));
       const y = trip.yFrom * (1 - smoothstep(0, .5, t - trip.at));
       this.boss.root.position.set(bm.x, y, bm.z);
-      this.boss.root.rotation.y = this._track(this.boss, "trYaw", bm.yaw, t, .3, true);
+      this.boss.root.rotation.y = walkYaw(this.boss, bm.yaw);
     } else {
       if (trip) {
+        this.boss.walkBase = this._rigWalked(this.boss, bm.dist);
         this.bossReturn = { at: t, pose: this.bossLastPose, y: this.boss.root.position.y };
         this.bossTrip = null;
       }
@@ -1239,11 +1432,9 @@ export class IsoScene {
         this.bossChangedAt = this.bossKind === undefined || frozen ? -Infinity : t;
         this.bossKind = kind;
       }
-      // R97-G: ボスだけ速度 1.15 で歩くのに、位相の除数は ANIM_RIG.speed(1.25) 固定だった＝8% 余分にずれる。
-      // 距離を「基準速度で歩いたときの距離」へ換算してから渡す（rigbot 側の式は 1 本のまま）。
-      const walked = this._rigWalked(this.boss, bossWalking ? bm.dist * (ANIM_RIG.speed / BOSS_SPEED) : null);
+      const walked = this._rigWalked(this.boss, bossWalking ? bm.dist : 0);
       this.bossRig.apply(kind, t, walked, false, this.bossChangedAt ?? -Infinity, this.bossPrevKind, 7.7, walked,
-        this.bossPrevChangedAt ?? -Infinity);
+        this.bossPrevChangedAt ?? -Infinity, bossWalking ? gaitMotion(bm, walked, trip.route, trip.at, t, this.bossOpts) : null);
       this.boss.root.updateMatrixWorld(true);
     }
     this.robots.push(this.boss, this.bossAccent, null, this.bossCrown, "claude", exprFor({ state: "waiting" }, t, 7.7),
@@ -1267,15 +1458,22 @@ export class IsoScene {
       chibiN += 1;
       return ch;
     };
+    const chibiGesture = (key, seed) => {
+      const phase = chibiPhase(t, seed);
+      if (phase >= .9 && (phase < 11 || phase >= 13.2)) return false;
+      if (gesturing.size >= 3) return false;
+      gesturing.add(key);
+      return true;
+    };
     /** チビ 1 体を置いて描く（生成体のときは clip で待たせ、部品はバイザー・胸リングだけ）。 */
-    const paintChibi = (ch, tint, vendor, seed, expr) => {
+    const paintChibi = (ch, tint, vendor, seed, expr, gesture) => {
       const rig = this.chibiRigs?.[chibiN - 1];
       const body = vendor === "bot" ? BOT_TINT : vendor === "openclaw" ? LOBSTER_TINT : vendor === "codex" ? GRAPHITE_TINT : null;
       if (rig) {
         rig.group.visible = true;
         rig.setTint(this.rigKit.mode === 2 && vendor !== "bot" ? null : body);   // 形・色は姿勢の前に（親と同じ扱い）
         rig.setVendorShape?.(vendor);
-        rig.apply("chibi", t, 0, false, -Infinity, null, seed);
+        rig.apply("chibi", t, 0, false, -Infinity, null, seed, 0, -Infinity, { standing: true, gesture });
         ch.root.updateMatrixWorld(true);
       }
       this.robots.push(ch, tint, body, null, vendor, expr, null,
@@ -1300,14 +1498,15 @@ export class IsoScene {
         const seed = actor.seed + (i + 1) * 1.9;
         // procedural の所作（頷き・ピョコン跳ね・挙手）。生成体では骨が clip で上書きされるので、
         // 頷きと挙手は ui/core/overlay.js が clip の上に足し、跳ねだけは root の y で体ごと動かす。
-        applyPose(ch, chibiPose(t, seed));
+        const gesture = chibiGesture(key, seed);
+        applyPose(ch, chibiPose(t, seed, gesture));
         ch.root.scale.setScalar(0.95 * Math.max(0.001, this._popScale(key, t)));
-        ch.root.position.set(seat.x, seat.y + (this.rigKit ? chibiBounce(t, seed) : 0), seat.z);
+        ch.root.position.set(seat.x, seat.y + (this.rigKit && gesture ? chibiBounce(t, seed) : 0), seat.z);
         ch.root.rotation.y = seat.yaw;
         // アクセントは親の淡色版＝「同じチームの部下」が色で伝わる
         this._chibiTint.copy(actor.accent || ACCENTS.resting).lerp(CHIBI_WHITE, 0.45);
         this._chibiMeta.set(key, { seat, seed, tint: this._chibiTint.clone(), vendor: actor.vendor });
-        paintChibi(ch, this._chibiTint, actor.vendor, seed, exprFor({ state: "waiting" }, t, seed));
+        paintChibi(ch, this._chibiTint, actor.vendor, seed, exprFor({ state: "waiting" }, t, seed), gesture);
       }
     }
     // 解散したチビ（前フレームまで居た席）は0.3秒縮んで消える
@@ -1322,11 +1521,12 @@ export class IsoScene {
       const k = 1 - smoothstep(0, 0.3, t - gone.at);
       if (k <= 0 || chibiN >= CHIBI_MAX) { this.chibiGone.delete(key); continue; }
       const ch = borrowChibi();
-      applyPose(ch, chibiPose(t, gone.seed));
+      const gesture = chibiGesture(key, gone.seed);
+      applyPose(ch, chibiPose(t, gone.seed, gesture));
       ch.root.scale.setScalar(0.95 * Math.max(0.001, k));
-      ch.root.position.set(gone.seat.x, gone.seat.y + (this.rigKit ? chibiBounce(t, gone.seed) : 0), gone.seat.z);
+      ch.root.position.set(gone.seat.x, gone.seat.y + (this.rigKit && gesture ? chibiBounce(t, gone.seed) : 0), gone.seat.z);
       ch.root.rotation.y = gone.seat.yaw;
-      paintChibi(ch, gone.tint, gone.vendor, gone.seed, exprFor({ state: "waiting" }, t, gone.seed));
+      paintChibi(ch, gone.tint, gone.vendor, gone.seed, exprFor({ state: "waiting" }, t, gone.seed), gesture);
     }
     // 使わなかったプールのリグは隠す（scene 直下に居るので放置すると前フレームの位置に残る）
     for (let i = chibiN; i < (this.chibiRigs?.length || 0); i++) if (this.chibiRigs[i]) this.chibiRigs[i].group.visible = false;
@@ -1358,7 +1558,7 @@ export class IsoScene {
       // Answer events are detected per actor, independently of the six-sprite pool.
     }
     for (const [id, event] of this.attnResolved) {
-      if (frozen || t - event.at >= .9 || !seen.has(id)) this.attnResolved.delete(id);
+      if (frozen || t - event.at >= APPROVAL_SECONDS || !seen.has(id)) this.attnResolved.delete(id);
     }
     let di = 0;
     // Share the existing four ✓ sprites; attention retains priority over completion.
@@ -1468,7 +1668,7 @@ export class IsoScene {
     return this.project(p.x, p.y + 1.1, p.z);
   }
 
-  /** R80.7: タップ挨拶。次のupdateで0.9秒の手振りアクションが走る（タップ起点のみ）。 */
+  /** 次の update でタップの挨拶を始める。 */
   greet(agentId) {
     if (!agentId) return;
     (this._greet = this._greet || new Map()).set(agentId, null);
@@ -1533,6 +1733,7 @@ export class IsoScene {
       }
       // Frozen renders always use the first shot, with no interpolation or wall-clock drift.
       const k = frozen ? 1 : smoothstep(0, .9, t - shot.started);
+      this._cinematicMoving = k < 1;
       this._cinematicFrame = Object.fromEntries(Object.keys(goal).map((key) =>
         [key, this._cinematicFrom[key] + (goal[key] - this._cinematicFrom[key]) * k]));
     }
@@ -1547,6 +1748,7 @@ export class IsoScene {
   stopCinematic() {
     if (!this.streaming && !this._director) return;
     this._cinematicPaused = true;
+    this._cinematicMoving = false;
     this._cinematicFrame ||= { ...this._frame };
   }
 
@@ -1634,13 +1836,9 @@ export class IsoScene {
     return this.project(a.x, Math.max(0, (a.y || 0) - 0.02), a.z);
   }
 
-  /** R96-D2: 累積の歩行距離。dist は経路ごとに 0 から数え直すので、減ったら新しい経路と見て足し込みを続ける。null＝止まっている（値は保持）。 */
+  /** 経路変更の瞬間だけ距離を繰り越す。フレームの飛びや時刻の巻き戻しでも位相がずれない。 */
   _rigWalked(actor, dist) {
-    if (dist == null) { actor.rigLastDist = null; return actor.rigWalked ?? 0; }
-    if (actor.rigLastDist == null || dist < actor.rigLastDist) actor.rigLastDist = 0;
-    actor.rigWalked = (actor.rigWalked ?? 0) + (dist - actor.rigLastDist);
-    actor.rigLastDist = dist;
-    return actor.rigWalked;
+    return (actor.walkBase ?? 0) + dist;
   }
 
   /** R96-D2 試作の観測口: リグ付きロボの本体が実際にどこへ描かれているか（頂点のワールド座標）。 */

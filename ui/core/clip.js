@@ -64,17 +64,23 @@ export function sampleClip(clip, fps, time, loop = true) {
   return out;
 }
 
-/** 2 つのサンプルを重み w（0=a・1=b）で混ぜる（座↔立の 0.45s 遷移用）。片方に無い骨はある方をそのまま。 */
-export function blendPoses(a, b, w) {
+/** rest を渡すと片側だけの回転・平行移動もバインド姿勢との間で補間する。 */
+export function blendPoses(a, b, w, rest = null) {
   if (w <= 0) return a; if (w >= 1) return b;
   const out = {};
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
   for (const k of keys) {
-    const pa = a[k], pb = b[k];
-    if (!pa) { out[k] = pb; continue; } if (!pb) { out[k] = pa; continue; }
+    const pa = a[k], pb = b[k], bind = rest?.[k];
+    if (!bind && (!pa || !pb)) { out[k] = pa || pb; continue; }
     const rec = {};
-    if (pa.r && pb.r) rec.r = slerp(pa.r, pb.r, w); else rec.r = pa.r || pb.r;
-    if (pa.t && pb.t) rec.t = pa.t.map((v, i) => v * (1 - w) + pb.t[i] * w); else if (pa.t || pb.t) rec.t = pa.t || pb.t;
+    if (pa?.r || pb?.r) {
+      const ra = pa?.r ?? bind?.r, rb = pb?.r ?? bind?.r;
+      rec.r = ra && rb ? slerp(ra, rb, w) : ra || rb;
+    }
+    if (pa?.t || pb?.t) {
+      const ta = pa?.t ?? bind?.t, tb = pb?.t ?? bind?.t;
+      rec.t = ta && tb ? ta.map((v, i) => v * (1 - w) + tb[i] * w) : ta || tb;
+    }
     out[k] = rec;
   }
   return out;
